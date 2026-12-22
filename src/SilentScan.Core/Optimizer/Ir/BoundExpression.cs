@@ -33,6 +33,24 @@ public sealed class BoundExpression
 
     public BoundExpression?[] Children { get; private set; }
 
+    private BoundExpression?[]? _heldChildren;
+
+    public void LimitChildren(int count)
+    {
+        _heldChildren ??= Children;
+        Children = Held(count);
+    }
+
+    public void RestoreChildren(int count)
+    {
+        if (_heldChildren is not null)
+        {
+            Children = Held(count);
+        }
+    }
+
+    private BoundExpression?[] Held(int count) => count >= _heldChildren!.Length ? _heldChildren : _heldChildren[..count];
+
     public BoundExpression Replacement
     {
         set
@@ -40,6 +58,7 @@ public sealed class BoundExpression
             ArgumentNullException.ThrowIfNull(value);
             Operator = value.Operator;
             Children = value.Children;
+            _heldChildren = null;
         }
     }
 }

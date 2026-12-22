@@ -50,8 +50,6 @@ public sealed record LoopJoinCostResult(
 
 public static class LoopJoinCostModel
 {
-    private const double ResidualUnitCost = 0.1 / 1_000_000.0;
-
     public static double ResidualPredicateUnits(int comparisonConjuncts) =>
         comparisonConjuncts <= 0 ? 0.0 : (3.0 * comparisonConjuncts) + (comparisonConjuncts > 1 ? 1.0 : 0.0);
 
@@ -356,54 +354,15 @@ public static class LoopJoinCostModel
             return null;
         }
 
-        var residual = ResidualPredicateUnits(comparisonConjuncts) * ResidualUnitCost;
-        var outerGoalRows = OptCostLines.RowsAtGoal(outer.Card, info.OuterGoal);
-        var innerGoalRows = OptCostLines.RowsAtGoal(inner.Card, info.InnerGoal);
-        var innerUsedRows = OptCostLines.RowsAtGoal(inner.Card, info.InnerRowsUsed);
-        var outerAll = outer.Card < 1.0 ? 1.0 : outer.Card;
-
-        var localFirst = CostConstants.NestedLoopsCpuPerOuterRow * info.OuterGoal;
-        var localLast = CostConstants.NestedLoopsCpuPerOuterRow * info.Pairs;
-
-        double residualFirst;
-        if (info.Pairs == info.OuterRows * info.InnerRows)
+        var lines = LoopJoinCombineCost.Combine(new LoopJoinCombineInput(outer, inner, info)
         {
-            residualFirst = residual * info.InnerGoal * info.OuterGoal;
-        }
-        else
-        {
-            residualFirst = residual * info.Pairs / (info.OuterRows * info.InnerRows);
-        }
-
-        var residualLast = residual * info.Pairs;
-
-        var innerRewindBefore = inner.Rewind(innerUsedRows) * info.RewindsBeforeFirstRow;
-        var innerRebindBefore = inner.Rebind(innerUsedRows) * info.RebindsBeforeFirstRow;
-        var innerRewindTotal = inner.Rewind(innerUsedRows) * info.TotalRewinds;
-        var innerRebindTotal = inner.Rebind(innerUsedRows) * info.TotalRebinds;
-
-        var initialFirst = localFirst + residualFirst + outer.Initial(outerGoalRows) + inner.Initial(innerGoalRows) + innerRewindBefore + innerRebindBefore;
-        var initialLast = localLast + residualLast + outer.Initial(outerAll) + inner.Initial(innerUsedRows) + innerRewindTotal + innerRebindTotal;
-
-        var rewindFirst = localFirst + residualFirst + outer.Rewind(outerGoalRows) + inner.Rewind(innerGoalRows) + innerRewindBefore + innerRebindBefore;
-        var rewindLast = localLast + residualLast + outer.Rewind(outerAll) + inner.Rewind(innerUsedRows) + innerRewindTotal + innerRebindTotal;
-
-        var rebindFirst = rewindFirst;
-        var rebindLast = rewindLast;
-
-        var lines = OptCostLines.FromTotals(
-            initialFirst,
-            initialLast,
-            rewindFirst,
-            rewindLast,
-            rebindFirst,
-            rebindLast,
-            info.OutputRows,
-            CpuIo.Zero);
+            PredicateUnits = comparisonConjuncts > 0 ? ResidualPredicateUnits(comparisonConjuncts) : null,
+            InnerHasUnboundParameters = correlated is not null,
+        });
 
         var cost = new OperatorCost(
             0.0,
-            localLast,
+            lines.InitialLastRow.Cpu,
             lines.InitialAtGoal(rowGoal),
             outerMemoryGrantKb + innerMemoryGrantKb,
             outerSpillIo + innerSpillIo,

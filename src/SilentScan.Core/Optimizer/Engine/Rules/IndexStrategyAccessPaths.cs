@@ -2,7 +2,12 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
-public sealed record IndexStrategyIndexBuildRequest(int Position, uint HintValue, bool Forced, bool UnmatchedByPlanHint);
+public sealed record IndexStrategyIndexBuildRequest(int Position, uint HintValue, bool Forced, bool UnmatchedByPlanHint)
+{
+    public bool Flag253 { get; init; }
+
+    public bool HasFilteredStrategy { get; init; }
+}
 
 public sealed record IndexStrategyFilteredStrategy(IndexStrategyIndexFacts Index)
 {
@@ -167,7 +172,7 @@ public static class IndexStrategyAccessPaths
         return strategy with { Forced = strategy.Forced || hasPlanHint };
     }
 
-    private static long StrategyPages(IndexStrategyIndexFacts index)
+    internal static long StrategyPages(IndexStrategyIndexFacts index)
     {
         if (!index.IsColumnstore)
         {
@@ -286,7 +291,11 @@ public static class IndexStrategyAccessPaths
             position,
             input.Get.Hints?.Value30 ?? 0,
             true,
-            unmatched));
+            unmatched)
+        {
+            Flag253 = result.Flag253,
+            HasFilteredStrategy = result.FilteredStrategy is not null,
+        });
         result.Candidates[position] = built.Info;
         result.FilteredStrategy = built.FilteredStrategy ?? result.FilteredStrategy;
         if (built.StopsStrategy)
@@ -327,7 +336,11 @@ public static class IndexStrategyAccessPaths
                 continue;
             }
 
-            var built = input.BuildIndex(new IndexStrategyIndexBuildRequest(i, 0, false, false));
+            var built = input.BuildIndex(new IndexStrategyIndexBuildRequest(i, 0, false, false)
+            {
+                Flag253 = result.Flag253,
+                HasFilteredStrategy = result.FilteredStrategy is not null,
+            });
             result.Candidates[i] = built.Info;
             result.FilteredStrategy = built.FilteredStrategy ?? result.FilteredStrategy;
             if (built.StopsStrategy)

@@ -55,7 +55,7 @@ public sealed class DeleteOperator(object arena, uint lineNumber) : Modification
         binder.CheckDeletedTable(table);
         var capturesHistory = binder.CapturesHistory(table);
         var readCursor = target.ReadCursorOf(table);
-        binder.SetUpTargetTable(table, readCursor, capturesHistory, null);
+        binder.SetUpTargetTable(table, readCursor, capturesHistory, null, ((GetOperator)targetNode.Operator).Hints);
         binder.FillModificationTop(grouped, readCursor);
         binder.SetTargetTable(table);
         binder.ApplySecurityPolicy();
@@ -101,7 +101,7 @@ public sealed class UpdateOperator(object arena, uint lineNumber) : Modification
         binder.SetTargetTable(table);
         var capturesHistory = binder.CapturesHistory(table);
         var readCursor = target.ReadCursorOf(table);
-        binder.SetUpTargetTable(table, readCursor, capturesHistory, tree);
+        binder.SetUpTargetTable(table, readCursor, capturesHistory, tree, ((GetOperator)targetNode.Operator).Hints);
         binder.FillModificationTop(grouped, readCursor);
         frame.State = AssignedValueState;
         var projected = binder.BindAssignedValues(assignments, columns, grouped, frame);

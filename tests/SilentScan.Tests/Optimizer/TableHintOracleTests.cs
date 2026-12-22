@@ -55,13 +55,41 @@ public sealed class TableHintOracleTests : OracleTestFixture
         "UPDATE dbo.a WITH (READPAST) SET k = 1;",
         "UPDATE dbo.a WITH (FORCESEEK) SET k = 1 WHERE k = 2;",
         "UPDATE dbo.a WITH (NOLOCK, HOLDLOCK) SET k = 1;",
+        "SELECT id FROM dbo.a WITH (IGNORE_CONSTRAINTS);",
+        "SELECT id FROM dbo.a WITH (READPAST, HOLDLOCK);",
+        "SELECT id FROM dbo.a WITH (READPAST, NOLOCK);",
+        "SELECT id FROM dbo.a WITH (READPAST, READCOMMITTED);",
+        "SELECT id FROM dbo.a WITH (READPAST, REPEATABLEREAD);",
+        "SELECT id FROM dbo.a WITH (READPAST, READCOMMITTEDLOCK);",
+        "SELECT id FROM dbo.a WITH (READPAST, SNAPSHOT);",
+        "SELECT id FROM dbo.a WITH (INDEX(nope));",
+        "SELECT id FROM dbo.a WITH (INDEX(0));",
+        "SELECT id FROM dbo.a WITH (INDEX(1));",
+        "SELECT id FROM dbo.a WITH (INDEX(0, i1));",
+        "SELECT id FROM dbo.a WITH (INDEX(0, 0));",
+        "SELECT id FROM dbo.a WITH (FORCESEEK(i1(id))) WHERE id = 1;",
+        "SELECT id FROM dbo.a WITH (FORCESEEK(i1(k, id))) WHERE k = 1 AND id = 2;",
+        "SELECT id FROM dbo.a WITH (FORCESEEK(i1(zz))) WHERE k = 1;",
+        "SELECT id FROM dbo.a WITH (INDEX(nope), IGNORE_TRIGGERS);",
+        "SELECT id FROM dbo.a WITH (INDEX(nope), READPAST, SERIALIZABLE);",
+        "DELETE dbo.a WITH (IGNORE_TRIGGERS);",
+        "DELETE dbo.a WITH (IGNORE_CONSTRAINTS);",
+        "DELETE dbo.a WITH (READPAST, HOLDLOCK);",
+        "UPDATE dbo.a WITH (KEEPIDENTITY) SET k = 1;",
+        "UPDATE dbo.a WITH (KEEPDEFAULTS) SET k = 1;",
+        "UPDATE dbo.a SET k = 1 FROM dbo.a WITH (IGNORE_TRIGGERS);",
+        "UPDATE dbo.a WITH (IGNORE_TRIGGERS) SET k = 1 FROM dbo.a;",
+        "UPDATE dbo.a WITH (TABLOCK) SET k = 1 FROM dbo.a WITH (PAGLOCK);",
+        "UPDATE dbo.a WITH (PAGLOCK) SET k = 1 FROM dbo.a WITH (PAGLOCK);",
+        "UPDATE dbo.a WITH (SNAPSHOT) SET k = 1 FROM dbo.a;",
+        "UPDATE dbo.a WITH (UPDLOCK) SET k = 1 FROM dbo.a WITH (XLOCK);",
+        "UPDATE dbo.a WITH (HOLDLOCK) SET k = 1 FROM dbo.a WITH (READPAST);",
+        "DELETE dbo.a FROM dbo.a WITH (INDEX(nope));",
     ];
 
     private static readonly string[] StepsNotPorted =
     [
-        "engine 650, tool 0: SELECT id FROM dbo.a WITH (READPAST, SERIALIZABLE);",
         "engine 8622, tool 0: SELECT id FROM dbo.a WITH (FORCESCAN, INDEX(i1)) WHERE k = 1;",
-        "engine 8171, tool 0: SELECT id FROM dbo.a WITH (IGNORE_TRIGGERS);",
         "engine 1069, tool not parsed: DELETE dbo.a WITH (INDEX(i1)) WHERE k = 1;",
     ];
 
@@ -124,6 +152,7 @@ public sealed class TableHintOracleTests : OracleTestFixture
             if (statement is SelectStatement)
             {
                 binder.Bind(tree);
+                binder.PrepareForOptimization(tree);
             }
             else
             {

@@ -40,6 +40,8 @@ public sealed class QueryOperatorState
 
     public int ImpreciseReason { get; set; }
 
+    public int RecordedBuiltin { get; set; } = ScalarDerivation.NoRecordedBuiltin;
+
     public int FirstOwnerWord { get; set; }
 
     public ulong FirstOwnerHandle { get; set; }

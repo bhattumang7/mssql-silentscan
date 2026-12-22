@@ -1,0 +1,494 @@
+using SilentScan.Core.Optimizer.Engine.Rules;
+using SilentScan.Core.Optimizer.Ir;
+
+namespace SilentScan.Tests.Unit;
+
+public sealed class IndexStrategyIndexBuilderTests
+{
+    private const ulong ForceScan = 1UL << 28;
+
+    private static readonly double CardinalityMaximum = BitConverter.Int64BitsToDouble(0x5FEFFFFFFECD1186);
+
+    private static ColRefId Id(int id) => new(id);
+
+    private static ColRefSet Columns(params int[] ids) => ColRefSet.From(ids.Select(Id));
+
+    private static IndexStrategyColumnRef Column(int id) => new(Id(id), 0x23);
+
+    private static IndexStrategyConjunct On(int column, int kind, byte marks = 0, uint arity = 2) =>
+        new() { UsedColumns = [Column(column)], OperatorId = kind * 1000 + marks, Arity = arity };
+
+    private static IndexStrategyIndexFacts Index() =>
+        new(1) { KeyColumns = [Id(1), Id(2)], CoveredColumns = Columns(1, 2), Pages = 100 };
+
+    private static IndexStrategyIndexBuildCallees Callees() =>
+        new() { Cardinality = _ => new IndexStrategyCardinalityEstimate(50, 1000) };
+
+    private static IndexStrategyConstructorInput Input(
+        IndexStrategyIndexFacts index,
+        params IndexStrategyConjunct[] conjuncts) =>
+        new(
+            new IndexStrategyContext(),
+            new IndexStrategyGetExpression(),
+            new IndexStrategyTableFacts
+            {
+                Indexes = [index],
+                StatisticsRows = 700,
+                CardinalityObjectRows = 500,
+            },
+            new IndexStrategyRequirements { RequiredColumns = [Column(2)] },
+            new KindAnalyser())
+        {
+            PredicateConjuncts = conjuncts,
+            Callees = Callees(),
+            Selectivity = 100,
+        };
+
+    private static IndexStrategyCoveringCandidate? Candidate(IndexStrategyConstructorInput input) =>
+        IndexStrategyConstructor.Construct(input).AccessPaths!.Candidates[0];
+
+    private static List<int> Numbers(IReadOnlySet<int>? set) => set is null ? [] : set.Order().ToList();
+
+    [Fact]
+    public void AnEqualityOnTheLeadingKeyIsASeek()
+    {
+        var candidate = Candidate(Input(Index(), On(1, 2)))!;
+
+        Assert.Equal(5, candidate.Flags);
+        Assert.Equal(0, candidate.Kind);
+        Assert.Equal(1, candidate.PrefixLength);
+        Assert.Equal([0], Numbers(candidate.SeekConjuncts));
+        Assert.Null(candidate.CoveredConjuncts);
+        Assert.Null(candidate.ResidualConjuncts);
+        Assert.Equal(Columns(1, 2), candidate.Provides);
+        Assert.Equal(50, candidate.SeekCardinality);
+        Assert.Equal(1000, candidate.TableRows);
+        Assert.Equal(0.1, candidate.SelectivityFraction, 12);
+        Assert.Equal(11, candidate.Cost);
+        Assert.Equal(CardinalityMaximum, candidate.MultipleSeekCardinality);
+        Assert.Equal(1.0, candidate.PagesTouchedRatio);
+        Assert.Equal(-1, candidate.FirstPartitionValue);
+        Assert.Equal(0, candidate.SecondPartitionValue);
+        Assert.Equal(0.0, candidate.PartitionFraction);
+    }
+
+    [Fact]
+    public void WithoutASeekTheTableFiguresAreUsed()
+    {
+        var candidate = Candidate(Input(Index(), On(2, 2)))!;
+
+        Assert.Null(candidate.SeekConjuncts);
+        Assert.Equal([0], Numbers(candidate.CoveredConjuncts));
+        Assert.Equal(500, candidate.SeekCardinality);
+        Assert.Equal(700, candidate.TableRows);
+        Assert.Equal(1.0, candidate.SelectivityFraction);
+        Assert.Equal(100, candidate.Cost);
+    }
+
+    [Theory]
+    [InlineData(100L, 0.0, 500.0, 1L)]
+    [InlineData(100L, 50.0, 0.0, 1L)]
+    [InlineData(0L, 50.0, 500.0, 1L)]
+    [InlineData(100L, 1000.0, 500.0, 100L)]
+    public void SeekPagesAreTheSmallerEstimate(long pages, double card, double total, long expected)
+    {
+        var input = Input(Index() with { Pages = pages }, On(1, 2));
+        input = input with
+        {
+            Table = input.Table with { CardinalityObjectRows = total },
+            Callees = new IndexStrategyIndexBuildCallees
+            {
+                Cardinality = _ => new IndexStrategyCardinalityEstimate(card, 1),
+            },
+        };
+
+        Assert.Equal(expected, Candidate(input)!.Cost);
+    }
+
+    [Fact]
+    public void ABoundOnTheNextKeyColumnExtendsTheSeek()
+    {
+        var one = Candidate(Input(Index(), On(1, 2), On(2, 3, 0x10)))!;
+        var two = Candidate(Input(Index(), On(1, 2), On(2, 3, 0x10), On(2, 4, 0x10)))!;
+        var plain = Candidate(Input(Index(), On(1, 2), On(2, 3, 0x80)))!;
+        var multiple = Candidate(Input(Index(), On(1, 2), On(2, 9, 0x20)))!;
+
+        Assert.Equal(4, one.Kind);
+        Assert.Equal([0, 1], Numbers(one.SeekConjuncts));
+        Assert.Equal(5, two.Kind);
+        Assert.Equal([0, 1, 2], Numbers(two.SeekConjuncts));
+        Assert.Equal(1, plain.Kind);
+        Assert.Equal(5, multiple.Kind);
+    }
+
+    [Theory]
+    [InlineData(3, 3)]
+    [InlineData(4, 4)]
+    [InlineData(9, 3)]
+    [InlineData(3, 9)]
+    public void OnlyOneBoundOfEachSideIsTaken(int first, int second)
+    {
+        var candidate = Candidate(Input(Index(), On(1, 2), On(2, first, 0x10), On(2, second, 0x10)))!;
+
+        Assert.Equal([0, 1], Numbers(candidate.SeekConjuncts));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void ARangeMarkOnAnOtherColumnNeedsTheSwitches(bool configuration, bool trace, bool taken)
+    {
+        var input = Input(Index(), On(1, 2), On(2, 6), On(2, 3, 0x10));
+        input = input with
+        {
+            Context = new IndexStrategyContext
+            {
+                ConfigurationByte202High = configuration,
+                TraceFlag = flag => trace && flag == 4119,
+            },
+        };
+
+        Assert.Equal(taken, Numbers(Candidate(input)!.SeekConjuncts).Contains(2));
+    }
+
+    [Fact]
+    public void RequiredSeekMarksRejectTheMultipleMark()
+    {
+        var input = Input(Index(), On(1, 2), On(2, 3, 0x20));
+        input = input with { Requirements = input.Requirements with { SeekMarksRequired = true } };
+
+        Assert.Equal([0], Numbers(Candidate(input)!.SeekConjuncts));
+    }
+
+    [Theory]
+    [InlineData(1u, false)]
+    [InlineData(2u, true)]
+    public void TooFewSeekColumnsForTheHintDropTheIndex(uint hintValue, bool stopped)
+    {
+        var input = Input(Index(), On(1, 2)) with
+        {
+            Get = new IndexStrategyGetExpression
+            {
+                ForcedIndexIds = [1],
+                Hints = new IndexStrategyTableHints { Value30 = hintValue },
+            },
+        };
+
+        var state = IndexStrategyConstructor.Construct(input);
+
+        Assert.Equal(stopped, state.AccessPaths!.Stopped);
+        Assert.Equal(stopped, state.AccessPaths.Candidates[0] is null);
+    }
+
+    [Fact]
+    public void AForceScanHintNeedsACoveringIndexAndNoSeek()
+    {
+        var get = new IndexStrategyGetExpression { Hints = new IndexStrategyTableHints { Flags = ForceScan } };
+        var covered = Candidate(Input(Index(), On(1, 2)) with { Get = get })!;
+        var missing = Candidate(Input(Index() with { CoveredColumns = Columns(1) }, On(1, 2)) with { Get = get });
+
+        Assert.Null(covered.SeekConjuncts);
+        Assert.Equal([0], Numbers(covered.CoveredConjuncts));
+        Assert.Null(missing);
+    }
+
+    [Fact]
+    public void TheNoLevelOneReferenceFlagNeedsACoveringIndex()
+    {
+        var input = Input(Index() with { CoveredColumns = Columns(1) }, On(1, 2));
+
+        Assert.NotNull(Candidate(input));
+        Assert.Null(Candidate(input with { Context = new IndexStrategyContext { Flags69 = 8 } }));
+    }
+
+    [Fact]
+    public void HiddenAndUnusableIndexesAreRejected()
+    {
+        var hidden = Index() with { SecondTypeBits = 0x80 };
+        var unusable = Input(Index(), On(1, 2));
+        unusable = unusable with { Table = unusable.Table with { UnavailableColumns = Columns(2) } };
+
+        Assert.Null(Candidate(Input(hidden, On(1, 2))));
+        Assert.NotNull(Candidate(Input(hidden, On(1, 2)) with
+        {
+            Get = new IndexStrategyGetExpression { ForcedIndexIds = [1] },
+        }));
+        Assert.Null(Candidate(unusable));
+    }
+
+    [Theory]
+    [InlineData(true, 100.0, true)]
+    [InlineData(true, 64.0, false)]
+    [InlineData(false, 100.0, false)]
+    public void AnUnmatchedFilteredColumnstoreIndexIsKeptAsAStrategy(bool flag253, double selectivity, bool kept)
+    {
+        var index = Index() with { HasFilter = true, TypeBits = 2 };
+        var input = Input(index, On(1, 2)) with
+        {
+            Context = new IndexStrategyContext { OptionBit = bit => flag253 && bit == 33 },
+            Selectivity = selectivity,
+        };
+
+        var state = IndexStrategyConstructor.Construct(input);
+
+        Assert.Null(state.AccessPaths!.Candidates[0]);
+        Assert.Equal(kept, state.FilteredStrategy is not null);
+    }
+
+    [Fact]
+    public void FilteredIndexesUseTheMatcherAndTheSetOptions()
+    {
+        var index = Index() with { HasFilter = true, FilteredRows = 200 };
+        var input = Input(index, On(1, 2));
+        var matched = input with
+        {
+            Callees = Callees() with
+            {
+                MatchFilteredIndex = (_, _, residual) =>
+                {
+                    residual.Add(0);
+                    return new IndexStrategyFilterMatch(true, false);
+                },
+            },
+        };
+        var stopping = input with
+        {
+            Callees = Callees() with { MatchFilteredIndex = (_, _, _) => new IndexStrategyFilterMatch(false, true) },
+        };
+
+        var candidate = Candidate(matched)!;
+
+        Assert.True(candidate.HasFilter);
+        Assert.Equal([0], Numbers(candidate.ResidualConjuncts));
+        Assert.Equal(0.25, candidate.SelectivityFraction, 12);
+        Assert.Null(Candidate(matched with
+        {
+            Callees = matched.Callees with { FilteredIndexSetOptionsOk = () => false },
+        }));
+        Assert.Equal(4, IndexStrategyConstructor.Construct(stopping).State);
+    }
+
+    [Theory]
+    [InlineData(false, 1000.0, true)]
+    [InlineData(true, 20.0, false)]
+    [InlineData(true, 40.0, true)]
+    public void MultipleSeeksAreBoundedByTheProductLimit(bool limited, double rows, bool taken)
+    {
+        var input = Input(Index(), On(1, 5, 0, 3));
+        input = input with
+        {
+            Context = new IndexStrategyContext { LimitsDisjunctProduct = limited },
+            Table = input.Table with { CardinalityObjectRows = rows },
+        };
+
+        Assert.Equal(taken, Candidate(input)!.SeekConjuncts is not null);
+    }
+
+    [Fact]
+    public void TheProductLimitRisesToSixtyFourUnderForceSeek()
+    {
+        var context = new IndexStrategyContext { LimitsDisjunctProduct = true };
+        var table = new IndexStrategyTableFacts { CardinalityObjectRows = 20 };
+        var forced = new IndexStrategyTableHints { Value30 = 1 };
+
+        Assert.Equal(2u, IndexStrategySeekPrefix.DisjunctProductLimit(context, table, null));
+        Assert.Equal(64u, IndexStrategySeekPrefix.DisjunctProductLimit(context, table, forced));
+        Assert.Equal(64u, IndexStrategySeekPrefix.DisjunctProductLimit(new IndexStrategyContext(), table, null));
+        Assert.Equal(
+            uint.MaxValue,
+            IndexStrategySeekPrefix.DisjunctProductLimit(context, table with { CardinalityObjectRows = 1e20 }, null));
+    }
+
+    [Theory]
+    [InlineData(true, 0UL, false, false, true)]
+    [InlineData(false, ForceScan, false, false, true)]
+    [InlineData(false, 0UL, true, true, true)]
+    [InlineData(false, 0UL, true, false, false)]
+    [InlineData(false, 0UL, false, true, false)]
+    public void SeekIsDisallowedBySamplingForceScanOrTheThreadOnPartitions(
+        bool samples,
+        ulong flags,
+        bool thread,
+        bool partitioned,
+        bool expected) =>
+        Assert.Equal(
+            expected,
+            IndexStrategySeekPrefix.DisallowsSeek(
+                new IndexStrategyContext { ThreadDisallowsPartitionedSeek = thread },
+                Index() with { HasPartitionScheme = partitioned },
+                new IndexStrategyTableHints { Flags = flags },
+                samples));
+
+    [Fact]
+    public void ADisallowedPartitionedIndexStillSeeksThePartitionColumn()
+    {
+        var input = Input(Index() with { HasPartitionScheme = true }, On(1, 2), On(2, 2)) with
+        {
+            Context = new IndexStrategyContext { ThreadDisallowsPartitionedSeek = true },
+        };
+
+        var candidate = Candidate(input)!;
+
+        Assert.Equal(1, candidate.PrefixLength);
+        Assert.Equal([0], Numbers(candidate.SeekConjuncts));
+    }
+
+    [Fact]
+    public void AnUnfixedPartitionColumnIsSkippedAndAsksForPartitions()
+    {
+        var input = Input(Index() with { HasPartitionScheme = true, PartitionSchemeArgument = 7 }, On(2, 2)) with
+        {
+            Callees = Callees() with
+            {
+                PartitionsUsed = request => new IndexStrategyPartitionsUsed(
+                    request.PartitionColumn!.Value.Value,
+                    request.PartitionSchemeArgument,
+                    0.5),
+            },
+        };
+
+        var candidate = Candidate(input)!;
+
+        Assert.Equal(7, candidate.Flags);
+        Assert.Equal(2, candidate.PrefixLength);
+        Assert.Equal([0], Numbers(candidate.SeekConjuncts));
+        Assert.Equal(1, candidate.FirstPartitionValue);
+        Assert.Equal(7, candidate.SecondPartitionValue);
+        Assert.Equal(0.5, candidate.PartitionFraction);
+    }
+
+    [Fact]
+    public void ASecondEqualityConjunctCostsItsOwnCardinality()
+    {
+        var input = Input(Index(), On(1, 2, 0x02)) with
+        {
+            Callees = new IndexStrategyIndexBuildCallees
+            {
+                Cardinality = request => new IndexStrategyCardinalityEstimate(10 * request.Conjuncts.Count, 1),
+            },
+        };
+
+        Assert.Equal(10, Candidate(input)!.MultipleSeekCardinality);
+        Assert.Equal(
+            CardinalityMaximum,
+            Candidate(input with { Context = new IndexStrategyContext { ConfigurationByte12BHigh = true } })!
+                .MultipleSeekCardinality);
+        Assert.Equal(
+            CardinalityMaximum,
+            Candidate(input with { Context = new IndexStrategyContext { TraceFlag = flag => flag == 2399 } })!
+                .MultipleSeekCardinality);
+    }
+
+    [Fact]
+    public void ASeekSpecificationAsksForThePagesTouchedRatio()
+    {
+        var input = Input(Index(), On(1, 2)) with
+        {
+            SeekSpecificationColumns = ColRefSet.Empty,
+            Callees = Callees() with
+            {
+                SimpleCompareOperand = _ => "operand",
+                PagesTouchedRatio = _ => 0.5,
+            },
+        };
+
+        var candidate = Candidate(input)!;
+
+        Assert.Equal(1, candidate.Flags);
+        Assert.Equal(0.5, candidate.PagesTouchedRatio);
+    }
+
+    [Fact]
+    public void AnUnsortedResultClearsTheUsableBit()
+    {
+        var input = Input(Index(), On(1, 2)) with { Callees = Callees() with { SortProvided = _ => false } };
+
+        Assert.False(Candidate(input)!.IsUsable);
+    }
+
+    [Fact]
+    public void ComputedColumnsWithAvailableInputsAreProvided()
+    {
+        var input = Input(Index(), On(1, 2));
+        var table = input.Table with
+        {
+            ComputedInputs =
+            [
+                new IndexStrategyComputedInput(Id(5), Columns(1)),
+                new IndexStrategyComputedInput(Id(6), Columns(9)),
+                new IndexStrategyComputedInput(Id(7), null),
+            ],
+        };
+        var based = input with
+        {
+            Table = table with { BaseIndex = new IndexStrategyIndexFacts(0) { CoveredColumns = Columns(5) } },
+            Context = new IndexStrategyContext { Flags5C = 0x1000 },
+        };
+
+        Assert.Equal(Columns(1, 2, 5, 7), Candidate(input with { Table = table })!.Provides);
+        Assert.Equal(Columns(1, 2, 7), Candidate(based)!.Provides);
+    }
+
+    [Fact]
+    public void AnOrderPreservingImpliedConjunctIsNotCovered()
+    {
+        var input = Input(Index(), On(2, 1)) with { OrderPreservingImplied = _ => [On(2, 1)] };
+
+        Assert.Equal([0], Numbers(Candidate(input)!.CoveredConjuncts));
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    public void SeeksOnlyOnImpliedConjunctsOutsideTheResidualSetAreDropped(int residual, bool kept)
+    {
+        var input = Input(Index(), On(3, 2), On(3, 2)) with
+        {
+            ExplicitConjuncts = [On(3, 2), On(3, 2)],
+            ResidualConjuncts = new HashSet<int> { residual },
+            ImpliedInequalities = (_, _) => [On(1, 2)],
+        };
+
+        Assert.Equal(kept, Candidate(input)!.SeekConjuncts is not null);
+    }
+
+    [Fact]
+    public void ADisjunctionThatSeeksTakesKindTwo()
+    {
+        var disjunction = new IndexStrategyConjunct { UsedColumns = [Column(1), Column(2)] };
+        var input = Input(Index(), disjunction) with
+        {
+            Callees = Callees() with { CheckMultipleDisjointInterval = (_, _, _) => new IndexStrategyDisjunctSeek(-1, 1) },
+        };
+
+        var candidate = Candidate(input)!;
+
+        Assert.Equal(2, candidate.Kind);
+        Assert.Equal([0], Numbers(candidate.SeekConjuncts));
+    }
+
+    private sealed class KindAnalyser : IIndexStrategyConjunctAnalyser
+    {
+        public IndexStrategyPredicateInfo GenerateRewritePredicates(
+            IndexStrategyConjunct conjunct,
+            int position,
+            IndexStrategyPredicateInfo info) => info;
+
+        public IndexStrategyPredicateInfo AnalyzeMultipleIntervals(
+            IndexStrategyConjunct conjunct,
+            int columnCount,
+            IndexStrategyPredicateInfo info) => info with { Kind = 8 };
+
+        public IndexStrategyPredicateInfo AnalyzeIntervalPredicate(
+            IndexStrategyConjunct conjunct,
+            IndexStrategyColumnRef column,
+            IndexStrategyPredicateInfo info) =>
+            info with
+            {
+                Kind = conjunct.OperatorId / 1000,
+                Column = column.Column.Value,
+                Marks = (byte)(info.Marks | (conjunct.OperatorId % 1000)),
+            };
+    }
+}

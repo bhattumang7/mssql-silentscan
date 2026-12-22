@@ -5,19 +5,39 @@ using SilentScan.Verify.Deployment;
 
 namespace SilentScan.Tests.Integration;
 
-public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
+public sealed class HistogramJoinWalkDatabase : IAsyncLifetime
 {
-    private const double ShowplanRelativePrecision = 2e-5;
     private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
-    private readonly string _databaseName = $"HistJoinWalk_{Guid.NewGuid():N}";
+
+    public string Name { get; } = $"HistJoinWalk_{Guid.NewGuid():N}";
 
     public async Task InitializeAsync()
     {
-        await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
-        await new ScriptDeployer(Options).DeployAsync(Script(), _databaseName);
+        await new DatabaseProvisioner(Options).CreateFreshAsync(Name);
+        await new ScriptDeployer(Options).DeployAsync(HistogramJoinWalkOracleTests.Script(), Name);
     }
 
-    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(Name);
+}
+
+[Trait("Category", "Oracle")]
+public sealed class HistogramJoinWalkOracleTests(HistogramJoinWalkDatabase database) : IClassFixture<HistogramJoinWalkDatabase>, IAsyncLifetime
+{
+    private const double ShowplanRelativePrecision = 2e-5;
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+    private readonly string _databaseName = database.Name;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public Task DisposeAsync() => ShowplanCostOracle.ExecuteAsync(
+        Options.BuildConnectionString(_databaseName),
+        """
+        DECLARE @drop nvarchar(max);
+        SELECT @drop = STRING_AGG(CONVERT(nvarchar(max), CONCAT('DROP STATISTICS dbo.', QUOTENAME(OBJECT_NAME(object_id)), '.', QUOTENAME(name), ';')), ' ')
+        FROM sys.stats
+        WHERE auto_created = 1 AND OBJECTPROPERTY(object_id, 'IsUserTable') = 1;
+        EXEC sys.sp_executesql @drop;
+        """);
 
     private static string Pair(string s, string aExpr, int aN, string bExpr, int bN) => $"""
         CREATE TABLE dbo.{s}A (K INT NOT NULL);
@@ -34,7 +54,7 @@ public sealed class HistogramJoinWalkOracleTests : IAsyncLifetime
 
         """;
 
-    private static string Script()
+    internal static string Script()
     {
         return Pair("Na", "n % 700", 5000, "(n * 7) % 900 + 200", 3000)
             + Pair("Sp", "CASE WHEN n % 5 < 2 THEN 100 ELSE n % 1000 END", 5000, "CASE WHEN n % 10 < 3 THEN 100 ELSE (n * 3) % 1200 END", 3000)

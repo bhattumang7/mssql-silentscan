@@ -5,11 +5,43 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public sealed class BoundConstant : ConstantOperator
 {
+    private const byte NotNullBit = 1;
+
+    private const byte NullTag = 0xff;
+
+    private const byte ExplicitLabel = 4;
+
+    private const byte CharacterLabel = 1;
+
     public BoundConstant(object arena, TypeInfo type, RuleConstant value, byte coercibility)
-        : base(arena, type, 0)
+        : base(arena, value.IsNull ? type with { Flags = (byte)(type.Flags & ~NotNullBit) } : type, 0)
     {
         Value = value;
         Coercibility = coercibility;
+    }
+
+    public static BoundConstant NullOf(object arena, TypeInfo type) =>
+        new(arena, type, new RuleConstant(true, true, 0, NullTag), 0);
+
+    public override bool DeriveType(BoundExpression node, ScalarDerivation derivation, bool raise)
+    {
+        ArgumentNullException.ThrowIfNull(derivation);
+        derivation.CheckConstantDeterminism(this);
+        if (Coercibility != ExplicitLabel)
+        {
+            if (TypeInfoConstruction.IsCharacterOrEncryptedCharacter(Type))
+            {
+                SetType(Type with { CollationWord = derivation.DefaultCollationWord });
+                Coercibility = CharacterLabel;
+            }
+            else
+            {
+                Coercibility = 0;
+            }
+        }
+
+        TypeDerived = true;
+        return true;
     }
 
     public RuleConstant Value { get; private set; }
@@ -193,11 +225,13 @@ public sealed class BoundIntrinsic(object arena, BuiltinRuleEntry entry) : Bound
 
     public BuiltinRuleEntry Entry { get; } = entry;
 
+    public bool Deterministic { get; set; } = !BuiltinProperties.IsNondeterministic(entry.Id);
+
     public override int IntrinsicId => Entry.Id;
 
     public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
     {
-        var copy = new BoundIntrinsic(arena, Entry);
+        var copy = new BoundIntrinsic(arena, Entry) { Deterministic = Deterministic };
         copy.CopyHeaderFrom(this);
         return copy;
     }
@@ -209,6 +243,7 @@ public sealed class BoundIntrinsic(object arena, BuiltinRuleEntry entry) : Bound
     public override bool DeriveType(BoundExpression node, ScalarDerivation derivation, bool raise)
     {
         ArgumentNullException.ThrowIfNull(derivation);
+        derivation.CheckIntrinsicDeterminism(node, this);
         return derivation.DeriveIntrinsic(node, Entry, raise);
     }
 }

@@ -326,6 +326,7 @@ public sealed partial class TableBinding
         for (var table = this; table is not null; table = table.Enclosing)
         {
             table.IsModificationTarget = true;
+            table.UnionCursorState = 1;
         }
     }
 

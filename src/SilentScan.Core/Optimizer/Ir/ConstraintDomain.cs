@@ -160,25 +160,32 @@ public sealed record ConstraintInterval(ConstraintBound Low, ConstraintBound Hig
 
 public sealed class ConstraintDomain
 {
-    public static readonly ConstraintDomain Unconstrained = new([ConstraintInterval.All], allowsNull: true);
+    public static readonly ConstraintDomain Unconstrained = new([ConstraintInterval.All], allowsNull: true, hasIntervalObject: false);
 
-    public static readonly ConstraintDomain Contradiction = new([], allowsNull: false);
+    public static readonly ConstraintDomain Contradiction = new([], allowsNull: false, hasIntervalObject: false);
 
-    public static readonly ConstraintDomain NullOnly = new([], allowsNull: true);
+    public static readonly ConstraintDomain NullOnly = new([], allowsNull: true, hasIntervalObject: false);
 
-    public static readonly ConstraintDomain NotNull = new([ConstraintInterval.All], allowsNull: false);
+    public static readonly ConstraintDomain NotNull = new([ConstraintInterval.All], allowsNull: false, hasIntervalObject: false);
 
     private readonly List<ConstraintInterval> _intervals;
 
-    private ConstraintDomain(List<ConstraintInterval> intervals, bool allowsNull)
+    private ConstraintDomain(List<ConstraintInterval> intervals, bool allowsNull, bool hasIntervalObject)
     {
         _intervals = NormalizeIntervals(intervals);
         AllowsNull = allowsNull;
+        HasIntervalObject = hasIntervalObject;
     }
 
     public IReadOnlyList<ConstraintInterval> Intervals => _intervals;
 
     public bool AllowsNull { get; }
+
+    public bool HasIntervalObject { get; }
+
+    internal bool IsUninformative => IsUnconstrained && !HasIntervalObject;
+
+    public ConstraintDomain WithIntervalObject() => new([.. _intervals], AllowsNull, hasIntervalObject: true);
 
     public bool IsContradiction => _intervals.Count == 0 && !AllowsNull;
 
@@ -194,28 +201,34 @@ public sealed class ConstraintDomain
 
         var low = ConstraintBound.FromValue(value, isInclusive: true);
         var high = ConstraintBound.FromValue(value, isInclusive: true);
-        return new ConstraintDomain([new ConstraintInterval(low, high)], allowsNull: false);
+        return new ConstraintDomain([new ConstraintInterval(low, high)], allowsNull: false, hasIntervalObject: true);
     }
 
     public static ConstraintDomain FromComparison(ComparisonOperator op, object? value, bool isNullSafe = false)
     {
         if (value is null)
         {
+            if (isNullSafe && op == ComparisonOperator.NotEqual)
+            {
+                return NotNull.WithIntervalObject();
+            }
+
             return isNullSafe && op == ComparisonOperator.Equal ? NullOnly : Contradiction;
         }
 
         return op switch
         {
             ComparisonOperator.Equal => FromEquals(value),
+            ComparisonOperator.NotEqual when isNullSafe => FromEquals(value).ComplementWithoutNull().Union(NullOnly),
             ComparisonOperator.NotEqual => FromEquals(value).ComplementWithoutNull(),
             ComparisonOperator.GreaterThan => new ConstraintDomain(
-                [new ConstraintInterval(ConstraintBound.FromValue(value, false), ConstraintBound.PositiveInfinity)], allowsNull: false),
+                [new ConstraintInterval(ConstraintBound.FromValue(value, false), ConstraintBound.PositiveInfinity)], allowsNull: false, hasIntervalObject: true),
             ComparisonOperator.GreaterThanOrEqual => new ConstraintDomain(
-                [new ConstraintInterval(ConstraintBound.FromValue(value, true), ConstraintBound.PositiveInfinity)], allowsNull: false),
+                [new ConstraintInterval(ConstraintBound.FromValue(value, true), ConstraintBound.PositiveInfinity)], allowsNull: false, hasIntervalObject: true),
             ComparisonOperator.LessThan => new ConstraintDomain(
-                [new ConstraintInterval(ConstraintBound.NegativeInfinity, ConstraintBound.FromValue(value, false))], allowsNull: false),
+                [new ConstraintInterval(ConstraintBound.NegativeInfinity, ConstraintBound.FromValue(value, false))], allowsNull: false, hasIntervalObject: true),
             ComparisonOperator.LessThanOrEqual => new ConstraintDomain(
-                [new ConstraintInterval(ConstraintBound.NegativeInfinity, ConstraintBound.FromValue(value, true))], allowsNull: false),
+                [new ConstraintInterval(ConstraintBound.NegativeInfinity, ConstraintBound.FromValue(value, true))], allowsNull: false, hasIntervalObject: true),
             _ => NotNull,
         };
     }
@@ -240,7 +253,12 @@ public sealed class ConstraintDomain
         }
 
         var interval = new ConstraintInterval(ConstraintBound.FromValue(low, true), ConstraintBound.FromValue(high, true));
-        var domain = interval.IsEmpty ? Contradiction : new ConstraintDomain([interval], allowsNull: false);
+        if (interval.IsEmpty)
+        {
+            return isNot ? NotNull.WithIntervalObject() : Contradiction;
+        }
+
+        var domain = new ConstraintDomain([interval], allowsNull: false, hasIntervalObject: true);
         return isNot ? domain.ComplementWithoutNull() : domain;
     }
 
@@ -263,7 +281,7 @@ public sealed class ConstraintDomain
             intervals.Add(new ConstraintInterval(b, b));
         }
 
-        var domain = intervals.Count == 0 ? Contradiction : new ConstraintDomain(intervals, allowsNull: false);
+        var domain = intervals.Count == 0 ? Contradiction : new ConstraintDomain(intervals, allowsNull: false, hasIntervalObject: true);
         return isNot ? domain.ComplementWithoutNull() : domain;
     }
 
@@ -284,7 +302,7 @@ public sealed class ConstraintDomain
             }
         }
 
-        return new ConstraintDomain(result, AllowsNull && other.AllowsNull);
+        return new ConstraintDomain(result, AllowsNull && other.AllowsNull, HasIntervalObject || other.HasIntervalObject);
     }
 
     public ConstraintDomain Union(ConstraintDomain other)
@@ -294,14 +312,15 @@ public sealed class ConstraintDomain
         var combined = new List<ConstraintInterval>(_intervals.Count + other._intervals.Count);
         combined.AddRange(_intervals);
         combined.AddRange(other._intervals);
-        return new ConstraintDomain(combined, AllowsNull || other.AllowsNull);
+        var bothDescribed = (HasIntervalObject || _intervals.Count == 0) && (other.HasIntervalObject || other._intervals.Count == 0);
+        return new ConstraintDomain(combined, AllowsNull || other.AllowsNull, bothDescribed && (HasIntervalObject || other.HasIntervalObject));
     }
 
     public ConstraintDomain ComplementWithoutNull() =>
-        new(ComplementIntervals(), allowsNull: false);
+        new(ComplementIntervals(), allowsNull: false, HasIntervalObject);
 
     public ConstraintDomain ComplementTwoValued() =>
-        new(ComplementIntervals(), allowsNull: !AllowsNull);
+        new(ComplementIntervals(), allowsNull: !AllowsNull, HasIntervalObject);
 
     private List<ConstraintInterval> ComplementIntervals()
     {

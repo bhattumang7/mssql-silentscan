@@ -102,6 +102,7 @@ public sealed class BoundPipelineShadow
             var binder = new SelectBinder(session) { WithinFunction = withinFunction };
             var tree = new QueryTreeBuilder(session, binder.Arena, variables) { InViewOrFunctionDefinition = withinFunction }.Build(select);
             binder.Bind(tree);
+            binder.PrepareForOptimization(tree);
             return (BoundPipelineOutcome.Bound, Normalize(session, tree));
         }
         catch (NotSupportedException unsupported)

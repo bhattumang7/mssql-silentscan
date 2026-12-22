@@ -138,39 +138,8 @@ public static class HistogramEvaluator
             return null;
         }
 
-        foreach (var stat in table.EffectiveStatistics.Where(s => s.FilterDefinition is null))
-        {
-            var match = FindDensityEntry(stat, columns);
-            if (match is not null && match.AllDensity > 0)
-            {
-                var lead = stat.KeyColumns.Count > 0 ? stat.KeyColumns[0] : match.Columns[0];
-                return (match.AllDensity, lead);
-            }
-        }
-
-        return null;
+        return DensityGroup.FromStatistics(table).FindDensityWithLead(columns);
     }
-
-    private static CatalogDensityVectorEntry? FindDensityEntry(CatalogStatisticsInfo stat, IReadOnlyList<string> columns)
-    {
-        foreach (var entry in stat.DensityVector)
-        {
-            if (entry.Columns.Count != columns.Count)
-            {
-                continue;
-            }
-
-            if (ColumnsMatchInAnyOrder(entry.Columns, columns))
-            {
-                return entry;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool ColumnsMatchInAnyOrder(IReadOnlyList<string> a, IReadOnlyList<string> b) =>
-        b.All(col => a.Any(existing => string.Equals(existing, col, StringComparison.OrdinalIgnoreCase)));
 
     public static double TotalHistogramRows(CatalogStatisticsInfo stat, double fallbackTableRows)
     {

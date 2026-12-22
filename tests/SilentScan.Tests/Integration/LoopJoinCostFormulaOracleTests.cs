@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
@@ -11,17 +12,18 @@ using static SilentScan.Tests.Integration.ShowplanCostOracle;
 
 namespace SilentScan.Tests.Integration;
 
-[Trait("Category", "Oracle")]
-public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
+public sealed class LoopJoinCostDatabase : IAsyncLifetime
 {
     private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
 
-    private readonly string _databaseName = $"{nameof(LoopJoinCostFormulaOracleTests)}_{Guid.NewGuid():N}";
+    public string Name { get; } = $"{nameof(LoopJoinCostFormulaOracleTests)}_{Guid.NewGuid():N}";
+
+    public string RestoreSizes { get; private set; } = "";
 
     public async Task InitializeAsync()
     {
-        await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
-        await new DatabaseProvisioner(Options).SetCompatibilityLevelAsync(_databaseName, 170);
+        await new DatabaseProvisioner(Options).CreateFreshAsync(Name);
+        await new DatabaseProvisioner(Options).SetCompatibilityLevelAsync(Name, 170);
         await new ScriptDeployer(Options).DeployAsync(
             """
             CREATE TABLE dbo.A (Id INT NOT NULL, K INT NOT NULL, Pad CHAR(100) NOT NULL DEFAULT 'x');
@@ -144,10 +146,34 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
             CREATE STATISTICS st_X_Id ON dbo.X (Id) WITH FULLSCAN;
             UPDATE STATISTICS dbo.X WITH FULLSCAN;
             """,
-            _databaseName);
+            Name);
+        await using var connection = new SqlConnection(Options.BuildConnectionString(Name));
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT STRING_AGG(CONVERT(nvarchar(max), CONCAT('UPDATE STATISTICS dbo.', OBJECT_NAME(p.object_id),
+                CASE WHEN p.index_id > 1 THEN CONCAT(' (', i.name, ')') END,
+                ' WITH ROWCOUNT = ', p.row_count, ', PAGECOUNT = ', p.in_row_data_page_count, ';')), ' ') WITHIN GROUP (ORDER BY p.object_id, p.index_id)
+            FROM sys.dm_db_partition_stats p
+            JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
+            WHERE p.object_id IN (OBJECT_ID('dbo.B'), OBJECT_ID('dbo.D'));
+            """;
+        RestoreSizes = (string)(await command.ExecuteScalarAsync())!;
     }
 
-    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(Name);
+}
+
+[Trait("Category", "Oracle")]
+public sealed class LoopJoinCostFormulaOracleTests(LoopJoinCostDatabase database) : IClassFixture<LoopJoinCostDatabase>, IAsyncLifetime
+{
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+
+    private readonly string _databaseName = database.Name;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public Task DisposeAsync() => ExecuteAsync(Options.BuildConnectionString(_databaseName), database.RestoreSizes);
 
     private const string Hints = "OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1)";
 
@@ -408,6 +434,16 @@ public sealed class LoopJoinCostFormulaOracleTests : IAsyncLifetime
         await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.D WITH ROWCOUNT = {rows}, PAGECOUNT = {tablePages};");
         await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.D (IX_D_Id) WITH ROWCOUNT = {rows}, PAGECOUNT = {indexPages};");
         await AssertJoinPlanMatchesAsync(cs, $"seek rows {rows} index pages {indexPages}", $"{query} {Hints}");
+    }
+
+    [Theory(Skip = "The rewinds of a seek whose outer side is itself a join need the engine's estimate over a joined histogram, and the server puts a lazy spool over an inner side that is a join; neither is modelled yet")]
+    [InlineData("correlated join after a join", "SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN dbo.P p JOIN dbo.D d ON p.K = d.Id")]
+    [InlineData("correlated join inside an uncorrelated inner", "SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id)")]
+    [InlineData("correlated join inside a joined inner", "SELECT a.Id, d.Id FROM dbo.A a JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id) ON a.K = p.Id")]
+    public async Task LoopJoinNestedCorrelatedSeek_MatchesShowplan(string label, string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, label, $"{query} {Hints}");
     }
 
     [Theory]

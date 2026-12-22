@@ -13,22 +13,28 @@ using SilentScan.Verify.Deployment;
 
 namespace SilentScan.Tests.Integration;
 
-[Trait("Category", "Oracle")]
-public sealed class JoinEstimateParityOracleTests : IAsyncLifetime
+public sealed class JoinEstimateDatabase : IAsyncLifetime
 {
     private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
 
-    private readonly string _databaseName = $"{nameof(JoinEstimateParityOracleTests)}_{Guid.NewGuid():N}";
+    public string Name { get; } = $"{nameof(JoinEstimateParityOracleTests)}_{Guid.NewGuid():N}";
 
     public async Task InitializeAsync()
     {
-        await new DatabaseProvisioner(Options).CreateFreshAsync(_databaseName);
-        await new ScriptDeployer(Options).DeployAsync(Script, _databaseName);
+        await new DatabaseProvisioner(Options).CreateFreshAsync(Name);
+        await new ScriptDeployer(Options).DeployAsync(JoinEstimateParityOracleTests.Script, Name);
     }
 
-    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+    public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(Name);
+}
 
-    private const string Script = """
+[Trait("Category", "Oracle")]
+public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database) : IClassFixture<JoinEstimateDatabase>
+{
+    private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
+
+    private readonly string _databaseName = database.Name;
+    internal const string Script = """
         ALTER DATABASE CURRENT SET AUTO_UPDATE_STATISTICS OFF;
         ALTER DATABASE CURRENT SET AUTO_CREATE_STATISTICS OFF;
         GO

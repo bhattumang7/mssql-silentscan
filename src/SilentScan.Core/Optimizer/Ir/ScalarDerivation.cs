@@ -20,6 +20,13 @@ public sealed partial class ScalarDerivation
     {
         ArgumentNullException.ThrowIfNull(session);
         _session = session;
+        Query = new QueryOperatorState
+        {
+            Arena = this,
+            DeterminismCode = 0,
+            SecondaryCode = 0,
+            ColumnOrdinal = 0,
+        };
     }
 
     public BindSettings Settings => _session.Settings;
@@ -27,6 +34,8 @@ public sealed partial class ScalarDerivation
     public BindErrors Errors => _session.Errors;
 
     public object Arena => this;
+
+    public int DefaultCollationWord => _session.DefaultCollationWord;
 
     public bool DeriveByRules(BoundExpression node, int kind, int firstRule, int ruleCount, bool raise)
     {
@@ -68,6 +77,16 @@ public sealed partial class ScalarDerivation
         if (entry.Id is GreatestId or LeastId)
         {
             return DeriveGreatestLeast(node, raise);
+        }
+
+        if (entry.Id == FormatMessageId)
+        {
+            return LeaveUnknown(node) || DeriveFormatMessage(node, entry, raise);
+        }
+
+        if (entry.Id is AiClassifyId or AiExtractId)
+        {
+            return LeaveUnknown(node) || DeriveAiCommon(node, entry, raise);
         }
 
         var (first, count) = IntrinsicRules(entry, node.Children.Length);

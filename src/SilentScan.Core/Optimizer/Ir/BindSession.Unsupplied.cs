@@ -30,8 +30,6 @@ public sealed partial class BindSession
 
     public bool AllowsExternalEvaluation(BoundExpression expr) => throw Unsupported(nameof(AllowsExternalEvaluation));
 
-    public bool PrepareFold(BoundExpression expr) => throw Unsupported(nameof(PrepareFold));
-
     public CompiledFold CompileFold(BoundExpression expr) => throw Unsupported(nameof(CompileFold));
 
     public bool EvaluatesWhenNotEvaluable(BoundExpression expr) => throw Unsupported(nameof(EvaluatesWhenNotEvaluable));
@@ -39,8 +37,6 @@ public sealed partial class BindSession
     public EvaluatedFold EvaluateFold(BoundExpression expr, bool alternateLargeValueStore) => throw Unsupported(nameof(EvaluateFold));
 
     public BoundExpression GenerateConstant(object? value, TypeInfo type) => throw Unsupported(nameof(GenerateConstant));
-
-    public void CompleteFold(BoundExpression expr, bool prepared) => throw Unsupported(nameof(CompleteFold));
 
     public NativeTargetFacts NativeTargetOf(QueryBindState query) => throw Unsupported(nameof(NativeTargetOf));
 

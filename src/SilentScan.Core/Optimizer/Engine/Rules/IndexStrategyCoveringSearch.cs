@@ -5,6 +5,34 @@ namespace SilentScan.Core.Optimizer.Engine.Rules;
 public sealed record IndexStrategyCoveringCandidate(byte Flags, long Cost, ColRefSet Provides)
 {
     public bool IsUsable => (Flags & 5) == 5;
+
+    public int Kind { get; init; }
+
+    public double TableRows { get; init; }
+
+    public int PrefixLength { get; init; }
+
+    public IReadOnlySet<int>? SeekConjuncts { get; init; }
+
+    public IReadOnlySet<int>? CoveredConjuncts { get; init; }
+
+    public IReadOnlySet<int>? ResidualConjuncts { get; init; }
+
+    public double SeekCardinality { get; init; }
+
+    public bool HasFilter { get; init; }
+
+    public double MultipleSeekCardinality { get; init; }
+
+    public double PagesTouchedRatio { get; init; }
+
+    public int FirstPartitionValue { get; init; }
+
+    public int SecondPartitionValue { get; init; }
+
+    public double PartitionFraction { get; init; }
+
+    public double SelectivityFraction { get; init; }
 }
 
 public sealed class IndexStrategyCoveringResult(int[] order)

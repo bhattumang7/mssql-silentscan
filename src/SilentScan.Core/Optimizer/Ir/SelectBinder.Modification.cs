@@ -41,6 +41,8 @@ public sealed partial class SelectBinder
 
     private const byte StretchByte21FBit = 4;
 
+    private const ulong IgnoreConstraintsHint = 0x200000;
+
     public TableBinding BindModification(BoundExpression tree)
     {
         ArgumentNullException.ThrowIfNull(tree);
@@ -63,6 +65,7 @@ public sealed partial class SelectBinder
         var statement = tree.Children[0]!;
         BindOperator(tree, new SelectFrame(null));
         AbandonAfterErrors();
+        PrepareForOptimization(tree);
         return ((ModificationOperator)statement.Operator).Target!;
     }
 
@@ -264,17 +267,41 @@ public sealed partial class SelectBinder
         !session.Settings.SuppressesHistoryCapture
         && (table.IsLedgerTable || table.HistoryTableId != 0 || IsInTemporalPair(table, pair => pair.CurrentTableQualifiedName));
 
-    internal void SetUpTargetTable(TableBinding table, TableBinding readCursor, bool capturesOutput, BoundExpression? checkedTree)
+    public void PrepareForOptimization(BoundExpression tree)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        TablePreparation.Run(tree, query.ClassNo, lookup.CurrentDatabaseNames, session);
+    }
+
+    internal void SetUpTargetTable(
+        TableBinding table,
+        TableBinding readCursor,
+        bool capturesOutput,
+        BoundExpression? checkedTree,
+        TableHintState? targetHints)
     {
         if (table.Remote is not null)
         {
             throw new NotSupportedException("a remote target of a data modification statement");
         }
 
+        TargetHintPropagation.Propagate(targetHints, table, readCursor, () => HasErrors, session);
+        StopOnFatal();
         ModificationTargetChecks.CheckSetup(table, query.ClassNo, capturesOutput, session.Settings, session);
         StopOnFatal();
+        if ((table.EffectiveHintFlags & IgnoreConstraintsHint) != 0)
+        {
+            query.TargetIgnoresConstraints = true;
+        }
+
         table.MarkModificationTarget();
         table.AdjustHintsForDmlTable();
+        if (table.IsPartitionedViewTarget)
+        {
+            ModificationTargetChecks.SetUpUnionWriteCursor(table.UnionWriteMembers, session.Settings, session);
+            StopOnFatal();
+            table.UnionCursorCopy = table.Copy();
+        }
         if (checkedTree is not null && CheckOptionSearch.Find(checkedTree, readCursor) is not null)
         {
             throw new NotSupportedException("the check option subquery of a view target");
@@ -287,6 +314,10 @@ public sealed partial class SelectBinder
                 column.MarkedUsed = true;
             }
         }
+
+        TargetHintPropagation.LinkReadCursor(table, readCursor);
+        readCursor.AdjustHintsForDmlTable();
+        ModificationTargetChecks.CheckReadCursorNoExpand(readCursor, default, session);
     }
 
     internal void ApplySecurityPolicy()

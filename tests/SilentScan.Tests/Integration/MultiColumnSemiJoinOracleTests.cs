@@ -5,6 +5,7 @@ using SilentScan.Verify.Deployment;
 
 namespace SilentScan.Tests.Integration;
 
+[Trait("Category", "Oracle")]
 public sealed class MultiColumnSemiJoinOracleTests : IAsyncLifetime
 {
     private const double ShowplanRelativePrecision = 2e-5;

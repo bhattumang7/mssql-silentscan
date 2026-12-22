@@ -12,6 +12,14 @@ public sealed record IndexStrategyPredicateInfo(int Kind, int Column)
 
     public const byte SkipsOtherColumnSet = 0x30;
 
+    public const byte RangeKindMark = 0x10;
+
+    public const byte MultipleKindMark = 0x20;
+
+    public const byte DefaultKindMark = 0x80;
+
+    public bool HasIndexResidual { get; init; }
+
     public byte Marks { get; init; }
 
     public ColRefSet Columns { get; init; }

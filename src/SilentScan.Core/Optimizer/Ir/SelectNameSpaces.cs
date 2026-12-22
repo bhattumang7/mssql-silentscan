@@ -61,11 +61,12 @@ public sealed class BindColumnSession : ColumnLookupSession
     public override ICatalogObject? FindQualifierObject(ObjectNameParts name, out uint number) =>
         throw new NotSupportedException(nameof(FindQualifierObject));
 
-    public override IndexHint? FindIndexHint(TableBinding table) => throw new NotSupportedException(nameof(FindIndexHint));
+    public override IndexHint? FindIndexHint(TableBinding table) => IndexHintResolution.FirstHint(table);
 
-    public override int ResolveIndexHintId(TableBinding table, string name) => throw new NotSupportedException(nameof(ResolveIndexHintId));
+    public override int ResolveIndexHintId(TableBinding table, string name) =>
+        IndexHintResolution.IdOfName(table, name, CurrentDatabaseNames);
 
-    public override int ColumnstoreIndexId(TableBinding table) => throw new NotSupportedException(nameof(ColumnstoreIndexId));
+    public override int ColumnstoreIndexId(TableBinding table) => IndexHintResolution.ColumnstoreId(table);
 
     public override ValueReference ReferenceColumn(TableBinding table, int columnId) => throw new NotSupportedException(nameof(ReferenceColumn));
 

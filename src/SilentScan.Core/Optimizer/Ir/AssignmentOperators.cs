@@ -19,7 +19,13 @@ public sealed class IdentifierOperator : BoundOperator
 
     public object? DatabaseName { get; set; }
 
-    public byte IdentifierFlags { get; set; }
+    public byte IdentifierFlags { get; set; } = SetIdentifierBit;
+
+    public void RemapValue(Func<ValueReference, ValueReference> remap)
+    {
+        ArgumentNullException.ThrowIfNull(remap);
+        Value = remap(Value);
+    }
 
     public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
     {

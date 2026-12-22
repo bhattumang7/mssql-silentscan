@@ -44,7 +44,7 @@ public sealed partial class ConstraintProperty
         }
 
         var sets = equivalences.Classes.Select(c => c.ToList()).ToList();
-        var singles = _domains.Where(d => HasInterval(d.Value)).Select(d => d.Key)
+        var singles = _domains.Where(d => HasInterval(d.Value) || d.Value.HasIntervalObject).Select(d => d.Key)
             .Union(_comparisons.Keys)
             .Where(column => !sets.Any(s => s.Contains(column)))
             .ToList();
@@ -53,7 +53,7 @@ public sealed partial class ConstraintProperty
         foreach (var members in sets)
         {
             var domain = ClassDomain(members);
-            var bounds = HasInterval(domain) && domain.Intervals.Count > 0 ? Bounds(domain) : null;
+            var bounds = (HasInterval(domain) || domain.HasIntervalObject) && domain.Intervals.Count > 0 ? Bounds(domain) : null;
             var interval = new IntervalForCE(domain.AllowsNull, bounds);
             foreach (var column in members)
             {

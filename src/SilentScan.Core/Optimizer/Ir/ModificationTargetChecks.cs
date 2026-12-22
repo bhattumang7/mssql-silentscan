@@ -1,6 +1,6 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public static class ModificationTargetChecks
+public static partial class ModificationTargetChecks
 {
     public const int SystemCatalogUpdate = 259;
 
@@ -139,11 +139,19 @@ public static class ModificationTargetChecks
         }
     }
 
-    public static void CheckSetup(TableBinding table, int queryClass, bool capturesOutput, BindSettings settings, IEngineErrorSink errors)
+    public static void CheckSetup(
+        TableBinding table,
+        int queryClass,
+        bool capturesOutput,
+        BindSettings settings,
+        IEngineErrorSink errors,
+        TargetSetupFacts facts = default)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(errors);
+        CheckPartitionedViewOutput(table, capturesOutput, errors);
+        CheckInsertNoExpand(table, facts, errors);
         if ((table.AttributeByte219 & TargetByteFlag) != 0)
         {
             RaisePair(errors, TargetByteRejected);
@@ -159,6 +167,7 @@ public static class ModificationTargetChecks
             RaisePair(errors, RemoteSourceRejected);
         }
 
+        CheckTargetHints(table, queryClass, facts, errors);
         if (table.IsTableFunction)
         {
             RaisePair(errors, TableFunctionTarget);

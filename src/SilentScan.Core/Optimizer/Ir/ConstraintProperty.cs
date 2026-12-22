@@ -97,7 +97,7 @@ public sealed partial class ConstraintProperty
             return Contradiction;
         }
 
-        if (!intersected.IsUnconstrained)
+        if (!intersected.IsUninformative)
         {
             next[colRef] = intersected;
         }
@@ -159,7 +159,7 @@ public sealed partial class ConstraintProperty
             if (other._domains.TryGetValue(col, out var domB))
             {
                 var u = domA.Union(domB);
-                if (!u.IsUnconstrained)
+                if (!u.IsUninformative)
                 {
                     result[col] = u;
                 }
@@ -167,34 +167,6 @@ public sealed partial class ConstraintProperty
         }
 
         return new ConstraintProperty(result, NoComparisons, false);
-    }
-
-    public ConstraintProperty KeepOnly(ColRefSet cols)
-    {
-        if (IsContradiction)
-        {
-            return this;
-        }
-
-        var next = new Dictionary<ColRefId, ConstraintDomain>();
-        foreach (var (col, dom) in _domains)
-        {
-            if (cols.Contains(col))
-            {
-                next[col] = dom;
-            }
-        }
-
-        var keptComparisons = new Dictionary<ColRefId, IReadOnlyList<ConstComparison>>();
-        foreach (var (col, comparisons) in _comparisons)
-        {
-            if (cols.Contains(col))
-            {
-                keptComparisons[col] = comparisons;
-            }
-        }
-
-        return new ConstraintProperty(next, keptComparisons, false);
     }
 
     public ConstraintProperty Remap(IReadOnlyList<ColRefId> childColumns, IReadOnlyList<ColRefId> parentColumns)
@@ -304,10 +276,10 @@ public sealed partial class ConstraintProperty
         }
 
         var mergedEq = CollectEquivalences(pred, equivalences ?? ColRefEquivalenceClasses.Empty);
-        return prop.PropagateEquivalences(mergedEq);
+        return prop.PropagateEquivalences(mergedEq, colRefs);
     }
 
-    public ConstraintProperty PropagateEquivalences(ColRefEquivalenceClasses? equivalences)
+    public ConstraintProperty PropagateEquivalences(ColRefEquivalenceClasses? equivalences, ColRefTable? colRefs = null)
     {
         if (IsContradiction)
         {
@@ -318,7 +290,7 @@ public sealed partial class ConstraintProperty
         var prop = this;
         while (true)
         {
-            var induced = prop.AddConstantEqualityClasses(classes);
+            var induced = prop.AddConstantEqualityClasses(prop.AddConstantSetClasses(classes, colRefs));
             var next = prop.ApplyEquivalenceClasses(induced);
             if (next.IsContradiction)
             {
@@ -423,7 +395,7 @@ public sealed partial class ConstraintProperty
 
                 return eq;
 
-            case ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false, Left: ScaColRef l, Right: ScaColRef r }
+            case ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaColRef r }
                 when l.ColRef != r.ColRef:
                 return eq.AddEquality(l.ColRef, r.ColRef);
 
@@ -451,7 +423,7 @@ public sealed partial class ConstraintProperty
             var meta = colRefs.Get(b.ColRef);
             if (!meta.IsNullable)
             {
-                result = result.Constrain(b.ColRef, ConstraintDomain.NotNull);
+                result = result.AndNotNullable(b.ColRef);
             }
         }
 
@@ -547,6 +519,9 @@ public sealed partial class ConstraintProperty
             case ScaConst { IsNull: false, Value: bool b }:
                 return b ? Empty : Contradiction;
 
+            case ScaConst { IsNull: true }:
+                return Contradiction;
+
             case ScaLogical { Operator: LogicalBoolOp.And } andOp:
             {
                 var acc = Empty;
@@ -595,7 +570,7 @@ public sealed partial class ConstraintProperty
 
                 var twoValued = IsTwoValuedPredicate(child);
                 var inner = ExtractCore(child, colRefs);
-                if (!inner.IsContradiction && inner._domains.Count == 1)
+                if (!inner.IsContradiction && inner._domains.Count == 1 && !inner._domains.First().Value.IsUnconstrained)
                 {
                     var (col, dom) = inner._domains.First();
                     return Empty.Constrain(col, twoValued ? dom.ComplementTwoValued() : dom.ComplementWithoutNull());

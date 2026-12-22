@@ -89,6 +89,22 @@ public sealed record IndexStrategyIndexFacts(int IndexId)
 
     public long DeltaStorePagesAt28 { get; init; }
 
+    public bool HasFilter { get; init; }
+
+    public long FilteredRows { get; init; }
+
+    public bool HasPartitionScheme { get; init; }
+
+    public int PartitionSchemeArgument { get; init; }
+
+    public ColRefId? PartitionIdColumn { get; init; }
+
+    public IReadOnlyList<bool> KeyDescending { get; init; } = [];
+
+    public ColRefSet VirtualKeyColumns { get; init; }
+
+    public bool StorageAnswersVirtual8 { get; init; } = true;
+
     public bool IsColumnstore => (TypeBits & 2) != 0;
 
     public bool IsClustered => (TypeBits & 4) != 0;
@@ -111,8 +127,18 @@ public sealed record IndexStrategyComputedExpression(int OperatorId)
 
 public sealed record IndexStrategyComputedColumn(int Ordinal, byte ValueClass, IndexStrategyComputedExpression Expression);
 
+public sealed record IndexStrategyComputedInput(ColRefId Column, ColRefSet? UsedColumns);
+
 public sealed record IndexStrategyTableFacts
 {
+    public ColRefSet UnavailableColumns { get; init; }
+
+    public IReadOnlyList<IndexStrategyComputedInput> ComputedInputs { get; init; } = [];
+
+    public double StatisticsRows { get; init; }
+
+    public double? CardinalityObjectRows { get; init; }
+
     public IReadOnlyList<IndexStrategyIndexFacts> Indexes { get; init; } = [];
 
     public IndexStrategyIndexFacts? BaseIndex { get; init; }
@@ -151,6 +177,8 @@ public sealed record IndexStrategyTableHints
     public float SampleValue { get; init; } = 100f;
 
     public uint Value30 { get; init; }
+
+    public bool HasValue20 { get; init; }
 }
 
 public sealed record IndexStrategyExpression(int OperatorId)
@@ -175,6 +203,8 @@ public sealed record IndexStrategyGetExpression
     public bool OperatorVirtual1E0 { get; init; }
 
     public ColRefSet OutputColumns { get; init; }
+
+    public int Arity { get; init; }
 }
 
 public sealed record IndexStrategyPlanHintMatch(IReadOnlyList<int> IndexIds, IReadOnlyList<bool> Marked);
@@ -194,6 +224,8 @@ public sealed record IndexStrategyRequirements
     public bool HasDistributionRequirement { get; init; }
 
     public bool DistributionSatisfied { get; init; }
+
+    public bool SeekMarksRequired { get; init; }
 }
 
 public sealed record IndexStrategyInsertTarget(int DatabaseId, int ObjectId)
@@ -256,6 +288,12 @@ public sealed record IndexStrategyContext
     public bool ConfigurationBit473 { get; init; }
 
     public bool ForceSortAndRecompute { get; init; }
+
+    public bool ConfigurationByte12BHigh { get; init; }
+
+    public bool ThreadDisallowsPartitionedSeek { get; init; }
+
+    public bool LimitsDisjunctProduct { get; init; }
 
     public bool SamplingRequiresAlignedPartitions { get; init; }
 

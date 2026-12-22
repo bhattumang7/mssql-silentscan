@@ -1373,7 +1373,7 @@ public static class PlanRegressionAnalyzer
             opts = opts with { AssumeCorrelatedDistinctValues = true };
         }
 
-        if (traceFlags.Contains(9474))
+        if (traceFlags.Contains(9474) || traceFlags.Contains(9478) || traceFlags.Contains(9480))
         {
             opts = opts with { UseFineHistogramJoinAlignment = true };
         }

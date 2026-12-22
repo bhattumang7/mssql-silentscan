@@ -28,8 +28,10 @@ public sealed record IndexStrategyConstructorInput(
     IndexStrategyTableFacts Table,
     IndexStrategyRequirements Requirements,
     IIndexStrategyConjunctAnalyser Analyser,
-    Func<IndexStrategyIndexBuildRequest, IndexStrategyIndexBuildResult> BuildIndex)
+    Func<IndexStrategyIndexBuildRequest, IndexStrategyIndexBuildResult>? BuildIndex = null)
 {
+    public IndexStrategyIndexBuildCallees Callees { get; init; } = new();
+
     public IndexStrategyExpression? Parent { get; init; }
 
     public IndexStrategyRuleContext? RuleContext { get; init; }
@@ -96,6 +98,8 @@ public sealed class IndexStrategyState
     public IReadOnlyList<int> ConjunctSources { get; internal set; } = [];
 
     public IReadOnlySet<int> ImpliedFromOrder { get; internal set; } = new SortedSet<int>();
+
+    public IReadOnlySet<int>? ResidualConjuncts { get; internal set; }
 
     public IReadOnlyList<IndexStrategyPredicateInfo> Predicates { get; internal set; } = [];
 
@@ -325,6 +329,7 @@ public static class IndexStrategyConstructor
         state.Conjuncts = conjuncts;
         state.ConjunctSources = sources;
         state.ImpliedFromOrder = impliedFromOrder;
+        state.ResidualConjuncts = residual;
         state.Predicates = predicates;
         state.Sets = sets;
         state.ReferencedColumns = sets.ReferencedColumns;
@@ -399,7 +404,7 @@ public static class IndexStrategyConstructor
             table,
             input.Get,
             input.Requirements,
-            input.BuildIndex)
+            input.BuildIndex ?? new IndexStrategyIndexBuilder(input, state).Build)
         {
             ReferencedColumns = state.ReferencedColumns,
             HasExpressionColumn = state.HasExpressionColumn,
