@@ -97,4 +97,12 @@ public sealed class TypeInfoConstructionTests
         Assert.Equal(0x1008, TypeInfoConstruction.CreateWithCollation(TdsTypeCode.VarChar, true, 0x1008).CollationWord);
         Assert.Equal(0, TypeInfoConstruction.CreateWithCollation(TdsTypeCode.SqlInt, true, 0x1008).CollationWord);
     }
+
+    [Fact]
+    public void InputsBeyondTheTablesAreRefusedInsteadOfGuessed()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => TypeInfoConstruction.CreateWithPrecision(TdsTypeCode.SqlDecimal, true, 41, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TypeInfoConstruction.CreateWithTimeScale(TdsTypeCode.Time, true, 8));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TypeInfoConstruction.CreateWithTimeScale(TdsTypeCode.SqlInt, true, 0));
+    }
 }

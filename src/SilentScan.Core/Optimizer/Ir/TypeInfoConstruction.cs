@@ -6,6 +6,8 @@ public static class TypeInfoConstruction
 
     private const int PrecisionTableSize = 41;
 
+    private const int MaxTimeScale = 7;
+
     private static readonly byte[] LengthFromPrecision = BuildLengthFromPrecision();
 
     private static readonly byte[][] TimeLengthAndPrecision =
@@ -29,13 +31,15 @@ public static class TypeInfoConstruction
 
     public static TypeInfo CreateWithPrecision(byte xvt, bool nullable, byte precision, byte scale)
     {
-        var lengthByPrecision = precision < PrecisionTableSize ? LengthFromPrecision[precision] : 0;
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(precision, PrecisionTableSize);
+        var lengthByPrecision = LengthFromPrecision[precision];
         var held = InitWithMaxLength(xvt, lengthByPrecision);
         return WithNullability(held with { Precision = precision, Scale = scale }, nullable);
     }
 
     public static TypeInfo CreateWithTimeScale(byte xvt, bool nullable, byte scale)
     {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(scale, MaxTimeScale);
         var init = WithNullability(Init(xvt), nullable);
         var row = xvt switch
         {
