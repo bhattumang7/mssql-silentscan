@@ -55,8 +55,8 @@ public static class ConversionTargetType
             return new ConversionTargetResult(false, self);
         }
 
-        var notNull = (self.Type.Flags & NotNullBit) == 0;
-        self = Build(self, source, target, notNull, options, environment);
+        var nullable = (self.Type.Flags & NotNullBit) == 0;
+        self = Build(self, source, target, nullable, options, environment);
         return new ConversionTargetResult(true, Finish(self, source, environment));
     }
 
@@ -101,17 +101,17 @@ public static class ConversionTargetType
 
     private const int StandInCollation = 0x1008;
 
-    private static AlgTypeInfo Build(AlgTypeInfo self, TypeInfo source, byte target, bool notNull, ConversionTargetOptions options, IConversionTargetEnvironment environment)
+    private static AlgTypeInfo Build(AlgTypeInfo self, TypeInfo source, byte target, bool nullable, ConversionTargetOptions options, IConversionTargetEnvironment environment)
     {
         var ordinal = new TypeInfo(target, 0, 0, 0, 0, 0).Ordinal ?? throw new ArgumentOutOfRangeException(nameof(target));
         if (ordinal is ConversionTables.Decimal or ConversionTables.Numeric)
         {
-            return BuildNumeric(self, source, target, notNull, options);
+            return BuildNumeric(self, source, target, nullable, options);
         }
 
         if (target is TdsTypeCode.Text or TdsTypeCode.NText)
         {
-            return BuildLargeText(self, source, target, notNull, options, environment);
+            return BuildLargeText(self, source, target, nullable, options, environment);
         }
 
         if (IsCharacterTarget(ordinal))
@@ -121,7 +121,7 @@ public static class ConversionTargetType
 
         if (ordinal is ConversionTables.Binary or ConversionTables.VarBinary)
         {
-            return BuildBinary(self, source, target, notNull, options, environment);
+            return BuildBinary(self, source, target, nullable, options, environment);
         }
 
         if (target == TdsTypeCode.UserDefined)
@@ -132,35 +132,35 @@ public static class ConversionTargetType
         if (target is TdsTypeCode.Time or TdsTypeCode.DateTime2 or TdsTypeCode.DateTimeOffset)
         {
             var scale = ScaleOfTimeSource(source);
-            return self with { Type = TypeInfoConstruction.CreateWithTimeScale(target, notNull, (byte)scale) };
+            return self with { Type = TypeInfoConstruction.CreateWithTimeScale(target, nullable, (byte)scale) };
         }
 
-        return self with { Type = TypeInfoConstruction.Create(target, notNull) };
+        return self with { Type = TypeInfoConstruction.Create(target, nullable) };
     }
 
-    private static AlgTypeInfo BuildNumeric(AlgTypeInfo self, TypeInfo source, byte target, bool notNull, ConversionTargetOptions options)
+    private static AlgTypeInfo BuildNumeric(AlgTypeInfo self, TypeInfo source, byte target, bool nullable, ConversionTargetOptions options)
     {
         var current = self.Type;
         switch (source.Xvt)
         {
             case TdsTypeCode.TinyInt or TdsTypeCode.SmallInt or TdsTypeCode.SqlInt:
                 var precision = options.PrecisionOverride != 0 ? options.PrecisionOverride : (byte)SafeConversion.Precision(current);
-                return self with { Type = TypeInfoConstruction.CreateWithPrecision(target, notNull, precision, 0) };
+                return self with { Type = TypeInfoConstruction.CreateWithPrecision(target, nullable, precision, 0) };
             case TdsTypeCode.SmallDateTime or TdsTypeCode.Money or TdsTypeCode.DateTime or TdsTypeCode.SmallMoney or TdsTypeCode.BigInt:
                 var scale = (byte)SafeConversion.Scale(current);
-                return self with { Type = TypeInfoConstruction.CreateWithPrecision(target, notNull, (byte)SafeConversion.Precision(current), scale) };
+                return self with { Type = TypeInfoConstruction.CreateWithPrecision(target, nullable, (byte)SafeConversion.Precision(current), scale) };
             default:
                 return self with
                 {
-                    Type = TypeInfoConstruction.Create(target, notNull),
+                    Type = TypeInfoConstruction.Create(target, nullable),
                     ConversionFlags = (byte)(self.ConversionFlags | NumericDefaultFlag),
                 };
         }
     }
 
-    private static AlgTypeInfo BuildLargeText(AlgTypeInfo self, TypeInfo source, byte target, bool notNull, ConversionTargetOptions options, IConversionTargetEnvironment environment)
+    private static AlgTypeInfo BuildLargeText(AlgTypeInfo self, TypeInfo source, byte target, bool nullable, ConversionTargetOptions options, IConversionTargetEnvironment environment)
     {
-        var built = TypeInfoConstruction.CreateWithCollation(target, notNull, environment.DefaultCollationWord);
+        var built = TypeInfoConstruction.CreateWithCollation(target, nullable, environment.DefaultCollationWord);
         if (options.CollationOverride != NoCollationOverride && TypeInfoConstruction.IsCharacterOrEncryptedCharacter(built))
         {
             built = built with { CollationWord = (int)options.CollationOverride };
@@ -213,9 +213,9 @@ public static class ConversionTargetType
         return SetHeldLengthAndTrimming(current, source, options, environment, trimBeforeLength: false);
     }
 
-    private static AlgTypeInfo BuildBinary(AlgTypeInfo self, TypeInfo source, byte target, bool notNull, ConversionTargetOptions options, IConversionTargetEnvironment environment)
+    private static AlgTypeInfo BuildBinary(AlgTypeInfo self, TypeInfo source, byte target, bool nullable, ConversionTargetOptions options, IConversionTargetEnvironment environment)
     {
-        var current = self with { Type = TypeInfoConstruction.Create(target, notNull) };
+        var current = self with { Type = TypeInfoConstruction.Create(target, nullable) };
         if (!options.KeepTrailingPadding)
         {
             current = current with { Type = TrimFlagRules.SetNoTrimOn(current.Type) };
