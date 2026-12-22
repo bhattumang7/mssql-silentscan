@@ -32,10 +32,6 @@ public interface IGroupingEnvironment : IEngineErrorSink
 
 public static class GroupingChecks
 {
-    private const int SubqueryClassNo = 0x5b;
-
-    private const int SecondSubqueryClassNo = 0x5c;
-
     private const int SelectClause = 2;
 
     private const int HavingClause = 7;
@@ -70,7 +66,7 @@ public static class GroupingChecks
     {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(environment);
-        if (expression.Operator.ClassNo is SubqueryClassNo or SecondSubqueryClassNo)
+        if (expression.Operator.ClassNo is ScalarClassNo.Subquery or ScalarClassNo.SecondSubquery)
         {
             return;
         }

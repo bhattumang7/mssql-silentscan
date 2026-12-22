@@ -28,6 +28,12 @@ public sealed partial class BindSettings
 
     public bool AnsiPaddingOn { get; init; } = true;
 
+    public bool AnsiNullsOn { get; init; } = true;
+
+    public bool FabricDatabase { get; init; }
+
+    public bool QueryRestrictsEncryptedTargets { get; init; }
+
     public ulong AvailableStackBytes { get; init; } = WorkerThreadStackBytes;
 
     public HashSet<int> GlobalTraceFlags { get; init; } = [];

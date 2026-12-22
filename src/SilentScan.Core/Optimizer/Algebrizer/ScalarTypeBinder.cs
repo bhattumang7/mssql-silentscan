@@ -29,6 +29,9 @@ public static class ScalarTypeBinder
         };
     }
 
+    public static DerivedScalarType DeriveType(ScalarOp expr, ColRefTable colRefs, BindSession session) =>
+        DerivedScalarTypeBinder.Derive(expr, colRefs, session);
+
     public static ScalarOp InsertImplicitConversions(
         ScalarOp expr,
         ColRefTable colRefs,

@@ -2,9 +2,20 @@ using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct RuleConstant(bool KeepsTypePrecision, bool IsNull, int Value);
+public readonly record struct RuleConstant(bool KeepsTypePrecision, bool IsNull, int Value, byte Tag = 0, string? Text = null, int ByteLength = 0);
 
-public sealed record RuleOperand(TypeInfo Type, byte Coercibility, int ClassNo, bool IsVariable = false, RuleConstant? Constant = null);
+public sealed record RuleOperand(TypeInfo Type, byte Coercibility, int ClassNo, bool IsVariable = false, RuleConstant? Constant = null)
+{
+    public RuleConstant? Constant { get; set; } = Constant;
+
+    public bool ColumnSupportsFileFunctions { get; init; }
+
+    public bool IsConstant => ClassNo == ScalarClassNo.Constant;
+
+    public bool IsColumnReference => ClassNo == ScalarClassNo.Identifier && !IsVariable;
+
+    public RuleConstant Folded => Constant ?? throw new InvalidOperationException("The constant operand has no value.");
+}
 
 public readonly record struct RuleOperator(int ClassNo, int Kind, int IntrinsicId, uint LabelCode);
 
@@ -23,7 +34,7 @@ public readonly record struct OperatorRule(ushort FirstParameter, byte Parameter
     }
 }
 
-public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyList<RuleOperand> operands, IEngineErrorSink errors)
+public abstract partial class OperatorRuleDerivation(RuleOperator expression, IReadOnlyList<RuleOperand> operands, IEngineErrorSink errors)
 {
     public const int NoRuleForEncryptedOperand = 33276;
 
@@ -42,16 +53,6 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
     public const int UnicodeStringCallback = 6;
 
     public const int FullMatch = 4;
-
-    private const int IdentifierClass = 0x63;
-
-    private const int ArithmeticClass = 0x57;
-
-    private const int IntrinsicClass = 0x58;
-
-    private const int AggregateClass = 0x5a;
-
-    private const int ComparisonClass = 0x64;
 
     private const byte UntypedCode = 0x1f;
 
@@ -104,8 +105,6 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
     protected abstract bool TryCastOperand(int index, AlgTypeInfo target, bool raise);
 
     protected abstract void ReportNoMatch(int bestCode, int bestScore, int bestRule);
-
-    protected abstract bool RunOtherCallback(int callback, AlgTypeInfo[] elements, bool raise);
 
     public bool Derive(int firstRule, int ruleCount, bool raise)
     {
@@ -316,7 +315,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
             && first.Scale == second.Scale
             && CompileTimeEnvironment.VectorDimensionCapacity(second) == CompileTimeEnvironment.VectorDimensionCapacity(first)
             && SessionAllowsVectorComparison
-            && expression.ClassNo == ComparisonClass
+            && expression.ClassNo == ScalarClassNo.Comparison
             && IsEqualComparison((uint)expression.Kind))
         {
             return false;
@@ -434,14 +433,14 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
 
         var precision = ConstantPrecision(element.Type.Xvt, index);
         var other = UntypedCode;
-        if (expression.ClassNo is ArithmeticClass or ComparisonClass && operands.Count == 2)
+        if (expression.ClassNo is ScalarClassNo.Arithmetic or ScalarClassNo.Comparison && operands.Count == 2)
         {
             other = operands[1 - index].Type.Xvt;
         }
 
         var finalized = FinalizeParameterType(target, element.Type.Xvt, other);
         var collation = ConversionTargetType.NoCollationOverride;
-        if (expression.ClassNo == ComparisonClass && operands.Count == 2)
+        if (expression.ClassNo == ScalarClassNo.Comparison && operands.Count == 2)
         {
             var child = operands[index];
             var peer = operands[1 - index].Type;
@@ -451,7 +450,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
             }
         }
 
-        var keepPadding = expression.ClassNo == IntrinsicClass && CompatibilityLevel < 100 && expression.IntrinsicId == 0x178;
+        var keepPadding = expression.ClassNo == ScalarClassNo.Intrinsic && CompatibilityLevel < 100 && expression.IntrinsicId == 0x178;
         var options = new ConversionTargetOptions(raise, precision, keepPadding, unlimited, collation);
         var result = ConversionTargetType.Convert(element, finalized, options, ConversionEnvironment(index));
         _elements[index] = result.Type;
@@ -461,7 +460,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
     public bool DeriveResult(OperatorRule row, bool raise)
     {
         var nullable = IsResultNullable(row.NullabilityMode);
-        var arithmetic = expression.ClassNo == ArithmeticClass && operands.Count == 2;
+        var arithmetic = expression.ClassNo == ScalarClassNo.Arithmetic && operands.Count == 2;
         var code = FinalizeResultType(row.ResultTypeCode, _elements, arithmetic);
         if (code is TdsTypeCode.SqlChar or TdsTypeCode.VarChar or TdsTypeCode.Text or TdsTypeCode.NChar or TdsTypeCode.NVarChar or TdsTypeCode.NText)
         {
@@ -578,12 +577,12 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
             return;
         }
 
-        if (expression.ClassNo == IntrinsicClass && expression.IntrinsicId == 0x18e)
+        if (expression.ClassNo == ScalarClassNo.Intrinsic && expression.IntrinsicId == 0x18e)
         {
             return;
         }
 
-        if (expression.ClassNo == AggregateClass && (AggregateAnswers(4) || AggregateAnswers(0x24)))
+        if (expression.ClassNo == ScalarClassNo.Aggregate && (AggregateAnswers(4) || AggregateAnswers(0x24)))
         {
             return;
         }
@@ -593,15 +592,15 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
 
     private bool ChecksBinaryOperand()
     {
-        if (expression.ClassNo == IntrinsicClass && expression.IntrinsicId is 0x275 or 0x276 or 0x277 or 0x27a or 0x27b or 0x27d)
+        if (expression.ClassNo == ScalarClassNo.Intrinsic && expression.IntrinsicId is 0x275 or 0x276 or 0x277 or 0x27a or 0x27b or 0x27d)
         {
             return true;
         }
 
-        return expression.ClassNo == AggregateClass && (AggregateAnswers(0x44) || AggregateAnswers(0x49));
+        return expression.ClassNo == ScalarClassNo.Aggregate && (AggregateAnswers(0x44) || AggregateAnswers(0x49));
     }
 
-    private bool IsNullTest() => expression.ClassNo == ComparisonClass && (uint)expression.Kind is NullTestNegatedKind or NullTestKind;
+    private bool IsNullTest() => expression.ClassNo == ScalarClassNo.Comparison && (uint)expression.Kind is NullTestNegatedKind or NullTestKind;
 
     private static int ParameterRow(int parameter) => OperatorRuleData.ParameterIndexes[parameter] * 4;
 
@@ -811,7 +810,7 @@ public abstract class OperatorRuleDerivation(RuleOperator expression, IReadOnlyL
                 outcome = OperatorTypeCallbacks.UnicodeStringComparison(_elements, operands[0].Type, operands[1].Type);
                 break;
             default:
-                return RunOtherCallback(callback, _elements, raise);
+                return RunIntrinsicCallback((IntrinsicCallbackKind)callback, raise);
         }
 
         if (outcome.ErrorNumber != 0)

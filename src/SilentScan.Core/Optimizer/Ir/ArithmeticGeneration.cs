@@ -7,14 +7,12 @@ public interface IArithmeticBuildEnvironment : ICopyEnvironment
 
 public sealed class ArithmeticOperator : BoundOperator
 {
-    public const int ArithmeticClassNo = 0x57;
-
     private const byte ConstructedState = 1;
 
     public ArithmeticOperator(object arena, int operation, TypeInfo type, uint lineNumber)
         : base(arena, type, ConstructedState, lineNumber) => Operation = operation;
 
-    public override int ClassNo => ArithmeticClassNo;
+    public override int ClassNo => ScalarClassNo.Arithmetic;
 
     public int Operation { get; }
 
@@ -33,6 +31,30 @@ public sealed class ArithmeticOperator : BoundOperator
     public override void AfterCopy(BoundExpression node)
     {
     }
+
+    public override bool DeriveType(BoundExpression node, ScalarDerivation derivation, bool raise)
+    {
+        ArgumentNullException.ThrowIfNull(derivation);
+        var (first, count) = RulesFor(derivation.Settings.CompatibilityLevel);
+        return derivation.DeriveByRules(node, Operation, first, count, raise);
+    }
+
+    private (int First, int Count) RulesFor(int compatibilityLevel) => Operation switch
+    {
+        0 => (compatibilityLevel >= 110 ? 0x11a : 0x12b, 0x11),
+        1 => (compatibilityLevel >= 110 ? 0xe4 : 0xf0, 0xc),
+        2 => (0x13c, 0xa),
+        3 => (0xd1, 0xa),
+        4 => (0xb5, 8),
+        5 => (0xdc, 8),
+        7 => (0x3d, 5),
+        8 => (0xa3, 5),
+        9 => (0x158, 5),
+        10 => (0x98, 6),
+        13 => (0xa8, 6),
+        14 => (0xae, 6),
+        _ => throw new NotSupportedException($"rules of arithmetic operation {Operation}"),
+    };
 }
 
 public static class ArithmeticGeneration

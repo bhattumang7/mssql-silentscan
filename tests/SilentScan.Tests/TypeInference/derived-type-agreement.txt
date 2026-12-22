@@ -1,0 +1,10118 @@
+-c0
+c0 + 1
+c0 * 2.50
+c0 + 'ab'
+c0 + N'ab'
+ISNULL(c0, NULL)
+ISNULL(NULL, c0)
+ISNULL(c0, 0)
+LEN(c0)
+DATALENGTH(c0)
+ASCII(c0)
+UNICODE(c0)
+CHAR(c0)
+NCHAR(c0)
+ISNUMERIC(c0)
+ABS(c0)
+SIGN(c0)
+CEILING(c0)
+FLOOR(c0)
+SQRT(c0)
+POWER(c0, 2)
+EXP(c0)
+c0 IS NULL
+c0 IS NOT NULL
+c0 LIKE 'a%'
+c0 IN (1, 2)
+c0 IN ('a', 'b')
+c0 BETWEEN 1 AND 5
+c0 = 1
+c0 = 'a'
+c0 = N'a'
+c0 + c0
+c0 - c0
+c0 * c0
+c0 / c0
+c0 % c0
+ISNULL(c0, c0)
+c0 = c0
+c0 <> c0
+c0 < c0
+c0 >= c0
+c0 + c1
+c0 - c1
+c0 * c1
+c0 / c1
+c0 % c1
+c0 & c1
+c0 | c1
+c0 ^ c1
+ISNULL(c0, c1)
+c0 = c1
+c0 <> c1
+c0 < c1
+c0 >= c1
+c0 + c2
+c0 - c2
+c0 * c2
+c0 / c2
+c0 % c2
+c0 & c2
+c0 | c2
+c0 ^ c2
+ISNULL(c0, c2)
+c0 = c2
+c0 <> c2
+c0 < c2
+c0 >= c2
+c0 + c3
+c0 - c3
+c0 * c3
+c0 / c3
+c0 % c3
+c0 & c3
+c0 | c3
+c0 ^ c3
+ISNULL(c0, c3)
+c0 = c3
+c0 <> c3
+c0 < c3
+c0 >= c3
+c0 + c4
+c0 - c4
+c0 * c4
+c0 / c4
+c0 % c4
+c0 & c4
+c0 | c4
+c0 ^ c4
+ISNULL(c0, c4)
+c0 = c4
+c0 <> c4
+c0 < c4
+c0 >= c4
+c0 + c5
+c0 - c5
+c0 * c5
+c0 / c5
+c0 % c5
+ISNULL(c0, c5)
+c0 = c5
+c0 <> c5
+c0 < c5
+c0 >= c5
+c0 + c6
+c0 - c6
+c0 * c6
+c0 / c6
+c0 % c6
+ISNULL(c0, c6)
+c0 = c6
+c0 <> c6
+c0 < c6
+c0 >= c6
+c0 + c7
+c0 - c7
+c0 * c7
+c0 / c7
+c0 % c7
+ISNULL(c0, c7)
+c0 = c7
+c0 <> c7
+c0 < c7
+c0 >= c7
+c0 + c8
+c0 - c8
+c0 * c8
+c0 / c8
+c0 % c8
+ISNULL(c0, c8)
+c0 = c8
+c0 <> c8
+c0 < c8
+c0 >= c8
+c0 + c9
+c0 - c9
+c0 * c9
+c0 / c9
+c0 % c9
+ISNULL(c0, c9)
+c0 = c9
+c0 <> c9
+c0 < c9
+c0 >= c9
+c0 + c10
+c0 - c10
+c0 * c10
+c0 / c10
+c0 % c10
+ISNULL(c0, c10)
+c0 = c10
+c0 <> c10
+c0 < c10
+c0 >= c10
+c0 + c11
+c0 - c11
+c0 * c11
+c0 / c11
+c0 % c11
+c0 & c11
+c0 | c11
+c0 ^ c11
+c0 + c12
+c0 - c12
+c0 * c12
+c0 / c12
+c0 % c12
+c0 & c12
+c0 | c12
+c0 ^ c12
+c0 + c13
+c0 - c13
+c0 * c13
+c0 / c13
+c0 % c13
+c0 = c13
+c0 <> c13
+c0 < c13
+c0 >= c13
+c0 + c14
+c0 - c14
+c0 * c14
+c0 / c14
+c0 % c14
+c0 = c14
+c0 <> c14
+c0 < c14
+c0 >= c14
+c0 + c15
+c0 - c15
+c0 * c15
+c0 / c15
+c0 % c15
+c0 & c15
+c0 | c15
+c0 ^ c15
+c0 + c16
+c0 - c16
+c0 * c16
+c0 / c16
+c0 % c16
+c0 & c16
+c0 | c16
+c0 ^ c16
+c0 + c17
+c0 - c17
+c0 * c17
+c0 / c17
+c0 % c17
+ISNULL(c0, c17)
+c0 = c17
+c0 <> c17
+c0 < c17
+c0 >= c17
+c0 + c18
+c0 - c18
+c0 * c18
+c0 / c18
+c0 % c18
+ISNULL(c0, c18)
+c0 = c18
+c0 <> c18
+c0 < c18
+c0 >= c18
+c0 + c19
+c0 - c19
+c0 * c19
+c0 / c19
+c0 % c19
+ISNULL(c0, c19)
+c0 = c19
+c0 <> c19
+c0 < c19
+c0 >= c19
+c0 + c20
+c0 - c20
+c0 * c20
+c0 / c20
+c0 % c20
+ISNULL(c0, c20)
+c0 = c20
+c0 <> c20
+c0 < c20
+c0 >= c20
+c0 + c21
+c0 - c21
+c0 * c21
+c0 / c21
+c0 % c21
+ISNULL(c0, c21)
+c0 = c21
+c0 <> c21
+c0 < c21
+c0 >= c21
+c0 + c22
+c0 - c22
+c0 * c22
+c0 / c22
+c0 % c22
+ISNULL(c0, c22)
+c0 = c22
+c0 <> c22
+c0 < c22
+c0 >= c22
+c0 + c25
+c0 - c25
+c0 * c25
+c0 / c25
+c0 % c25
+ISNULL(c0, c25)
+c0 = c25
+c0 <> c25
+c0 < c25
+c0 >= c25
+c0 + c26
+c0 - c26
+c0 * c26
+c0 / c26
+c0 % c26
+ISNULL(c0, c26)
+c0 = c26
+c0 <> c26
+c0 < c26
+c0 >= c26
+c0 + c27
+c0 - c27
+c0 * c27
+c0 / c27
+c0 % c27
+ISNULL(c0, c27)
+c0 = c27
+c0 <> c27
+c0 < c27
+c0 >= c27
+c0 & c29
+c0 | c29
+c0 ^ c29
+ISNULL(c0, c29)
+c0 = c29
+c0 <> c29
+c0 < c29
+c0 >= c29
+c0 + c30
+c0 - c30
+c0 * c30
+c0 / c30
+c0 % c30
+c0 & c30
+c0 | c30
+c0 ^ c30
+c0 = c31
+c0 <> c31
+c0 < c31
+c0 >= c31
+CAST(c0 AS bit)
+CAST(c0 AS tinyint)
+CAST(c0 AS smallint)
+CAST(c0 AS int)
+CAST(c0 AS bigint)
+CAST(c0 AS decimal(10,2))
+CAST(c0 AS numeric(18,6))
+CAST(c0 AS money)
+CAST(c0 AS smallmoney)
+CAST(c0 AS real)
+CAST(c0 AS float)
+CAST(c0 AS date)
+CAST(c0 AS time(7))
+CAST(c0 AS datetime)
+CAST(c0 AS smalldatetime)
+CAST(c0 AS datetime2(7))
+CAST(c0 AS datetimeoffset(7))
+CAST(c0 AS char(10))
+CAST(c0 AS varchar(20))
+CAST(c0 AS varchar(max))
+CAST(c0 AS nchar(10))
+CAST(c0 AS nvarchar(20))
+CAST(c0 AS nvarchar(max))
+CAST(c0 AS text)
+CAST(c0 AS ntext)
+CAST(c0 AS binary(8))
+CAST(c0 AS varbinary(20))
+CAST(c0 AS varbinary(max))
+CAST(c0 AS image)
+CAST(c0 AS uniqueidentifier)
+CAST(c0 AS sql_variant)
+CAST(c0 AS xml)
+-c1
+c1 + 1
+c1 * 2.50
+c1 + 'ab'
+c1 + N'ab'
+ISNULL(c1, NULL)
+ISNULL(NULL, c1)
+ISNULL(c1, 0)
+LEN(c1)
+DATALENGTH(c1)
+LEFT(c1, 3)
+RIGHT(c1, 3)
+ASCII(c1)
+UNICODE(c1)
+CHAR(c1)
+NCHAR(c1)
+ISNUMERIC(c1)
+ABS(c1)
+SIGN(c1)
+CEILING(c1)
+FLOOR(c1)
+SQRT(c1)
+POWER(c1, 2)
+EXP(c1)
+c1 IS NULL
+c1 IS NOT NULL
+c1 LIKE 'a%'
+c1 IN (1, 2)
+c1 IN ('a', 'b')
+c1 BETWEEN 1 AND 5
+c1 = 1
+c1 = 'a'
+c1 = N'a'
+c1 + c0
+c1 - c0
+c1 * c0
+c1 / c0
+c1 % c0
+c1 & c0
+c1 | c0
+c1 ^ c0
+ISNULL(c1, c0)
+c1 = c0
+c1 <> c0
+c1 < c0
+c1 >= c0
+c1 + c1
+c1 - c1
+c1 * c1
+c1 / c1
+c1 % c1
+c1 & c1
+c1 | c1
+c1 ^ c1
+ISNULL(c1, c1)
+c1 = c1
+c1 <> c1
+c1 < c1
+c1 >= c1
+c1 + c2
+c1 - c2
+c1 * c2
+c1 / c2
+c1 % c2
+c1 & c2
+c1 | c2
+c1 ^ c2
+ISNULL(c1, c2)
+c1 = c2
+c1 <> c2
+c1 < c2
+c1 >= c2
+c1 + c3
+c1 - c3
+c1 * c3
+c1 / c3
+c1 % c3
+c1 & c3
+c1 | c3
+c1 ^ c3
+ISNULL(c1, c3)
+c1 = c3
+c1 <> c3
+c1 < c3
+c1 >= c3
+c1 + c4
+c1 - c4
+c1 * c4
+c1 / c4
+c1 % c4
+c1 & c4
+c1 | c4
+c1 ^ c4
+ISNULL(c1, c4)
+c1 = c4
+c1 <> c4
+c1 < c4
+c1 >= c4
+c1 + c5
+c1 - c5
+c1 * c5
+c1 / c5
+c1 % c5
+ISNULL(c1, c5)
+c1 = c5
+c1 <> c5
+c1 < c5
+c1 >= c5
+c1 + c6
+c1 - c6
+c1 * c6
+c1 / c6
+c1 % c6
+ISNULL(c1, c6)
+c1 = c6
+c1 <> c6
+c1 < c6
+c1 >= c6
+c1 + c7
+c1 - c7
+c1 * c7
+c1 / c7
+c1 % c7
+ISNULL(c1, c7)
+c1 = c7
+c1 <> c7
+c1 < c7
+c1 >= c7
+c1 + c8
+c1 - c8
+c1 * c8
+c1 / c8
+c1 % c8
+ISNULL(c1, c8)
+c1 = c8
+c1 <> c8
+c1 < c8
+c1 >= c8
+c1 + c9
+c1 - c9
+c1 * c9
+c1 / c9
+c1 % c9
+ISNULL(c1, c9)
+c1 = c9
+c1 <> c9
+c1 < c9
+c1 >= c9
+c1 + c10
+c1 - c10
+c1 * c10
+c1 / c10
+c1 % c10
+ISNULL(c1, c10)
+c1 = c10
+c1 <> c10
+c1 < c10
+c1 >= c10
+c1 + c11
+c1 - c11
+c1 * c11
+c1 / c11
+c1 % c11
+c1 & c11
+c1 | c11
+c1 ^ c11
+c1 + c12
+c1 - c12
+c1 * c12
+c1 / c12
+c1 % c12
+c1 & c12
+c1 | c12
+c1 ^ c12
+c1 + c13
+c1 - c13
+c1 * c13
+c1 / c13
+c1 % c13
+c1 = c13
+c1 <> c13
+c1 < c13
+c1 >= c13
+c1 + c14
+c1 - c14
+c1 * c14
+c1 / c14
+c1 % c14
+c1 = c14
+c1 <> c14
+c1 < c14
+c1 >= c14
+c1 + c15
+c1 - c15
+c1 * c15
+c1 / c15
+c1 % c15
+c1 & c15
+c1 | c15
+c1 ^ c15
+c1 + c16
+c1 - c16
+c1 * c16
+c1 / c16
+c1 % c16
+c1 & c16
+c1 | c16
+c1 ^ c16
+c1 + c17
+c1 - c17
+c1 * c17
+c1 / c17
+c1 % c17
+c1 & c17
+c1 | c17
+c1 ^ c17
+ISNULL(c1, c17)
+c1 = c17
+c1 <> c17
+c1 < c17
+c1 >= c17
+c1 + c18
+c1 - c18
+c1 * c18
+c1 / c18
+c1 % c18
+c1 & c18
+c1 | c18
+c1 ^ c18
+ISNULL(c1, c18)
+c1 = c18
+c1 <> c18
+c1 < c18
+c1 >= c18
+c1 + c19
+c1 - c19
+c1 * c19
+c1 / c19
+c1 % c19
+c1 & c19
+c1 | c19
+c1 ^ c19
+ISNULL(c1, c19)
+c1 = c19
+c1 <> c19
+c1 < c19
+c1 >= c19
+c1 + c20
+c1 - c20
+c1 * c20
+c1 / c20
+c1 % c20
+c1 & c20
+c1 | c20
+c1 ^ c20
+ISNULL(c1, c20)
+c1 = c20
+c1 <> c20
+c1 < c20
+c1 >= c20
+c1 + c21
+c1 - c21
+c1 * c21
+c1 / c21
+c1 % c21
+c1 & c21
+c1 | c21
+c1 ^ c21
+ISNULL(c1, c21)
+c1 = c21
+c1 <> c21
+c1 < c21
+c1 >= c21
+c1 + c22
+c1 - c22
+c1 * c22
+c1 / c22
+c1 % c22
+c1 & c22
+c1 | c22
+c1 ^ c22
+ISNULL(c1, c22)
+c1 = c22
+c1 <> c22
+c1 < c22
+c1 >= c22
+c1 + c25
+c1 - c25
+c1 * c25
+c1 / c25
+c1 % c25
+c1 & c25
+c1 | c25
+c1 ^ c25
+ISNULL(c1, c25)
+c1 = c25
+c1 <> c25
+c1 < c25
+c1 >= c25
+c1 + c26
+c1 - c26
+c1 * c26
+c1 / c26
+c1 % c26
+c1 & c26
+c1 | c26
+c1 ^ c26
+ISNULL(c1, c26)
+c1 = c26
+c1 <> c26
+c1 < c26
+c1 >= c26
+c1 + c27
+c1 - c27
+c1 * c27
+c1 / c27
+c1 % c27
+c1 & c27
+c1 | c27
+c1 ^ c27
+ISNULL(c1, c27)
+c1 = c27
+c1 <> c27
+c1 < c27
+c1 >= c27
+c1 + c29
+c1 - c29
+c1 * c29
+c1 / c29
+c1 % c29
+c1 & c29
+c1 | c29
+c1 ^ c29
+ISNULL(c1, c29)
+c1 = c29
+c1 <> c29
+c1 < c29
+c1 >= c29
+c1 + c30
+c1 - c30
+c1 * c30
+c1 / c30
+c1 % c30
+c1 & c30
+c1 | c30
+c1 ^ c30
+c1 = c31
+c1 <> c31
+c1 < c31
+c1 >= c31
+CAST(c1 AS bit)
+CAST(c1 AS tinyint)
+CAST(c1 AS smallint)
+CAST(c1 AS int)
+CAST(c1 AS bigint)
+CAST(c1 AS decimal(10,2))
+CAST(c1 AS numeric(18,6))
+CAST(c1 AS money)
+CAST(c1 AS smallmoney)
+CAST(c1 AS real)
+CAST(c1 AS float)
+CAST(c1 AS date)
+CAST(c1 AS time(7))
+CAST(c1 AS datetime)
+CAST(c1 AS smalldatetime)
+CAST(c1 AS datetime2(7))
+CAST(c1 AS datetimeoffset(7))
+CAST(c1 AS char(10))
+CAST(c1 AS varchar(20))
+CAST(c1 AS varchar(max))
+CAST(c1 AS nchar(10))
+CAST(c1 AS nvarchar(20))
+CAST(c1 AS nvarchar(max))
+CAST(c1 AS text)
+CAST(c1 AS ntext)
+CAST(c1 AS binary(8))
+CAST(c1 AS varbinary(20))
+CAST(c1 AS varbinary(max))
+CAST(c1 AS image)
+CAST(c1 AS uniqueidentifier)
+CAST(c1 AS sql_variant)
+CAST(c1 AS xml)
+-c2
+c2 + 1
+c2 * 2.50
+c2 + 'ab'
+c2 + N'ab'
+ISNULL(c2, NULL)
+ISNULL(NULL, c2)
+ISNULL(c2, 0)
+LEN(c2)
+DATALENGTH(c2)
+LEFT(c2, 3)
+RIGHT(c2, 3)
+ASCII(c2)
+UNICODE(c2)
+CHAR(c2)
+NCHAR(c2)
+ISNUMERIC(c2)
+ABS(c2)
+SIGN(c2)
+CEILING(c2)
+FLOOR(c2)
+SQRT(c2)
+POWER(c2, 2)
+EXP(c2)
+c2 IS NULL
+c2 IS NOT NULL
+c2 LIKE 'a%'
+c2 IN (1, 2)
+c2 IN ('a', 'b')
+c2 BETWEEN 1 AND 5
+c2 = 1
+c2 = 'a'
+c2 = N'a'
+c2 + c0
+c2 - c0
+c2 * c0
+c2 / c0
+c2 % c0
+c2 & c0
+c2 | c0
+c2 ^ c0
+ISNULL(c2, c0)
+c2 = c0
+c2 <> c0
+c2 < c0
+c2 >= c0
+c2 + c1
+c2 - c1
+c2 * c1
+c2 / c1
+c2 % c1
+c2 & c1
+c2 | c1
+c2 ^ c1
+ISNULL(c2, c1)
+c2 = c1
+c2 <> c1
+c2 < c1
+c2 >= c1
+c2 + c2
+c2 - c2
+c2 * c2
+c2 / c2
+c2 % c2
+c2 & c2
+c2 | c2
+c2 ^ c2
+ISNULL(c2, c2)
+c2 = c2
+c2 <> c2
+c2 < c2
+c2 >= c2
+c2 + c3
+c2 - c3
+c2 * c3
+c2 / c3
+c2 % c3
+c2 & c3
+c2 | c3
+c2 ^ c3
+ISNULL(c2, c3)
+c2 = c3
+c2 <> c3
+c2 < c3
+c2 >= c3
+c2 + c4
+c2 - c4
+c2 * c4
+c2 / c4
+c2 % c4
+c2 & c4
+c2 | c4
+c2 ^ c4
+ISNULL(c2, c4)
+c2 = c4
+c2 <> c4
+c2 < c4
+c2 >= c4
+c2 + c5
+c2 - c5
+c2 * c5
+c2 / c5
+c2 % c5
+ISNULL(c2, c5)
+c2 = c5
+c2 <> c5
+c2 < c5
+c2 >= c5
+c2 + c6
+c2 - c6
+c2 * c6
+c2 / c6
+c2 % c6
+ISNULL(c2, c6)
+c2 = c6
+c2 <> c6
+c2 < c6
+c2 >= c6
+c2 + c7
+c2 - c7
+c2 * c7
+c2 / c7
+c2 % c7
+ISNULL(c2, c7)
+c2 = c7
+c2 <> c7
+c2 < c7
+c2 >= c7
+c2 + c8
+c2 - c8
+c2 * c8
+c2 / c8
+c2 % c8
+ISNULL(c2, c8)
+c2 = c8
+c2 <> c8
+c2 < c8
+c2 >= c8
+c2 + c9
+c2 - c9
+c2 * c9
+c2 / c9
+c2 % c9
+ISNULL(c2, c9)
+c2 = c9
+c2 <> c9
+c2 < c9
+c2 >= c9
+c2 + c10
+c2 - c10
+c2 * c10
+c2 / c10
+c2 % c10
+ISNULL(c2, c10)
+c2 = c10
+c2 <> c10
+c2 < c10
+c2 >= c10
+c2 + c11
+c2 - c11
+c2 * c11
+c2 / c11
+c2 % c11
+c2 & c11
+c2 | c11
+c2 ^ c11
+c2 + c12
+c2 - c12
+c2 * c12
+c2 / c12
+c2 % c12
+c2 & c12
+c2 | c12
+c2 ^ c12
+c2 + c13
+c2 - c13
+c2 * c13
+c2 / c13
+c2 % c13
+c2 = c13
+c2 <> c13
+c2 < c13
+c2 >= c13
+c2 + c14
+c2 - c14
+c2 * c14
+c2 / c14
+c2 % c14
+c2 = c14
+c2 <> c14
+c2 < c14
+c2 >= c14
+c2 + c15
+c2 - c15
+c2 * c15
+c2 / c15
+c2 % c15
+c2 & c15
+c2 | c15
+c2 ^ c15
+c2 + c16
+c2 - c16
+c2 * c16
+c2 / c16
+c2 % c16
+c2 & c16
+c2 | c16
+c2 ^ c16
+c2 + c17
+c2 - c17
+c2 * c17
+c2 / c17
+c2 % c17
+c2 & c17
+c2 | c17
+c2 ^ c17
+ISNULL(c2, c17)
+c2 = c17
+c2 <> c17
+c2 < c17
+c2 >= c17
+c2 + c18
+c2 - c18
+c2 * c18
+c2 / c18
+c2 % c18
+c2 & c18
+c2 | c18
+c2 ^ c18
+ISNULL(c2, c18)
+c2 = c18
+c2 <> c18
+c2 < c18
+c2 >= c18
+c2 + c19
+c2 - c19
+c2 * c19
+c2 / c19
+c2 % c19
+c2 & c19
+c2 | c19
+c2 ^ c19
+ISNULL(c2, c19)
+c2 = c19
+c2 <> c19
+c2 < c19
+c2 >= c19
+c2 + c20
+c2 - c20
+c2 * c20
+c2 / c20
+c2 % c20
+c2 & c20
+c2 | c20
+c2 ^ c20
+ISNULL(c2, c20)
+c2 = c20
+c2 <> c20
+c2 < c20
+c2 >= c20
+c2 + c21
+c2 - c21
+c2 * c21
+c2 / c21
+c2 % c21
+c2 & c21
+c2 | c21
+c2 ^ c21
+ISNULL(c2, c21)
+c2 = c21
+c2 <> c21
+c2 < c21
+c2 >= c21
+c2 + c22
+c2 - c22
+c2 * c22
+c2 / c22
+c2 % c22
+c2 & c22
+c2 | c22
+c2 ^ c22
+ISNULL(c2, c22)
+c2 = c22
+c2 <> c22
+c2 < c22
+c2 >= c22
+c2 + c25
+c2 - c25
+c2 * c25
+c2 / c25
+c2 % c25
+c2 & c25
+c2 | c25
+c2 ^ c25
+ISNULL(c2, c25)
+c2 = c25
+c2 <> c25
+c2 < c25
+c2 >= c25
+c2 + c26
+c2 - c26
+c2 * c26
+c2 / c26
+c2 % c26
+c2 & c26
+c2 | c26
+c2 ^ c26
+ISNULL(c2, c26)
+c2 = c26
+c2 <> c26
+c2 < c26
+c2 >= c26
+c2 + c27
+c2 - c27
+c2 * c27
+c2 / c27
+c2 % c27
+c2 & c27
+c2 | c27
+c2 ^ c27
+ISNULL(c2, c27)
+c2 = c27
+c2 <> c27
+c2 < c27
+c2 >= c27
+c2 + c29
+c2 - c29
+c2 * c29
+c2 / c29
+c2 % c29
+c2 & c29
+c2 | c29
+c2 ^ c29
+ISNULL(c2, c29)
+c2 = c29
+c2 <> c29
+c2 < c29
+c2 >= c29
+c2 + c30
+c2 - c30
+c2 * c30
+c2 / c30
+c2 % c30
+c2 & c30
+c2 | c30
+c2 ^ c30
+c2 = c31
+c2 <> c31
+c2 < c31
+c2 >= c31
+CAST(c2 AS bit)
+CAST(c2 AS tinyint)
+CAST(c2 AS smallint)
+CAST(c2 AS int)
+CAST(c2 AS bigint)
+CAST(c2 AS decimal(10,2))
+CAST(c2 AS numeric(18,6))
+CAST(c2 AS money)
+CAST(c2 AS smallmoney)
+CAST(c2 AS real)
+CAST(c2 AS float)
+CAST(c2 AS date)
+CAST(c2 AS time(7))
+CAST(c2 AS datetime)
+CAST(c2 AS smalldatetime)
+CAST(c2 AS datetime2(7))
+CAST(c2 AS datetimeoffset(7))
+CAST(c2 AS char(10))
+CAST(c2 AS varchar(20))
+CAST(c2 AS varchar(max))
+CAST(c2 AS nchar(10))
+CAST(c2 AS nvarchar(20))
+CAST(c2 AS nvarchar(max))
+CAST(c2 AS text)
+CAST(c2 AS ntext)
+CAST(c2 AS binary(8))
+CAST(c2 AS varbinary(20))
+CAST(c2 AS varbinary(max))
+CAST(c2 AS image)
+CAST(c2 AS uniqueidentifier)
+CAST(c2 AS sql_variant)
+CAST(c2 AS xml)
+-c3
+c3 + 1
+c3 * 2.50
+c3 + 'ab'
+c3 + N'ab'
+ISNULL(c3, NULL)
+ISNULL(NULL, c3)
+ISNULL(c3, 0)
+LEN(c3)
+DATALENGTH(c3)
+LEFT(c3, 3)
+RIGHT(c3, 3)
+ASCII(c3)
+UNICODE(c3)
+CHAR(c3)
+NCHAR(c3)
+ISNUMERIC(c3)
+ABS(c3)
+SIGN(c3)
+CEILING(c3)
+FLOOR(c3)
+SQRT(c3)
+POWER(c3, 2)
+EXP(c3)
+c3 IS NULL
+c3 IS NOT NULL
+c3 LIKE 'a%'
+c3 IN (1, 2)
+c3 IN ('a', 'b')
+c3 BETWEEN 1 AND 5
+c3 = 1
+c3 = 'a'
+c3 = N'a'
+c3 + c0
+c3 - c0
+c3 * c0
+c3 / c0
+c3 % c0
+c3 & c0
+c3 | c0
+c3 ^ c0
+ISNULL(c3, c0)
+c3 = c0
+c3 <> c0
+c3 < c0
+c3 >= c0
+c3 + c1
+c3 - c1
+c3 * c1
+c3 / c1
+c3 % c1
+c3 & c1
+c3 | c1
+c3 ^ c1
+ISNULL(c3, c1)
+c3 = c1
+c3 <> c1
+c3 < c1
+c3 >= c1
+c3 + c2
+c3 - c2
+c3 * c2
+c3 / c2
+c3 % c2
+c3 & c2
+c3 | c2
+c3 ^ c2
+ISNULL(c3, c2)
+c3 = c2
+c3 <> c2
+c3 < c2
+c3 >= c2
+c3 + c3
+c3 - c3
+c3 * c3
+c3 / c3
+c3 % c3
+c3 & c3
+c3 | c3
+c3 ^ c3
+ISNULL(c3, c3)
+c3 = c3
+c3 <> c3
+c3 < c3
+c3 >= c3
+c3 + c4
+c3 - c4
+c3 * c4
+c3 / c4
+c3 % c4
+c3 & c4
+c3 | c4
+c3 ^ c4
+ISNULL(c3, c4)
+c3 = c4
+c3 <> c4
+c3 < c4
+c3 >= c4
+c3 + c5
+c3 - c5
+c3 * c5
+c3 / c5
+c3 % c5
+ISNULL(c3, c5)
+c3 = c5
+c3 <> c5
+c3 < c5
+c3 >= c5
+c3 + c6
+c3 - c6
+c3 * c6
+c3 / c6
+c3 % c6
+ISNULL(c3, c6)
+c3 = c6
+c3 <> c6
+c3 < c6
+c3 >= c6
+c3 + c7
+c3 - c7
+c3 * c7
+c3 / c7
+c3 % c7
+ISNULL(c3, c7)
+c3 = c7
+c3 <> c7
+c3 < c7
+c3 >= c7
+c3 + c8
+c3 - c8
+c3 * c8
+c3 / c8
+c3 % c8
+ISNULL(c3, c8)
+c3 = c8
+c3 <> c8
+c3 < c8
+c3 >= c8
+c3 + c9
+c3 - c9
+c3 * c9
+c3 / c9
+c3 % c9
+ISNULL(c3, c9)
+c3 = c9
+c3 <> c9
+c3 < c9
+c3 >= c9
+c3 + c10
+c3 - c10
+c3 * c10
+c3 / c10
+c3 % c10
+ISNULL(c3, c10)
+c3 = c10
+c3 <> c10
+c3 < c10
+c3 >= c10
+c3 + c11
+c3 - c11
+c3 * c11
+c3 / c11
+c3 % c11
+c3 & c11
+c3 | c11
+c3 ^ c11
+c3 + c12
+c3 - c12
+c3 * c12
+c3 / c12
+c3 % c12
+c3 & c12
+c3 | c12
+c3 ^ c12
+c3 + c13
+c3 - c13
+c3 * c13
+c3 / c13
+c3 % c13
+c3 = c13
+c3 <> c13
+c3 < c13
+c3 >= c13
+c3 + c14
+c3 - c14
+c3 * c14
+c3 / c14
+c3 % c14
+c3 = c14
+c3 <> c14
+c3 < c14
+c3 >= c14
+c3 + c15
+c3 - c15
+c3 * c15
+c3 / c15
+c3 % c15
+c3 & c15
+c3 | c15
+c3 ^ c15
+c3 + c16
+c3 - c16
+c3 * c16
+c3 / c16
+c3 % c16
+c3 & c16
+c3 | c16
+c3 ^ c16
+c3 + c17
+c3 - c17
+c3 * c17
+c3 / c17
+c3 % c17
+c3 & c17
+c3 | c17
+c3 ^ c17
+ISNULL(c3, c17)
+c3 = c17
+c3 <> c17
+c3 < c17
+c3 >= c17
+c3 + c18
+c3 - c18
+c3 * c18
+c3 / c18
+c3 % c18
+c3 & c18
+c3 | c18
+c3 ^ c18
+ISNULL(c3, c18)
+c3 = c18
+c3 <> c18
+c3 < c18
+c3 >= c18
+c3 + c19
+c3 - c19
+c3 * c19
+c3 / c19
+c3 % c19
+c3 & c19
+c3 | c19
+c3 ^ c19
+ISNULL(c3, c19)
+c3 = c19
+c3 <> c19
+c3 < c19
+c3 >= c19
+c3 + c20
+c3 - c20
+c3 * c20
+c3 / c20
+c3 % c20
+c3 & c20
+c3 | c20
+c3 ^ c20
+ISNULL(c3, c20)
+c3 = c20
+c3 <> c20
+c3 < c20
+c3 >= c20
+c3 + c21
+c3 - c21
+c3 * c21
+c3 / c21
+c3 % c21
+c3 & c21
+c3 | c21
+c3 ^ c21
+ISNULL(c3, c21)
+c3 = c21
+c3 <> c21
+c3 < c21
+c3 >= c21
+c3 + c22
+c3 - c22
+c3 * c22
+c3 / c22
+c3 % c22
+c3 & c22
+c3 | c22
+c3 ^ c22
+ISNULL(c3, c22)
+c3 = c22
+c3 <> c22
+c3 < c22
+c3 >= c22
+c3 + c25
+c3 - c25
+c3 * c25
+c3 / c25
+c3 % c25
+c3 & c25
+c3 | c25
+c3 ^ c25
+ISNULL(c3, c25)
+c3 = c25
+c3 <> c25
+c3 < c25
+c3 >= c25
+c3 + c26
+c3 - c26
+c3 * c26
+c3 / c26
+c3 % c26
+c3 & c26
+c3 | c26
+c3 ^ c26
+ISNULL(c3, c26)
+c3 = c26
+c3 <> c26
+c3 < c26
+c3 >= c26
+c3 + c27
+c3 - c27
+c3 * c27
+c3 / c27
+c3 % c27
+c3 & c27
+c3 | c27
+c3 ^ c27
+ISNULL(c3, c27)
+c3 = c27
+c3 <> c27
+c3 < c27
+c3 >= c27
+c3 + c29
+c3 - c29
+c3 * c29
+c3 / c29
+c3 % c29
+c3 & c29
+c3 | c29
+c3 ^ c29
+ISNULL(c3, c29)
+c3 = c29
+c3 <> c29
+c3 < c29
+c3 >= c29
+c3 + c30
+c3 - c30
+c3 * c30
+c3 / c30
+c3 % c30
+c3 & c30
+c3 | c30
+c3 ^ c30
+c3 = c31
+c3 <> c31
+c3 < c31
+c3 >= c31
+CAST(c3 AS bit)
+CAST(c3 AS tinyint)
+CAST(c3 AS smallint)
+CAST(c3 AS int)
+CAST(c3 AS bigint)
+CAST(c3 AS decimal(10,2))
+CAST(c3 AS numeric(18,6))
+CAST(c3 AS money)
+CAST(c3 AS smallmoney)
+CAST(c3 AS real)
+CAST(c3 AS float)
+CAST(c3 AS date)
+CAST(c3 AS time(7))
+CAST(c3 AS datetime)
+CAST(c3 AS smalldatetime)
+CAST(c3 AS datetime2(7))
+CAST(c3 AS datetimeoffset(7))
+CAST(c3 AS char(10))
+CAST(c3 AS varchar(20))
+CAST(c3 AS varchar(max))
+CAST(c3 AS nchar(10))
+CAST(c3 AS nvarchar(20))
+CAST(c3 AS nvarchar(max))
+CAST(c3 AS text)
+CAST(c3 AS ntext)
+CAST(c3 AS binary(8))
+CAST(c3 AS varbinary(20))
+CAST(c3 AS varbinary(max))
+CAST(c3 AS image)
+CAST(c3 AS uniqueidentifier)
+CAST(c3 AS sql_variant)
+CAST(c3 AS xml)
+-c4
+c4 + 1
+c4 * 2.50
+c4 + 'ab'
+c4 + N'ab'
+ISNULL(c4, NULL)
+ISNULL(NULL, c4)
+ISNULL(c4, 0)
+LEN(c4)
+DATALENGTH(c4)
+LEFT(c4, 3)
+RIGHT(c4, 3)
+ASCII(c4)
+UNICODE(c4)
+CHAR(c4)
+NCHAR(c4)
+ISNUMERIC(c4)
+ABS(c4)
+SIGN(c4)
+CEILING(c4)
+FLOOR(c4)
+SQRT(c4)
+POWER(c4, 2)
+EXP(c4)
+c4 IS NULL
+c4 IS NOT NULL
+c4 LIKE 'a%'
+c4 IN (1, 2)
+c4 IN ('a', 'b')
+c4 BETWEEN 1 AND 5
+c4 = 1
+c4 = 'a'
+c4 = N'a'
+c4 + c0
+c4 - c0
+c4 * c0
+c4 / c0
+c4 % c0
+c4 & c0
+c4 | c0
+c4 ^ c0
+ISNULL(c4, c0)
+c4 = c0
+c4 <> c0
+c4 < c0
+c4 >= c0
+c4 + c1
+c4 - c1
+c4 * c1
+c4 / c1
+c4 % c1
+c4 & c1
+c4 | c1
+c4 ^ c1
+ISNULL(c4, c1)
+c4 = c1
+c4 <> c1
+c4 < c1
+c4 >= c1
+c4 + c2
+c4 - c2
+c4 * c2
+c4 / c2
+c4 % c2
+c4 & c2
+c4 | c2
+c4 ^ c2
+ISNULL(c4, c2)
+c4 = c2
+c4 <> c2
+c4 < c2
+c4 >= c2
+c4 + c3
+c4 - c3
+c4 * c3
+c4 / c3
+c4 % c3
+c4 & c3
+c4 | c3
+c4 ^ c3
+ISNULL(c4, c3)
+c4 = c3
+c4 <> c3
+c4 < c3
+c4 >= c3
+c4 + c4
+c4 - c4
+c4 * c4
+c4 / c4
+c4 % c4
+c4 & c4
+c4 | c4
+c4 ^ c4
+ISNULL(c4, c4)
+c4 = c4
+c4 <> c4
+c4 < c4
+c4 >= c4
+c4 + c5
+c4 - c5
+c4 * c5
+c4 / c5
+c4 % c5
+ISNULL(c4, c5)
+c4 = c5
+c4 <> c5
+c4 < c5
+c4 >= c5
+c4 + c6
+c4 - c6
+c4 * c6
+c4 / c6
+c4 % c6
+ISNULL(c4, c6)
+c4 = c6
+c4 <> c6
+c4 < c6
+c4 >= c6
+c4 + c7
+c4 - c7
+c4 * c7
+c4 / c7
+c4 % c7
+ISNULL(c4, c7)
+c4 = c7
+c4 <> c7
+c4 < c7
+c4 >= c7
+c4 + c8
+c4 - c8
+c4 * c8
+c4 / c8
+c4 % c8
+ISNULL(c4, c8)
+c4 = c8
+c4 <> c8
+c4 < c8
+c4 >= c8
+c4 + c9
+c4 - c9
+c4 * c9
+c4 / c9
+c4 % c9
+ISNULL(c4, c9)
+c4 = c9
+c4 <> c9
+c4 < c9
+c4 >= c9
+c4 + c10
+c4 - c10
+c4 * c10
+c4 / c10
+c4 % c10
+ISNULL(c4, c10)
+c4 = c10
+c4 <> c10
+c4 < c10
+c4 >= c10
+c4 + c11
+c4 - c11
+c4 * c11
+c4 / c11
+c4 % c11
+c4 & c11
+c4 | c11
+c4 ^ c11
+c4 + c12
+c4 - c12
+c4 * c12
+c4 / c12
+c4 % c12
+c4 & c12
+c4 | c12
+c4 ^ c12
+c4 + c13
+c4 - c13
+c4 * c13
+c4 / c13
+c4 % c13
+c4 = c13
+c4 <> c13
+c4 < c13
+c4 >= c13
+c4 + c14
+c4 - c14
+c4 * c14
+c4 / c14
+c4 % c14
+c4 = c14
+c4 <> c14
+c4 < c14
+c4 >= c14
+c4 + c15
+c4 - c15
+c4 * c15
+c4 / c15
+c4 % c15
+c4 & c15
+c4 | c15
+c4 ^ c15
+c4 + c16
+c4 - c16
+c4 * c16
+c4 / c16
+c4 % c16
+c4 & c16
+c4 | c16
+c4 ^ c16
+c4 + c17
+c4 - c17
+c4 * c17
+c4 / c17
+c4 % c17
+c4 & c17
+c4 | c17
+c4 ^ c17
+ISNULL(c4, c17)
+c4 = c17
+c4 <> c17
+c4 < c17
+c4 >= c17
+c4 + c18
+c4 - c18
+c4 * c18
+c4 / c18
+c4 % c18
+c4 & c18
+c4 | c18
+c4 ^ c18
+ISNULL(c4, c18)
+c4 = c18
+c4 <> c18
+c4 < c18
+c4 >= c18
+c4 + c19
+c4 - c19
+c4 * c19
+c4 / c19
+c4 % c19
+c4 & c19
+c4 | c19
+c4 ^ c19
+ISNULL(c4, c19)
+c4 = c19
+c4 <> c19
+c4 < c19
+c4 >= c19
+c4 + c20
+c4 - c20
+c4 * c20
+c4 / c20
+c4 % c20
+c4 & c20
+c4 | c20
+c4 ^ c20
+ISNULL(c4, c20)
+c4 = c20
+c4 <> c20
+c4 < c20
+c4 >= c20
+c4 + c21
+c4 - c21
+c4 * c21
+c4 / c21
+c4 % c21
+c4 & c21
+c4 | c21
+c4 ^ c21
+ISNULL(c4, c21)
+c4 = c21
+c4 <> c21
+c4 < c21
+c4 >= c21
+c4 + c22
+c4 - c22
+c4 * c22
+c4 / c22
+c4 % c22
+c4 & c22
+c4 | c22
+c4 ^ c22
+ISNULL(c4, c22)
+c4 = c22
+c4 <> c22
+c4 < c22
+c4 >= c22
+c4 + c25
+c4 - c25
+c4 * c25
+c4 / c25
+c4 % c25
+c4 & c25
+c4 | c25
+c4 ^ c25
+ISNULL(c4, c25)
+c4 = c25
+c4 <> c25
+c4 < c25
+c4 >= c25
+c4 + c26
+c4 - c26
+c4 * c26
+c4 / c26
+c4 % c26
+c4 & c26
+c4 | c26
+c4 ^ c26
+ISNULL(c4, c26)
+c4 = c26
+c4 <> c26
+c4 < c26
+c4 >= c26
+c4 + c27
+c4 - c27
+c4 * c27
+c4 / c27
+c4 % c27
+c4 & c27
+c4 | c27
+c4 ^ c27
+ISNULL(c4, c27)
+c4 = c27
+c4 <> c27
+c4 < c27
+c4 >= c27
+c4 + c29
+c4 - c29
+c4 * c29
+c4 / c29
+c4 % c29
+c4 & c29
+c4 | c29
+c4 ^ c29
+ISNULL(c4, c29)
+c4 = c29
+c4 <> c29
+c4 < c29
+c4 >= c29
+c4 + c30
+c4 - c30
+c4 * c30
+c4 / c30
+c4 % c30
+c4 & c30
+c4 | c30
+c4 ^ c30
+c4 = c31
+c4 <> c31
+c4 < c31
+c4 >= c31
+CAST(c4 AS bit)
+CAST(c4 AS tinyint)
+CAST(c4 AS smallint)
+CAST(c4 AS int)
+CAST(c4 AS bigint)
+CAST(c4 AS decimal(10,2))
+CAST(c4 AS numeric(18,6))
+CAST(c4 AS money)
+CAST(c4 AS smallmoney)
+CAST(c4 AS real)
+CAST(c4 AS float)
+CAST(c4 AS date)
+CAST(c4 AS time(7))
+CAST(c4 AS datetime)
+CAST(c4 AS smalldatetime)
+CAST(c4 AS datetime2(7))
+CAST(c4 AS datetimeoffset(7))
+CAST(c4 AS char(10))
+CAST(c4 AS varchar(20))
+CAST(c4 AS varchar(max))
+CAST(c4 AS nchar(10))
+CAST(c4 AS nvarchar(20))
+CAST(c4 AS nvarchar(max))
+CAST(c4 AS text)
+CAST(c4 AS ntext)
+CAST(c4 AS binary(8))
+CAST(c4 AS varbinary(20))
+CAST(c4 AS varbinary(max))
+CAST(c4 AS image)
+CAST(c4 AS uniqueidentifier)
+CAST(c4 AS sql_variant)
+CAST(c4 AS xml)
+-c5
+c5 * 2.50
+c5 + 'ab'
+c5 + N'ab'
+ISNULL(c5, NULL)
+ISNULL(NULL, c5)
+ISNULL(c5, 0)
+LEN(c5)
+DATALENGTH(c5)
+ASCII(c5)
+UNICODE(c5)
+CHAR(c5)
+NCHAR(c5)
+ISNUMERIC(c5)
+ABS(c5)
+SIGN(c5)
+CEILING(c5)
+FLOOR(c5)
+SQRT(c5)
+POWER(c5, 2)
+EXP(c5)
+c5 IS NULL
+c5 IS NOT NULL
+c5 LIKE 'a%'
+c5 IN (1, 2)
+c5 IN ('a', 'b')
+c5 BETWEEN 1 AND 5
+c5 = 1
+c5 = 'a'
+c5 = N'a'
+c5 + c0
+c5 - c0
+c5 * c0
+c5 / c0
+c5 % c0
+ISNULL(c5, c0)
+c5 = c0
+c5 <> c0
+c5 < c0
+c5 >= c0
+c5 + c1
+c5 - c1
+c5 * c1
+c5 / c1
+c5 % c1
+ISNULL(c5, c1)
+c5 = c1
+c5 <> c1
+c5 < c1
+c5 >= c1
+c5 + c2
+c5 - c2
+c5 * c2
+c5 / c2
+c5 % c2
+ISNULL(c5, c2)
+c5 = c2
+c5 <> c2
+c5 < c2
+c5 >= c2
+c5 + c3
+c5 - c3
+c5 * c3
+c5 / c3
+c5 % c3
+ISNULL(c5, c3)
+c5 = c3
+c5 <> c3
+c5 < c3
+c5 >= c3
+c5 + c4
+c5 - c4
+c5 * c4
+c5 / c4
+c5 % c4
+ISNULL(c5, c4)
+c5 = c4
+c5 <> c4
+c5 < c4
+c5 >= c4
+c5 + c5
+c5 - c5
+c5 * c5
+c5 / c5
+c5 % c5
+ISNULL(c5, c5)
+c5 = c5
+c5 <> c5
+c5 < c5
+c5 >= c5
+c5 + c6
+c5 - c6
+c5 * c6
+c5 / c6
+c5 % c6
+ISNULL(c5, c6)
+c5 = c6
+c5 <> c6
+c5 < c6
+c5 >= c6
+c5 + c7
+c5 - c7
+c5 * c7
+c5 / c7
+c5 % c7
+ISNULL(c5, c7)
+c5 = c7
+c5 <> c7
+c5 < c7
+c5 >= c7
+c5 + c8
+c5 - c8
+c5 * c8
+c5 / c8
+c5 % c8
+ISNULL(c5, c8)
+c5 = c8
+c5 <> c8
+c5 < c8
+c5 >= c8
+c5 + c9
+c5 - c9
+c5 * c9
+c5 / c9
+c5 % c9
+ISNULL(c5, c9)
+c5 = c9
+c5 <> c9
+c5 < c9
+c5 >= c9
+c5 + c10
+c5 - c10
+c5 * c10
+c5 / c10
+c5 % c10
+ISNULL(c5, c10)
+c5 = c10
+c5 <> c10
+c5 < c10
+c5 >= c10
+c5 + c11
+c5 - c11
+c5 * c11
+c5 / c11
+c5 % c11
+c5 & c11
+c5 | c11
+c5 ^ c11
+c5 + c12
+c5 - c12
+c5 * c12
+c5 / c12
+c5 % c12
+c5 & c12
+c5 | c12
+c5 ^ c12
+c5 + c13
+c5 - c13
+c5 * c13
+c5 / c13
+c5 % c13
+c5 = c13
+c5 <> c13
+c5 < c13
+c5 >= c13
+c5 + c14
+c5 - c14
+c5 * c14
+c5 / c14
+c5 % c14
+c5 = c14
+c5 <> c14
+c5 < c14
+c5 >= c14
+c5 + c15
+c5 - c15
+c5 * c15
+c5 / c15
+c5 % c15
+c5 & c15
+c5 | c15
+c5 ^ c15
+c5 + c16
+c5 - c16
+c5 * c16
+c5 / c16
+c5 % c16
+c5 & c16
+c5 | c16
+c5 ^ c16
+c5 + c17
+c5 - c17
+c5 * c17
+c5 / c17
+c5 % c17
+ISNULL(c5, c17)
+c5 = c17
+c5 <> c17
+c5 < c17
+c5 >= c17
+c5 + c18
+c5 - c18
+c5 * c18
+c5 / c18
+c5 % c18
+ISNULL(c5, c18)
+c5 = c18
+c5 <> c18
+c5 < c18
+c5 >= c18
+c5 + c19
+c5 - c19
+c5 * c19
+c5 / c19
+c5 % c19
+ISNULL(c5, c19)
+c5 = c19
+c5 <> c19
+c5 < c19
+c5 >= c19
+c5 + c20
+c5 - c20
+c5 * c20
+c5 / c20
+c5 % c20
+ISNULL(c5, c20)
+c5 = c20
+c5 <> c20
+c5 < c20
+c5 >= c20
+c5 + c21
+c5 - c21
+c5 * c21
+c5 / c21
+c5 % c21
+ISNULL(c5, c21)
+c5 = c21
+c5 <> c21
+c5 < c21
+c5 >= c21
+c5 + c22
+c5 - c22
+c5 * c22
+c5 / c22
+c5 % c22
+ISNULL(c5, c22)
+c5 = c22
+c5 <> c22
+c5 < c22
+c5 >= c22
+c5 + c25
+c5 - c25
+c5 * c25
+c5 / c25
+c5 % c25
+ISNULL(c5, c25)
+c5 = c25
+c5 <> c25
+c5 < c25
+c5 >= c25
+c5 + c26
+c5 - c26
+c5 * c26
+c5 / c26
+c5 % c26
+ISNULL(c5, c26)
+c5 = c26
+c5 <> c26
+c5 < c26
+c5 >= c26
+c5 + c27
+c5 - c27
+c5 * c27
+c5 / c27
+c5 % c27
+ISNULL(c5, c27)
+c5 = c27
+c5 <> c27
+c5 < c27
+c5 >= c27
+ISNULL(c5, c29)
+c5 = c29
+c5 <> c29
+c5 < c29
+c5 >= c29
+c5 + c30
+c5 - c30
+c5 * c30
+c5 / c30
+c5 % c30
+c5 & c30
+c5 | c30
+c5 ^ c30
+c5 = c31
+c5 <> c31
+c5 < c31
+c5 >= c31
+CAST(c5 AS bit)
+CAST(c5 AS tinyint)
+CAST(c5 AS smallint)
+CAST(c5 AS int)
+CAST(c5 AS bigint)
+CAST(c5 AS decimal(10,2))
+CAST(c5 AS numeric(18,6))
+CAST(c5 AS money)
+CAST(c5 AS smallmoney)
+CAST(c5 AS real)
+CAST(c5 AS float)
+CAST(c5 AS date)
+CAST(c5 AS time(7))
+CAST(c5 AS datetime)
+CAST(c5 AS smalldatetime)
+CAST(c5 AS datetime2(7))
+CAST(c5 AS datetimeoffset(7))
+CAST(c5 AS char(10))
+CAST(c5 AS varchar(20))
+CAST(c5 AS varchar(max))
+CAST(c5 AS nchar(10))
+CAST(c5 AS nvarchar(20))
+CAST(c5 AS nvarchar(max))
+CAST(c5 AS text)
+CAST(c5 AS ntext)
+CAST(c5 AS binary(8))
+CAST(c5 AS varbinary(20))
+CAST(c5 AS varbinary(max))
+CAST(c5 AS image)
+CAST(c5 AS uniqueidentifier)
+CAST(c5 AS sql_variant)
+CAST(c5 AS xml)
+-c6
+c6 + 1
+c6 * 2.50
+c6 + 'ab'
+c6 + N'ab'
+ISNULL(c6, NULL)
+ISNULL(NULL, c6)
+ISNULL(c6, 0)
+LEN(c6)
+DATALENGTH(c6)
+ASCII(c6)
+UNICODE(c6)
+CHAR(c6)
+NCHAR(c6)
+ISNUMERIC(c6)
+ABS(c6)
+SIGN(c6)
+CEILING(c6)
+FLOOR(c6)
+SQRT(c6)
+POWER(c6, 2)
+EXP(c6)
+c6 IS NULL
+c6 IS NOT NULL
+c6 LIKE 'a%'
+c6 IN (1, 2)
+c6 IN ('a', 'b')
+c6 BETWEEN 1 AND 5
+c6 = 1
+c6 = 'a'
+c6 = N'a'
+c6 + c0
+c6 - c0
+c6 * c0
+c6 / c0
+c6 % c0
+ISNULL(c6, c0)
+c6 = c0
+c6 <> c0
+c6 < c0
+c6 >= c0
+c6 + c1
+c6 - c1
+c6 * c1
+c6 / c1
+c6 % c1
+ISNULL(c6, c1)
+c6 = c1
+c6 <> c1
+c6 < c1
+c6 >= c1
+c6 + c2
+c6 - c2
+c6 * c2
+c6 / c2
+c6 % c2
+ISNULL(c6, c2)
+c6 = c2
+c6 <> c2
+c6 < c2
+c6 >= c2
+c6 + c3
+c6 - c3
+c6 * c3
+c6 / c3
+c6 % c3
+ISNULL(c6, c3)
+c6 = c3
+c6 <> c3
+c6 < c3
+c6 >= c3
+c6 + c4
+c6 - c4
+c6 * c4
+c6 / c4
+c6 % c4
+ISNULL(c6, c4)
+c6 = c4
+c6 <> c4
+c6 < c4
+c6 >= c4
+c6 + c5
+c6 - c5
+c6 * c5
+c6 / c5
+c6 % c5
+ISNULL(c6, c5)
+c6 = c5
+c6 <> c5
+c6 < c5
+c6 >= c5
+c6 + c6
+c6 - c6
+c6 * c6
+c6 / c6
+c6 % c6
+ISNULL(c6, c6)
+c6 = c6
+c6 <> c6
+c6 < c6
+c6 >= c6
+c6 + c7
+c6 - c7
+c6 * c7
+c6 / c7
+c6 % c7
+ISNULL(c6, c7)
+c6 = c7
+c6 <> c7
+c6 < c7
+c6 >= c7
+c6 + c8
+c6 - c8
+c6 * c8
+c6 / c8
+c6 % c8
+ISNULL(c6, c8)
+c6 = c8
+c6 <> c8
+c6 < c8
+c6 >= c8
+c6 + c9
+c6 - c9
+c6 * c9
+c6 / c9
+c6 % c9
+ISNULL(c6, c9)
+c6 = c9
+c6 <> c9
+c6 < c9
+c6 >= c9
+c6 + c10
+c6 - c10
+c6 * c10
+c6 / c10
+c6 % c10
+ISNULL(c6, c10)
+c6 = c10
+c6 <> c10
+c6 < c10
+c6 >= c10
+c6 + c11
+c6 - c11
+c6 * c11
+c6 / c11
+c6 % c11
+c6 & c11
+c6 | c11
+c6 ^ c11
+c6 + c12
+c6 - c12
+c6 * c12
+c6 / c12
+c6 % c12
+c6 & c12
+c6 | c12
+c6 ^ c12
+c6 + c13
+c6 - c13
+c6 * c13
+c6 / c13
+c6 % c13
+c6 = c13
+c6 <> c13
+c6 < c13
+c6 >= c13
+c6 + c14
+c6 - c14
+c6 * c14
+c6 / c14
+c6 % c14
+c6 = c14
+c6 <> c14
+c6 < c14
+c6 >= c14
+c6 + c15
+c6 - c15
+c6 * c15
+c6 / c15
+c6 % c15
+c6 & c15
+c6 | c15
+c6 ^ c15
+c6 + c16
+c6 - c16
+c6 * c16
+c6 / c16
+c6 % c16
+c6 & c16
+c6 | c16
+c6 ^ c16
+c6 + c17
+c6 - c17
+c6 * c17
+c6 / c17
+c6 % c17
+ISNULL(c6, c17)
+c6 = c17
+c6 <> c17
+c6 < c17
+c6 >= c17
+c6 + c18
+c6 - c18
+c6 * c18
+c6 / c18
+c6 % c18
+ISNULL(c6, c18)
+c6 = c18
+c6 <> c18
+c6 < c18
+c6 >= c18
+c6 + c19
+c6 - c19
+c6 * c19
+c6 / c19
+c6 % c19
+ISNULL(c6, c19)
+c6 = c19
+c6 <> c19
+c6 < c19
+c6 >= c19
+c6 + c20
+c6 - c20
+c6 * c20
+c6 / c20
+c6 % c20
+ISNULL(c6, c20)
+c6 = c20
+c6 <> c20
+c6 < c20
+c6 >= c20
+c6 + c21
+c6 - c21
+c6 * c21
+c6 / c21
+c6 % c21
+ISNULL(c6, c21)
+c6 = c21
+c6 <> c21
+c6 < c21
+c6 >= c21
+c6 + c22
+c6 - c22
+c6 * c22
+c6 / c22
+c6 % c22
+ISNULL(c6, c22)
+c6 = c22
+c6 <> c22
+c6 < c22
+c6 >= c22
+c6 + c25
+c6 - c25
+c6 * c25
+c6 / c25
+c6 % c25
+ISNULL(c6, c25)
+c6 = c25
+c6 <> c25
+c6 < c25
+c6 >= c25
+c6 + c26
+c6 - c26
+c6 * c26
+c6 / c26
+c6 % c26
+ISNULL(c6, c26)
+c6 = c26
+c6 <> c26
+c6 < c26
+c6 >= c26
+c6 + c27
+c6 - c27
+c6 * c27
+c6 / c27
+c6 % c27
+ISNULL(c6, c27)
+c6 = c27
+c6 <> c27
+c6 < c27
+c6 >= c27
+ISNULL(c6, c29)
+c6 = c29
+c6 <> c29
+c6 < c29
+c6 >= c29
+c6 + c30
+c6 - c30
+c6 * c30
+c6 / c30
+c6 % c30
+c6 & c30
+c6 | c30
+c6 ^ c30
+c6 = c31
+c6 <> c31
+c6 < c31
+c6 >= c31
+CAST(c6 AS bit)
+CAST(c6 AS tinyint)
+CAST(c6 AS smallint)
+CAST(c6 AS int)
+CAST(c6 AS bigint)
+CAST(c6 AS decimal(10,2))
+CAST(c6 AS numeric(18,6))
+CAST(c6 AS money)
+CAST(c6 AS smallmoney)
+CAST(c6 AS real)
+CAST(c6 AS float)
+CAST(c6 AS date)
+CAST(c6 AS time(7))
+CAST(c6 AS datetime)
+CAST(c6 AS smalldatetime)
+CAST(c6 AS datetime2(7))
+CAST(c6 AS datetimeoffset(7))
+CAST(c6 AS char(10))
+CAST(c6 AS varchar(20))
+CAST(c6 AS varchar(max))
+CAST(c6 AS nchar(10))
+CAST(c6 AS nvarchar(20))
+CAST(c6 AS nvarchar(max))
+CAST(c6 AS text)
+CAST(c6 AS ntext)
+CAST(c6 AS binary(8))
+CAST(c6 AS varbinary(20))
+CAST(c6 AS varbinary(max))
+CAST(c6 AS image)
+CAST(c6 AS uniqueidentifier)
+CAST(c6 AS sql_variant)
+CAST(c6 AS xml)
+-c7
+c7 + 1
+c7 * 2.50
+c7 + 'ab'
+c7 + N'ab'
+ISNULL(c7, NULL)
+ISNULL(NULL, c7)
+ISNULL(c7, 0)
+LEN(c7)
+DATALENGTH(c7)
+ASCII(c7)
+UNICODE(c7)
+CHAR(c7)
+NCHAR(c7)
+ISNUMERIC(c7)
+ABS(c7)
+SIGN(c7)
+CEILING(c7)
+FLOOR(c7)
+SQRT(c7)
+POWER(c7, 2)
+EXP(c7)
+c7 IS NULL
+c7 IS NOT NULL
+c7 LIKE 'a%'
+c7 IN (1, 2)
+c7 IN ('a', 'b')
+c7 BETWEEN 1 AND 5
+c7 = 1
+c7 = 'a'
+c7 = N'a'
+c7 + c0
+c7 - c0
+c7 * c0
+c7 / c0
+c7 % c0
+ISNULL(c7, c0)
+c7 = c0
+c7 <> c0
+c7 < c0
+c7 >= c0
+c7 + c1
+c7 - c1
+c7 * c1
+c7 / c1
+c7 % c1
+ISNULL(c7, c1)
+c7 = c1
+c7 <> c1
+c7 < c1
+c7 >= c1
+c7 + c2
+c7 - c2
+c7 * c2
+c7 / c2
+c7 % c2
+ISNULL(c7, c2)
+c7 = c2
+c7 <> c2
+c7 < c2
+c7 >= c2
+c7 + c3
+c7 - c3
+c7 * c3
+c7 / c3
+c7 % c3
+ISNULL(c7, c3)
+c7 = c3
+c7 <> c3
+c7 < c3
+c7 >= c3
+c7 + c4
+c7 - c4
+c7 * c4
+c7 / c4
+c7 % c4
+ISNULL(c7, c4)
+c7 = c4
+c7 <> c4
+c7 < c4
+c7 >= c4
+c7 + c5
+c7 - c5
+c7 * c5
+c7 / c5
+c7 % c5
+ISNULL(c7, c5)
+c7 = c5
+c7 <> c5
+c7 < c5
+c7 >= c5
+c7 + c6
+c7 - c6
+c7 * c6
+c7 / c6
+c7 % c6
+ISNULL(c7, c6)
+c7 = c6
+c7 <> c6
+c7 < c6
+c7 >= c6
+c7 + c7
+c7 - c7
+c7 * c7
+c7 / c7
+c7 % c7
+ISNULL(c7, c7)
+c7 = c7
+c7 <> c7
+c7 < c7
+c7 >= c7
+c7 + c8
+c7 - c8
+c7 * c8
+c7 / c8
+c7 % c8
+ISNULL(c7, c8)
+c7 = c8
+c7 <> c8
+c7 < c8
+c7 >= c8
+c7 + c9
+c7 - c9
+c7 * c9
+c7 / c9
+c7 % c9
+ISNULL(c7, c9)
+c7 = c9
+c7 <> c9
+c7 < c9
+c7 >= c9
+c7 + c10
+c7 - c10
+c7 * c10
+c7 / c10
+c7 % c10
+ISNULL(c7, c10)
+c7 = c10
+c7 <> c10
+c7 < c10
+c7 >= c10
+c7 + c11
+c7 - c11
+c7 * c11
+c7 / c11
+c7 % c11
+c7 & c11
+c7 | c11
+c7 ^ c11
+c7 + c12
+c7 - c12
+c7 * c12
+c7 / c12
+c7 % c12
+c7 & c12
+c7 | c12
+c7 ^ c12
+c7 + c13
+c7 - c13
+c7 * c13
+c7 / c13
+c7 % c13
+c7 = c13
+c7 <> c13
+c7 < c13
+c7 >= c13
+c7 + c14
+c7 - c14
+c7 * c14
+c7 / c14
+c7 % c14
+c7 = c14
+c7 <> c14
+c7 < c14
+c7 >= c14
+c7 + c15
+c7 - c15
+c7 * c15
+c7 / c15
+c7 % c15
+c7 & c15
+c7 | c15
+c7 ^ c15
+c7 + c16
+c7 - c16
+c7 * c16
+c7 / c16
+c7 % c16
+c7 & c16
+c7 | c16
+c7 ^ c16
+c7 + c17
+c7 - c17
+c7 * c17
+c7 / c17
+c7 % c17
+ISNULL(c7, c17)
+c7 = c17
+c7 <> c17
+c7 < c17
+c7 >= c17
+c7 + c18
+c7 - c18
+c7 * c18
+c7 / c18
+c7 % c18
+ISNULL(c7, c18)
+c7 = c18
+c7 <> c18
+c7 < c18
+c7 >= c18
+c7 + c19
+c7 - c19
+c7 * c19
+c7 / c19
+c7 % c19
+ISNULL(c7, c19)
+c7 = c19
+c7 <> c19
+c7 < c19
+c7 >= c19
+c7 + c20
+c7 - c20
+c7 * c20
+c7 / c20
+c7 % c20
+ISNULL(c7, c20)
+c7 = c20
+c7 <> c20
+c7 < c20
+c7 >= c20
+c7 + c21
+c7 - c21
+c7 * c21
+c7 / c21
+c7 % c21
+ISNULL(c7, c21)
+c7 = c21
+c7 <> c21
+c7 < c21
+c7 >= c21
+c7 + c22
+c7 - c22
+c7 * c22
+c7 / c22
+c7 % c22
+ISNULL(c7, c22)
+c7 = c22
+c7 <> c22
+c7 < c22
+c7 >= c22
+c7 + c25
+c7 - c25
+c7 * c25
+c7 / c25
+c7 % c25
+ISNULL(c7, c25)
+c7 = c25
+c7 <> c25
+c7 < c25
+c7 >= c25
+c7 + c26
+c7 - c26
+c7 * c26
+c7 / c26
+c7 % c26
+ISNULL(c7, c26)
+c7 = c26
+c7 <> c26
+c7 < c26
+c7 >= c26
+c7 + c27
+c7 - c27
+c7 * c27
+c7 / c27
+c7 % c27
+ISNULL(c7, c27)
+c7 = c27
+c7 <> c27
+c7 < c27
+c7 >= c27
+c7 + c29
+c7 - c29
+c7 * c29
+c7 / c29
+ISNULL(c7, c29)
+c7 = c29
+c7 <> c29
+c7 < c29
+c7 >= c29
+c7 + c30
+c7 - c30
+c7 * c30
+c7 / c30
+c7 % c30
+c7 & c30
+c7 | c30
+c7 ^ c30
+c7 = c31
+c7 <> c31
+c7 < c31
+c7 >= c31
+CAST(c7 AS bit)
+CAST(c7 AS tinyint)
+CAST(c7 AS smallint)
+CAST(c7 AS int)
+CAST(c7 AS bigint)
+CAST(c7 AS decimal(10,2))
+CAST(c7 AS numeric(18,6))
+CAST(c7 AS money)
+CAST(c7 AS smallmoney)
+CAST(c7 AS real)
+CAST(c7 AS float)
+CAST(c7 AS date)
+CAST(c7 AS time(7))
+CAST(c7 AS datetime)
+CAST(c7 AS smalldatetime)
+CAST(c7 AS datetime2(7))
+CAST(c7 AS datetimeoffset(7))
+CAST(c7 AS char(10))
+CAST(c7 AS varchar(20))
+CAST(c7 AS varchar(max))
+CAST(c7 AS nchar(10))
+CAST(c7 AS nvarchar(20))
+CAST(c7 AS nvarchar(max))
+CAST(c7 AS text)
+CAST(c7 AS ntext)
+CAST(c7 AS binary(8))
+CAST(c7 AS varbinary(20))
+CAST(c7 AS varbinary(max))
+CAST(c7 AS image)
+CAST(c7 AS uniqueidentifier)
+CAST(c7 AS sql_variant)
+CAST(c7 AS xml)
+-c8
+c8 + 1
+c8 * 2.50
+c8 + 'ab'
+c8 + N'ab'
+ISNULL(c8, NULL)
+ISNULL(NULL, c8)
+ISNULL(c8, 0)
+LEN(c8)
+DATALENGTH(c8)
+ASCII(c8)
+UNICODE(c8)
+CHAR(c8)
+NCHAR(c8)
+ISNUMERIC(c8)
+ABS(c8)
+SIGN(c8)
+CEILING(c8)
+FLOOR(c8)
+SQRT(c8)
+POWER(c8, 2)
+EXP(c8)
+c8 IS NULL
+c8 IS NOT NULL
+c8 LIKE 'a%'
+c8 IN (1, 2)
+c8 IN ('a', 'b')
+c8 BETWEEN 1 AND 5
+c8 = 1
+c8 = 'a'
+c8 = N'a'
+c8 + c0
+c8 - c0
+c8 * c0
+c8 / c0
+c8 % c0
+ISNULL(c8, c0)
+c8 = c0
+c8 <> c0
+c8 < c0
+c8 >= c0
+c8 + c1
+c8 - c1
+c8 * c1
+c8 / c1
+c8 % c1
+ISNULL(c8, c1)
+c8 = c1
+c8 <> c1
+c8 < c1
+c8 >= c1
+c8 + c2
+c8 - c2
+c8 * c2
+c8 / c2
+c8 % c2
+ISNULL(c8, c2)
+c8 = c2
+c8 <> c2
+c8 < c2
+c8 >= c2
+c8 + c3
+c8 - c3
+c8 * c3
+c8 / c3
+c8 % c3
+ISNULL(c8, c3)
+c8 = c3
+c8 <> c3
+c8 < c3
+c8 >= c3
+c8 + c4
+c8 - c4
+c8 * c4
+c8 / c4
+c8 % c4
+ISNULL(c8, c4)
+c8 = c4
+c8 <> c4
+c8 < c4
+c8 >= c4
+c8 + c5
+c8 - c5
+c8 * c5
+c8 / c5
+c8 % c5
+ISNULL(c8, c5)
+c8 = c5
+c8 <> c5
+c8 < c5
+c8 >= c5
+c8 + c6
+c8 - c6
+c8 * c6
+c8 / c6
+c8 % c6
+ISNULL(c8, c6)
+c8 = c6
+c8 <> c6
+c8 < c6
+c8 >= c6
+c8 + c7
+c8 - c7
+c8 * c7
+c8 / c7
+c8 % c7
+ISNULL(c8, c7)
+c8 = c7
+c8 <> c7
+c8 < c7
+c8 >= c7
+c8 + c8
+c8 - c8
+c8 * c8
+c8 / c8
+c8 % c8
+ISNULL(c8, c8)
+c8 = c8
+c8 <> c8
+c8 < c8
+c8 >= c8
+c8 + c9
+c8 - c9
+c8 * c9
+c8 / c9
+c8 % c9
+ISNULL(c8, c9)
+c8 = c9
+c8 <> c9
+c8 < c9
+c8 >= c9
+c8 + c10
+c8 - c10
+c8 * c10
+c8 / c10
+c8 % c10
+ISNULL(c8, c10)
+c8 = c10
+c8 <> c10
+c8 < c10
+c8 >= c10
+c8 + c11
+c8 - c11
+c8 * c11
+c8 / c11
+c8 % c11
+c8 & c11
+c8 | c11
+c8 ^ c11
+c8 + c12
+c8 - c12
+c8 * c12
+c8 / c12
+c8 % c12
+c8 & c12
+c8 | c12
+c8 ^ c12
+c8 + c13
+c8 - c13
+c8 * c13
+c8 / c13
+c8 % c13
+c8 = c13
+c8 <> c13
+c8 < c13
+c8 >= c13
+c8 + c14
+c8 - c14
+c8 * c14
+c8 / c14
+c8 % c14
+c8 = c14
+c8 <> c14
+c8 < c14
+c8 >= c14
+c8 + c15
+c8 - c15
+c8 * c15
+c8 / c15
+c8 % c15
+c8 & c15
+c8 | c15
+c8 ^ c15
+c8 + c16
+c8 - c16
+c8 * c16
+c8 / c16
+c8 % c16
+c8 & c16
+c8 | c16
+c8 ^ c16
+c8 + c17
+c8 - c17
+c8 * c17
+c8 / c17
+c8 % c17
+ISNULL(c8, c17)
+c8 = c17
+c8 <> c17
+c8 < c17
+c8 >= c17
+c8 + c18
+c8 - c18
+c8 * c18
+c8 / c18
+c8 % c18
+ISNULL(c8, c18)
+c8 = c18
+c8 <> c18
+c8 < c18
+c8 >= c18
+c8 + c19
+c8 - c19
+c8 * c19
+c8 / c19
+c8 % c19
+ISNULL(c8, c19)
+c8 = c19
+c8 <> c19
+c8 < c19
+c8 >= c19
+c8 + c20
+c8 - c20
+c8 * c20
+c8 / c20
+c8 % c20
+ISNULL(c8, c20)
+c8 = c20
+c8 <> c20
+c8 < c20
+c8 >= c20
+c8 + c21
+c8 - c21
+c8 * c21
+c8 / c21
+c8 % c21
+ISNULL(c8, c21)
+c8 = c21
+c8 <> c21
+c8 < c21
+c8 >= c21
+c8 + c22
+c8 - c22
+c8 * c22
+c8 / c22
+c8 % c22
+ISNULL(c8, c22)
+c8 = c22
+c8 <> c22
+c8 < c22
+c8 >= c22
+c8 + c25
+c8 - c25
+c8 * c25
+c8 / c25
+c8 % c25
+ISNULL(c8, c25)
+c8 = c25
+c8 <> c25
+c8 < c25
+c8 >= c25
+c8 + c26
+c8 - c26
+c8 * c26
+c8 / c26
+c8 % c26
+ISNULL(c8, c26)
+c8 = c26
+c8 <> c26
+c8 < c26
+c8 >= c26
+c8 + c27
+c8 - c27
+c8 * c27
+c8 / c27
+c8 % c27
+ISNULL(c8, c27)
+c8 = c27
+c8 <> c27
+c8 < c27
+c8 >= c27
+c8 + c29
+c8 - c29
+c8 * c29
+c8 / c29
+ISNULL(c8, c29)
+c8 = c29
+c8 <> c29
+c8 < c29
+c8 >= c29
+c8 + c30
+c8 - c30
+c8 * c30
+c8 / c30
+c8 % c30
+c8 & c30
+c8 | c30
+c8 ^ c30
+c8 = c31
+c8 <> c31
+c8 < c31
+c8 >= c31
+CAST(c8 AS bit)
+CAST(c8 AS tinyint)
+CAST(c8 AS smallint)
+CAST(c8 AS int)
+CAST(c8 AS bigint)
+CAST(c8 AS decimal(10,2))
+CAST(c8 AS numeric(18,6))
+CAST(c8 AS money)
+CAST(c8 AS smallmoney)
+CAST(c8 AS real)
+CAST(c8 AS float)
+CAST(c8 AS date)
+CAST(c8 AS time(7))
+CAST(c8 AS datetime)
+CAST(c8 AS smalldatetime)
+CAST(c8 AS datetime2(7))
+CAST(c8 AS datetimeoffset(7))
+CAST(c8 AS char(10))
+CAST(c8 AS varchar(20))
+CAST(c8 AS varchar(max))
+CAST(c8 AS nchar(10))
+CAST(c8 AS nvarchar(20))
+CAST(c8 AS nvarchar(max))
+CAST(c8 AS text)
+CAST(c8 AS ntext)
+CAST(c8 AS binary(8))
+CAST(c8 AS varbinary(20))
+CAST(c8 AS varbinary(max))
+CAST(c8 AS image)
+CAST(c8 AS uniqueidentifier)
+CAST(c8 AS sql_variant)
+CAST(c8 AS xml)
+-c9
+c9 + 1
+c9 * 2.50
+c9 + 'ab'
+c9 + N'ab'
+ISNULL(c9, NULL)
+ISNULL(NULL, c9)
+ISNULL(c9, 0)
+LEN(c9)
+DATALENGTH(c9)
+ASCII(c9)
+UNICODE(c9)
+CHAR(c9)
+NCHAR(c9)
+ISNUMERIC(c9)
+ABS(c9)
+SIGN(c9)
+CEILING(c9)
+FLOOR(c9)
+SQRT(c9)
+POWER(c9, 2)
+EXP(c9)
+c9 IS NULL
+c9 IS NOT NULL
+c9 LIKE 'a%'
+c9 IN (1, 2)
+c9 IN ('a', 'b')
+c9 BETWEEN 1 AND 5
+c9 = 1
+c9 = 'a'
+c9 = N'a'
+c9 + c0
+c9 - c0
+c9 * c0
+c9 / c0
+c9 % c0
+ISNULL(c9, c0)
+c9 = c0
+c9 <> c0
+c9 < c0
+c9 >= c0
+c9 + c1
+c9 - c1
+c9 * c1
+c9 / c1
+c9 % c1
+ISNULL(c9, c1)
+c9 = c1
+c9 <> c1
+c9 < c1
+c9 >= c1
+c9 + c2
+c9 - c2
+c9 * c2
+c9 / c2
+c9 % c2
+ISNULL(c9, c2)
+c9 = c2
+c9 <> c2
+c9 < c2
+c9 >= c2
+c9 + c3
+c9 - c3
+c9 * c3
+c9 / c3
+c9 % c3
+ISNULL(c9, c3)
+c9 = c3
+c9 <> c3
+c9 < c3
+c9 >= c3
+c9 + c4
+c9 - c4
+c9 * c4
+c9 / c4
+c9 % c4
+ISNULL(c9, c4)
+c9 = c4
+c9 <> c4
+c9 < c4
+c9 >= c4
+c9 + c5
+c9 - c5
+c9 * c5
+c9 / c5
+c9 % c5
+ISNULL(c9, c5)
+c9 = c5
+c9 <> c5
+c9 < c5
+c9 >= c5
+c9 + c6
+c9 - c6
+c9 * c6
+c9 / c6
+c9 % c6
+ISNULL(c9, c6)
+c9 = c6
+c9 <> c6
+c9 < c6
+c9 >= c6
+c9 + c7
+c9 - c7
+c9 * c7
+c9 / c7
+c9 % c7
+ISNULL(c9, c7)
+c9 = c7
+c9 <> c7
+c9 < c7
+c9 >= c7
+c9 + c8
+c9 - c8
+c9 * c8
+c9 / c8
+c9 % c8
+ISNULL(c9, c8)
+c9 = c8
+c9 <> c8
+c9 < c8
+c9 >= c8
+c9 + c9
+c9 - c9
+c9 * c9
+c9 / c9
+c9 % c9
+ISNULL(c9, c9)
+c9 = c9
+c9 <> c9
+c9 < c9
+c9 >= c9
+c9 + c10
+c9 - c10
+c9 * c10
+c9 / c10
+c9 % c10
+ISNULL(c9, c10)
+c9 = c10
+c9 <> c10
+c9 < c10
+c9 >= c10
+c9 + c11
+c9 - c11
+c9 * c11
+c9 / c11
+c9 % c11
+c9 & c11
+c9 | c11
+c9 ^ c11
+c9 + c12
+c9 - c12
+c9 * c12
+c9 / c12
+c9 % c12
+c9 & c12
+c9 | c12
+c9 ^ c12
+c9 + c13
+c9 - c13
+c9 * c13
+c9 / c13
+c9 % c13
+c9 = c13
+c9 <> c13
+c9 < c13
+c9 >= c13
+c9 + c14
+c9 - c14
+c9 * c14
+c9 / c14
+c9 % c14
+c9 = c14
+c9 <> c14
+c9 < c14
+c9 >= c14
+c9 + c15
+c9 - c15
+c9 * c15
+c9 / c15
+c9 % c15
+c9 & c15
+c9 | c15
+c9 ^ c15
+c9 + c16
+c9 - c16
+c9 * c16
+c9 / c16
+c9 % c16
+c9 & c16
+c9 | c16
+c9 ^ c16
+c9 + c17
+c9 - c17
+c9 * c17
+c9 / c17
+c9 % c17
+ISNULL(c9, c17)
+c9 = c17
+c9 <> c17
+c9 < c17
+c9 >= c17
+c9 + c18
+c9 - c18
+c9 * c18
+c9 / c18
+c9 % c18
+ISNULL(c9, c18)
+c9 = c18
+c9 <> c18
+c9 < c18
+c9 >= c18
+c9 + c19
+c9 - c19
+c9 * c19
+c9 / c19
+c9 % c19
+ISNULL(c9, c19)
+c9 = c19
+c9 <> c19
+c9 < c19
+c9 >= c19
+c9 + c20
+c9 - c20
+c9 * c20
+c9 / c20
+c9 % c20
+ISNULL(c9, c20)
+c9 = c20
+c9 <> c20
+c9 < c20
+c9 >= c20
+c9 + c21
+c9 - c21
+c9 * c21
+c9 / c21
+c9 % c21
+ISNULL(c9, c21)
+c9 = c21
+c9 <> c21
+c9 < c21
+c9 >= c21
+c9 + c22
+c9 - c22
+c9 * c22
+c9 / c22
+c9 % c22
+ISNULL(c9, c22)
+c9 = c22
+c9 <> c22
+c9 < c22
+c9 >= c22
+c9 + c25
+c9 - c25
+c9 * c25
+c9 / c25
+c9 % c25
+c9 & c25
+c9 | c25
+c9 ^ c25
+c9 + c26
+c9 - c26
+c9 * c26
+c9 / c26
+c9 % c26
+c9 & c26
+c9 | c26
+c9 ^ c26
+c9 + c27
+c9 - c27
+c9 * c27
+c9 / c27
+c9 % c27
+c9 & c27
+c9 | c27
+c9 ^ c27
+c9 + c30
+c9 - c30
+c9 * c30
+c9 / c30
+c9 % c30
+c9 & c30
+c9 | c30
+c9 ^ c30
+c9 = c31
+c9 <> c31
+c9 < c31
+c9 >= c31
+CAST(c9 AS bit)
+CAST(c9 AS tinyint)
+CAST(c9 AS smallint)
+CAST(c9 AS int)
+CAST(c9 AS bigint)
+CAST(c9 AS decimal(10,2))
+CAST(c9 AS numeric(18,6))
+CAST(c9 AS money)
+CAST(c9 AS smallmoney)
+CAST(c9 AS real)
+CAST(c9 AS float)
+CAST(c9 AS date)
+CAST(c9 AS time(7))
+CAST(c9 AS datetime)
+CAST(c9 AS smalldatetime)
+CAST(c9 AS datetime2(7))
+CAST(c9 AS datetimeoffset(7))
+CAST(c9 AS char(10))
+CAST(c9 AS varchar(20))
+CAST(c9 AS varchar(max))
+CAST(c9 AS nchar(10))
+CAST(c9 AS nvarchar(20))
+CAST(c9 AS nvarchar(max))
+CAST(c9 AS text)
+CAST(c9 AS ntext)
+CAST(c9 AS binary(8))
+CAST(c9 AS varbinary(20))
+CAST(c9 AS varbinary(max))
+CAST(c9 AS image)
+CAST(c9 AS uniqueidentifier)
+CAST(c9 AS sql_variant)
+CAST(c9 AS xml)
+-c10
+c10 + 1
+c10 * 2.50
+c10 + 'ab'
+c10 + N'ab'
+ISNULL(c10, NULL)
+ISNULL(NULL, c10)
+ISNULL(c10, 0)
+LEN(c10)
+DATALENGTH(c10)
+ASCII(c10)
+UNICODE(c10)
+CHAR(c10)
+NCHAR(c10)
+ISNUMERIC(c10)
+ABS(c10)
+SIGN(c10)
+CEILING(c10)
+FLOOR(c10)
+SQRT(c10)
+POWER(c10, 2)
+EXP(c10)
+c10 IS NULL
+c10 IS NOT NULL
+c10 LIKE 'a%'
+c10 IN (1, 2)
+c10 IN ('a', 'b')
+c10 BETWEEN 1 AND 5
+c10 = 1
+c10 = 'a'
+c10 = N'a'
+c10 + c0
+c10 - c0
+c10 * c0
+c10 / c0
+c10 % c0
+ISNULL(c10, c0)
+c10 = c0
+c10 <> c0
+c10 < c0
+c10 >= c0
+c10 + c1
+c10 - c1
+c10 * c1
+c10 / c1
+c10 % c1
+ISNULL(c10, c1)
+c10 = c1
+c10 <> c1
+c10 < c1
+c10 >= c1
+c10 + c2
+c10 - c2
+c10 * c2
+c10 / c2
+c10 % c2
+ISNULL(c10, c2)
+c10 = c2
+c10 <> c2
+c10 < c2
+c10 >= c2
+c10 + c3
+c10 - c3
+c10 * c3
+c10 / c3
+c10 % c3
+ISNULL(c10, c3)
+c10 = c3
+c10 <> c3
+c10 < c3
+c10 >= c3
+c10 + c4
+c10 - c4
+c10 * c4
+c10 / c4
+c10 % c4
+ISNULL(c10, c4)
+c10 = c4
+c10 <> c4
+c10 < c4
+c10 >= c4
+c10 + c5
+c10 - c5
+c10 * c5
+c10 / c5
+c10 % c5
+ISNULL(c10, c5)
+c10 = c5
+c10 <> c5
+c10 < c5
+c10 >= c5
+c10 + c6
+c10 - c6
+c10 * c6
+c10 / c6
+c10 % c6
+ISNULL(c10, c6)
+c10 = c6
+c10 <> c6
+c10 < c6
+c10 >= c6
+c10 + c7
+c10 - c7
+c10 * c7
+c10 / c7
+c10 % c7
+ISNULL(c10, c7)
+c10 = c7
+c10 <> c7
+c10 < c7
+c10 >= c7
+c10 + c8
+c10 - c8
+c10 * c8
+c10 / c8
+c10 % c8
+ISNULL(c10, c8)
+c10 = c8
+c10 <> c8
+c10 < c8
+c10 >= c8
+c10 + c9
+c10 - c9
+c10 * c9
+c10 / c9
+c10 % c9
+ISNULL(c10, c9)
+c10 = c9
+c10 <> c9
+c10 < c9
+c10 >= c9
+c10 + c10
+c10 - c10
+c10 * c10
+c10 / c10
+c10 % c10
+ISNULL(c10, c10)
+c10 = c10
+c10 <> c10
+c10 < c10
+c10 >= c10
+c10 + c11
+c10 - c11
+c10 * c11
+c10 / c11
+c10 % c11
+c10 & c11
+c10 | c11
+c10 ^ c11
+c10 + c12
+c10 - c12
+c10 * c12
+c10 / c12
+c10 % c12
+c10 & c12
+c10 | c12
+c10 ^ c12
+c10 + c13
+c10 - c13
+c10 * c13
+c10 / c13
+c10 % c13
+c10 = c13
+c10 <> c13
+c10 < c13
+c10 >= c13
+c10 + c14
+c10 - c14
+c10 * c14
+c10 / c14
+c10 % c14
+c10 = c14
+c10 <> c14
+c10 < c14
+c10 >= c14
+c10 + c15
+c10 - c15
+c10 * c15
+c10 / c15
+c10 % c15
+c10 & c15
+c10 | c15
+c10 ^ c15
+c10 + c16
+c10 - c16
+c10 * c16
+c10 / c16
+c10 % c16
+c10 & c16
+c10 | c16
+c10 ^ c16
+c10 + c17
+c10 - c17
+c10 * c17
+c10 / c17
+c10 % c17
+ISNULL(c10, c17)
+c10 = c17
+c10 <> c17
+c10 < c17
+c10 >= c17
+c10 + c18
+c10 - c18
+c10 * c18
+c10 / c18
+c10 % c18
+ISNULL(c10, c18)
+c10 = c18
+c10 <> c18
+c10 < c18
+c10 >= c18
+c10 + c19
+c10 - c19
+c10 * c19
+c10 / c19
+c10 % c19
+ISNULL(c10, c19)
+c10 = c19
+c10 <> c19
+c10 < c19
+c10 >= c19
+c10 + c20
+c10 - c20
+c10 * c20
+c10 / c20
+c10 % c20
+ISNULL(c10, c20)
+c10 = c20
+c10 <> c20
+c10 < c20
+c10 >= c20
+c10 + c21
+c10 - c21
+c10 * c21
+c10 / c21
+c10 % c21
+ISNULL(c10, c21)
+c10 = c21
+c10 <> c21
+c10 < c21
+c10 >= c21
+c10 + c22
+c10 - c22
+c10 * c22
+c10 / c22
+c10 % c22
+ISNULL(c10, c22)
+c10 = c22
+c10 <> c22
+c10 < c22
+c10 >= c22
+c10 + c25
+c10 - c25
+c10 * c25
+c10 / c25
+c10 % c25
+c10 & c25
+c10 | c25
+c10 ^ c25
+c10 + c26
+c10 - c26
+c10 * c26
+c10 / c26
+c10 % c26
+c10 & c26
+c10 | c26
+c10 ^ c26
+c10 + c27
+c10 - c27
+c10 * c27
+c10 / c27
+c10 % c27
+c10 & c27
+c10 | c27
+c10 ^ c27
+c10 + c30
+c10 - c30
+c10 * c30
+c10 / c30
+c10 % c30
+c10 & c30
+c10 | c30
+c10 ^ c30
+c10 = c31
+c10 <> c31
+c10 < c31
+c10 >= c31
+CAST(c10 AS bit)
+CAST(c10 AS tinyint)
+CAST(c10 AS smallint)
+CAST(c10 AS int)
+CAST(c10 AS bigint)
+CAST(c10 AS decimal(10,2))
+CAST(c10 AS numeric(18,6))
+CAST(c10 AS money)
+CAST(c10 AS smallmoney)
+CAST(c10 AS real)
+CAST(c10 AS float)
+CAST(c10 AS date)
+CAST(c10 AS time(7))
+CAST(c10 AS datetime)
+CAST(c10 AS smalldatetime)
+CAST(c10 AS datetime2(7))
+CAST(c10 AS datetimeoffset(7))
+CAST(c10 AS char(10))
+CAST(c10 AS varchar(20))
+CAST(c10 AS varchar(max))
+CAST(c10 AS nchar(10))
+CAST(c10 AS nvarchar(20))
+CAST(c10 AS nvarchar(max))
+CAST(c10 AS text)
+CAST(c10 AS ntext)
+CAST(c10 AS binary(8))
+CAST(c10 AS varbinary(20))
+CAST(c10 AS varbinary(max))
+CAST(c10 AS image)
+CAST(c10 AS uniqueidentifier)
+CAST(c10 AS sql_variant)
+CAST(c10 AS xml)
+-c11
+c11 + 1
+c11 * 2.50
+c11 + 'ab'
+c11 + N'ab'
+ISNULL(c11, NULL)
+ISNULL(NULL, c11)
+LEN(c11)
+DATALENGTH(c11)
+ASCII(c11)
+UNICODE(c11)
+ABS(c11)
+SIGN(c11)
+CEILING(c11)
+FLOOR(c11)
+POWER(c11, 2)
+c11 IS NULL
+c11 IS NOT NULL
+c11 LIKE 'a%'
+c11 IN ('a', 'b')
+c11 = 'a'
+c11 = N'a'
+c11 + c0
+c11 - c0
+c11 * c0
+c11 / c0
+c11 % c0
+c11 & c0
+c11 | c0
+c11 ^ c0
+c11 + c1
+c11 - c1
+c11 * c1
+c11 / c1
+c11 % c1
+c11 & c1
+c11 | c1
+c11 ^ c1
+c11 + c2
+c11 - c2
+c11 * c2
+c11 / c2
+c11 % c2
+c11 & c2
+c11 | c2
+c11 ^ c2
+c11 + c3
+c11 - c3
+c11 * c3
+c11 / c3
+c11 % c3
+c11 & c3
+c11 | c3
+c11 ^ c3
+c11 + c4
+c11 - c4
+c11 * c4
+c11 / c4
+c11 % c4
+c11 & c4
+c11 | c4
+c11 ^ c4
+c11 + c5
+c11 - c5
+c11 * c5
+c11 / c5
+c11 % c5
+c11 & c5
+c11 | c5
+c11 ^ c5
+c11 + c6
+c11 - c6
+c11 * c6
+c11 / c6
+c11 % c6
+c11 & c6
+c11 | c6
+c11 ^ c6
+c11 + c7
+c11 - c7
+c11 * c7
+c11 / c7
+c11 % c7
+c11 & c7
+c11 | c7
+c11 ^ c7
+c11 + c8
+c11 - c8
+c11 * c8
+c11 / c8
+c11 % c8
+c11 & c8
+c11 | c8
+c11 ^ c8
+c11 + c9
+c11 - c9
+c11 * c9
+c11 / c9
+c11 % c9
+c11 & c9
+c11 | c9
+c11 ^ c9
+c11 + c10
+c11 - c10
+c11 * c10
+c11 / c10
+c11 % c10
+c11 & c10
+c11 | c10
+c11 ^ c10
+c11 + c11
+c11 - c11
+c11 * c11
+c11 / c11
+c11 % c11
+c11 & c11
+c11 | c11
+c11 ^ c11
+ISNULL(c11, c11)
+c11 = c11
+c11 <> c11
+c11 < c11
+c11 >= c11
+c11 + c12
+c11 - c12
+c11 * c12
+c11 / c12
+c11 % c12
+c11 & c12
+c11 | c12
+c11 ^ c12
+c11 + c13
+c11 - c13
+c11 * c13
+c11 / c13
+c11 % c13
+c11 & c13
+c11 | c13
+c11 ^ c13
+ISNULL(c11, c13)
+c11 = c13
+c11 <> c13
+c11 < c13
+c11 >= c13
+c11 + c14
+c11 - c14
+c11 * c14
+c11 / c14
+c11 % c14
+c11 & c14
+c11 | c14
+c11 ^ c14
+ISNULL(c11, c14)
+c11 = c14
+c11 <> c14
+c11 < c14
+c11 >= c14
+c11 + c15
+c11 - c15
+c11 * c15
+c11 / c15
+c11 % c15
+c11 & c15
+c11 | c15
+c11 ^ c15
+ISNULL(c11, c15)
+c11 = c15
+c11 <> c15
+c11 < c15
+c11 >= c15
+c11 + c16
+c11 - c16
+c11 * c16
+c11 / c16
+c11 % c16
+c11 & c16
+c11 | c16
+c11 ^ c16
+ISNULL(c11, c16)
+c11 = c16
+c11 <> c16
+c11 < c16
+c11 >= c16
+c11 + c17
+c11 - c17
+c11 * c17
+c11 / c17
+c11 % c17
+c11 & c17
+c11 | c17
+c11 ^ c17
+ISNULL(c11, c17)
+c11 = c17
+c11 <> c17
+c11 < c17
+c11 >= c17
+c11 + c18
+c11 - c18
+c11 * c18
+c11 / c18
+c11 % c18
+c11 & c18
+c11 | c18
+c11 ^ c18
+ISNULL(c11, c18)
+c11 = c18
+c11 <> c18
+c11 < c18
+c11 >= c18
+c11 + c19
+c11 - c19
+c11 * c19
+c11 / c19
+c11 % c19
+c11 & c19
+c11 | c19
+c11 ^ c19
+ISNULL(c11, c19)
+c11 = c19
+c11 <> c19
+c11 < c19
+c11 >= c19
+c11 + c20
+c11 - c20
+c11 * c20
+c11 / c20
+c11 % c20
+c11 & c20
+c11 | c20
+c11 ^ c20
+ISNULL(c11, c20)
+c11 = c20
+c11 <> c20
+c11 < c20
+c11 >= c20
+c11 + c21
+c11 - c21
+c11 * c21
+c11 / c21
+c11 % c21
+c11 & c21
+c11 | c21
+c11 ^ c21
+ISNULL(c11, c21)
+c11 = c21
+c11 <> c21
+c11 < c21
+c11 >= c21
+c11 + c22
+c11 - c22
+c11 * c22
+c11 / c22
+c11 % c22
+c11 & c22
+c11 | c22
+c11 ^ c22
+ISNULL(c11, c22)
+c11 = c22
+c11 <> c22
+c11 < c22
+c11 >= c22
+c11 + c25
+c11 - c25
+c11 * c25
+c11 / c25
+c11 % c25
+c11 & c25
+c11 | c25
+c11 ^ c25
+c11 + c26
+c11 - c26
+c11 * c26
+c11 / c26
+c11 % c26
+c11 & c26
+c11 | c26
+c11 ^ c26
+c11 + c27
+c11 - c27
+c11 * c27
+c11 / c27
+c11 % c27
+c11 & c27
+c11 | c27
+c11 ^ c27
+c11 + c30
+c11 - c30
+c11 * c30
+c11 / c30
+c11 % c30
+c11 & c30
+c11 | c30
+c11 ^ c30
+c11 = c31
+c11 <> c31
+c11 < c31
+c11 >= c31
+CAST(c11 AS bit)
+CAST(c11 AS tinyint)
+CAST(c11 AS smallint)
+CAST(c11 AS int)
+CAST(c11 AS bigint)
+CAST(c11 AS decimal(10,2))
+CAST(c11 AS numeric(18,6))
+CAST(c11 AS money)
+CAST(c11 AS smallmoney)
+CAST(c11 AS real)
+CAST(c11 AS float)
+CAST(c11 AS date)
+CAST(c11 AS time(7))
+CAST(c11 AS datetime)
+CAST(c11 AS smalldatetime)
+CAST(c11 AS datetime2(7))
+CAST(c11 AS datetimeoffset(7))
+CAST(c11 AS char(10))
+CAST(c11 AS varchar(20))
+CAST(c11 AS varchar(max))
+CAST(c11 AS nchar(10))
+CAST(c11 AS nvarchar(20))
+CAST(c11 AS nvarchar(max))
+CAST(c11 AS text)
+CAST(c11 AS ntext)
+CAST(c11 AS binary(8))
+CAST(c11 AS varbinary(20))
+CAST(c11 AS varbinary(max))
+CAST(c11 AS image)
+CAST(c11 AS uniqueidentifier)
+CAST(c11 AS sql_variant)
+CAST(c11 AS xml)
+-c12
+c12 + 1
+c12 * 2.50
+c12 + 'ab'
+c12 + N'ab'
+ISNULL(c12, NULL)
+ISNULL(NULL, c12)
+LEN(c12)
+DATALENGTH(c12)
+ASCII(c12)
+UNICODE(c12)
+ABS(c12)
+SIGN(c12)
+CEILING(c12)
+FLOOR(c12)
+POWER(c12, 2)
+c12 IS NULL
+c12 IS NOT NULL
+c12 LIKE 'a%'
+c12 IN ('a', 'b')
+c12 = 'a'
+c12 = N'a'
+c12 + c0
+c12 - c0
+c12 * c0
+c12 / c0
+c12 % c0
+c12 & c0
+c12 | c0
+c12 ^ c0
+c12 + c1
+c12 - c1
+c12 * c1
+c12 / c1
+c12 % c1
+c12 & c1
+c12 | c1
+c12 ^ c1
+c12 + c2
+c12 - c2
+c12 * c2
+c12 / c2
+c12 % c2
+c12 & c2
+c12 | c2
+c12 ^ c2
+c12 + c3
+c12 - c3
+c12 * c3
+c12 / c3
+c12 % c3
+c12 & c3
+c12 | c3
+c12 ^ c3
+c12 + c4
+c12 - c4
+c12 * c4
+c12 / c4
+c12 % c4
+c12 & c4
+c12 | c4
+c12 ^ c4
+c12 + c5
+c12 - c5
+c12 * c5
+c12 / c5
+c12 % c5
+c12 & c5
+c12 | c5
+c12 ^ c5
+c12 + c6
+c12 - c6
+c12 * c6
+c12 / c6
+c12 % c6
+c12 & c6
+c12 | c6
+c12 ^ c6
+c12 + c7
+c12 - c7
+c12 * c7
+c12 / c7
+c12 % c7
+c12 & c7
+c12 | c7
+c12 ^ c7
+c12 + c8
+c12 - c8
+c12 * c8
+c12 / c8
+c12 % c8
+c12 & c8
+c12 | c8
+c12 ^ c8
+c12 + c9
+c12 - c9
+c12 * c9
+c12 / c9
+c12 % c9
+c12 & c9
+c12 | c9
+c12 ^ c9
+c12 + c10
+c12 - c10
+c12 * c10
+c12 / c10
+c12 % c10
+c12 & c10
+c12 | c10
+c12 ^ c10
+c12 + c11
+c12 - c11
+c12 * c11
+c12 / c11
+c12 % c11
+c12 & c11
+c12 | c11
+c12 ^ c11
+c12 + c12
+c12 - c12
+c12 * c12
+c12 / c12
+c12 % c12
+c12 & c12
+c12 | c12
+c12 ^ c12
+ISNULL(c12, c12)
+c12 = c12
+c12 <> c12
+c12 < c12
+c12 >= c12
+c12 + c13
+c12 - c13
+c12 * c13
+c12 / c13
+c12 % c13
+c12 & c13
+c12 | c13
+c12 ^ c13
+ISNULL(c12, c13)
+c12 + c14
+c12 - c14
+c12 * c14
+c12 / c14
+c12 % c14
+c12 & c14
+c12 | c14
+c12 ^ c14
+ISNULL(c12, c14)
+c12 + c15
+c12 - c15
+c12 * c15
+c12 / c15
+c12 % c15
+c12 & c15
+c12 | c15
+c12 ^ c15
+ISNULL(c12, c15)
+c12 + c16
+c12 - c16
+c12 * c16
+c12 / c16
+c12 % c16
+c12 & c16
+c12 | c16
+c12 ^ c16
+ISNULL(c12, c16)
+c12 + c17
+c12 - c17
+c12 * c17
+c12 / c17
+c12 % c17
+c12 & c17
+c12 | c17
+c12 ^ c17
+ISNULL(c12, c17)
+c12 = c17
+c12 <> c17
+c12 < c17
+c12 >= c17
+c12 + c18
+c12 - c18
+c12 * c18
+c12 / c18
+c12 % c18
+c12 & c18
+c12 | c18
+c12 ^ c18
+ISNULL(c12, c18)
+c12 = c18
+c12 <> c18
+c12 < c18
+c12 >= c18
+c12 + c19
+c12 - c19
+c12 * c19
+c12 / c19
+c12 % c19
+c12 & c19
+c12 | c19
+c12 ^ c19
+ISNULL(c12, c19)
+c12 = c19
+c12 <> c19
+c12 < c19
+c12 >= c19
+c12 + c20
+c12 - c20
+c12 * c20
+c12 / c20
+c12 % c20
+c12 & c20
+c12 | c20
+c12 ^ c20
+ISNULL(c12, c20)
+c12 = c20
+c12 <> c20
+c12 < c20
+c12 >= c20
+c12 + c21
+c12 - c21
+c12 * c21
+c12 / c21
+c12 % c21
+c12 & c21
+c12 | c21
+c12 ^ c21
+ISNULL(c12, c21)
+c12 = c21
+c12 <> c21
+c12 < c21
+c12 >= c21
+c12 + c22
+c12 - c22
+c12 * c22
+c12 / c22
+c12 % c22
+c12 & c22
+c12 | c22
+c12 ^ c22
+ISNULL(c12, c22)
+c12 = c22
+c12 <> c22
+c12 < c22
+c12 >= c22
+c12 + c25
+c12 - c25
+c12 * c25
+c12 / c25
+c12 % c25
+c12 & c25
+c12 | c25
+c12 ^ c25
+c12 + c26
+c12 - c26
+c12 * c26
+c12 / c26
+c12 % c26
+c12 & c26
+c12 | c26
+c12 ^ c26
+c12 + c27
+c12 - c27
+c12 * c27
+c12 / c27
+c12 % c27
+c12 & c27
+c12 | c27
+c12 ^ c27
+c12 + c30
+c12 - c30
+c12 * c30
+c12 / c30
+c12 % c30
+c12 & c30
+c12 | c30
+c12 ^ c30
+c12 = c31
+c12 <> c31
+c12 < c31
+c12 >= c31
+CAST(c12 AS bit)
+CAST(c12 AS tinyint)
+CAST(c12 AS smallint)
+CAST(c12 AS int)
+CAST(c12 AS bigint)
+CAST(c12 AS decimal(10,2))
+CAST(c12 AS numeric(18,6))
+CAST(c12 AS money)
+CAST(c12 AS smallmoney)
+CAST(c12 AS real)
+CAST(c12 AS float)
+CAST(c12 AS date)
+CAST(c12 AS time(7))
+CAST(c12 AS datetime)
+CAST(c12 AS smalldatetime)
+CAST(c12 AS datetime2(7))
+CAST(c12 AS datetimeoffset(7))
+CAST(c12 AS char(10))
+CAST(c12 AS varchar(20))
+CAST(c12 AS varchar(max))
+CAST(c12 AS nchar(10))
+CAST(c12 AS nvarchar(20))
+CAST(c12 AS nvarchar(max))
+CAST(c12 AS text)
+CAST(c12 AS ntext)
+CAST(c12 AS binary(8))
+CAST(c12 AS varbinary(20))
+CAST(c12 AS varbinary(max))
+CAST(c12 AS image)
+CAST(c12 AS uniqueidentifier)
+CAST(c12 AS sql_variant)
+CAST(c12 AS xml)
+-c13
+c13 + 1
+c13 * 2.50
+c13 + 'ab'
+c13 + N'ab'
+ISNULL(c13, NULL)
+ISNULL(NULL, c13)
+ISNULL(c13, 0)
+LEN(c13)
+DATALENGTH(c13)
+ASCII(c13)
+UNICODE(c13)
+ISNUMERIC(c13)
+ABS(c13)
+SIGN(c13)
+CEILING(c13)
+FLOOR(c13)
+POWER(c13, 2)
+c13 IS NULL
+c13 IS NOT NULL
+c13 LIKE 'a%'
+c13 IN (1, 2)
+c13 IN ('a', 'b')
+c13 BETWEEN 1 AND 5
+c13 = 1
+c13 = 'a'
+c13 = N'a'
+c13 + c0
+c13 - c0
+c13 * c0
+c13 / c0
+c13 % c0
+ISNULL(c13, c0)
+c13 = c0
+c13 <> c0
+c13 < c0
+c13 >= c0
+c13 + c1
+c13 - c1
+c13 * c1
+c13 / c1
+c13 % c1
+ISNULL(c13, c1)
+c13 = c1
+c13 <> c1
+c13 < c1
+c13 >= c1
+c13 + c2
+c13 - c2
+c13 * c2
+c13 / c2
+c13 % c2
+ISNULL(c13, c2)
+c13 = c2
+c13 <> c2
+c13 < c2
+c13 >= c2
+c13 + c3
+c13 - c3
+c13 * c3
+c13 / c3
+c13 % c3
+ISNULL(c13, c3)
+c13 = c3
+c13 <> c3
+c13 < c3
+c13 >= c3
+c13 + c4
+c13 - c4
+c13 * c4
+c13 / c4
+c13 % c4
+ISNULL(c13, c4)
+c13 = c4
+c13 <> c4
+c13 < c4
+c13 >= c4
+c13 + c5
+c13 - c5
+c13 * c5
+c13 / c5
+c13 % c5
+ISNULL(c13, c5)
+c13 = c5
+c13 <> c5
+c13 < c5
+c13 >= c5
+c13 + c6
+c13 - c6
+c13 * c6
+c13 / c6
+c13 % c6
+ISNULL(c13, c6)
+c13 = c6
+c13 <> c6
+c13 < c6
+c13 >= c6
+c13 + c7
+c13 - c7
+c13 * c7
+c13 / c7
+c13 % c7
+ISNULL(c13, c7)
+c13 = c7
+c13 <> c7
+c13 < c7
+c13 >= c7
+c13 + c8
+c13 - c8
+c13 * c8
+c13 / c8
+c13 % c8
+ISNULL(c13, c8)
+c13 = c8
+c13 <> c8
+c13 < c8
+c13 >= c8
+c13 + c9
+c13 - c9
+c13 * c9
+c13 / c9
+c13 % c9
+ISNULL(c13, c9)
+c13 = c9
+c13 <> c9
+c13 < c9
+c13 >= c9
+c13 + c10
+c13 - c10
+c13 * c10
+c13 / c10
+c13 % c10
+ISNULL(c13, c10)
+c13 = c10
+c13 <> c10
+c13 < c10
+c13 >= c10
+c13 + c11
+c13 - c11
+c13 * c11
+c13 / c11
+c13 % c11
+c13 & c11
+c13 | c11
+c13 ^ c11
+ISNULL(c13, c11)
+c13 = c11
+c13 <> c11
+c13 < c11
+c13 >= c11
+c13 + c12
+c13 - c12
+c13 * c12
+c13 / c12
+c13 % c12
+c13 & c12
+c13 | c12
+c13 ^ c12
+ISNULL(c13, c12)
+c13 + c13
+c13 - c13
+c13 * c13
+c13 / c13
+c13 % c13
+ISNULL(c13, c13)
+c13 = c13
+c13 <> c13
+c13 < c13
+c13 >= c13
+c13 + c14
+c13 - c14
+c13 * c14
+c13 / c14
+c13 % c14
+ISNULL(c13, c14)
+c13 = c14
+c13 <> c14
+c13 < c14
+c13 >= c14
+c13 + c15
+c13 - c15
+c13 * c15
+c13 / c15
+c13 % c15
+c13 & c15
+c13 | c15
+c13 ^ c15
+ISNULL(c13, c15)
+c13 = c15
+c13 <> c15
+c13 < c15
+c13 >= c15
+c13 + c16
+c13 - c16
+c13 * c16
+c13 / c16
+c13 % c16
+c13 & c16
+c13 | c16
+c13 ^ c16
+ISNULL(c13, c16)
+c13 = c16
+c13 <> c16
+c13 < c16
+c13 >= c16
+c13 + c17
+c13 - c17
+c13 * c17
+c13 / c17
+c13 % c17
+ISNULL(c13, c17)
+c13 = c17
+c13 <> c17
+c13 < c17
+c13 >= c17
+c13 + c18
+c13 - c18
+c13 * c18
+c13 / c18
+c13 % c18
+ISNULL(c13, c18)
+c13 = c18
+c13 <> c18
+c13 < c18
+c13 >= c18
+c13 + c19
+c13 - c19
+c13 * c19
+c13 / c19
+c13 % c19
+ISNULL(c13, c19)
+c13 = c19
+c13 <> c19
+c13 < c19
+c13 >= c19
+c13 + c20
+c13 - c20
+c13 * c20
+c13 / c20
+c13 % c20
+ISNULL(c13, c20)
+c13 = c20
+c13 <> c20
+c13 < c20
+c13 >= c20
+c13 + c21
+c13 - c21
+c13 * c21
+c13 / c21
+c13 % c21
+ISNULL(c13, c21)
+c13 = c21
+c13 <> c21
+c13 < c21
+c13 >= c21
+c13 + c22
+c13 - c22
+c13 * c22
+c13 / c22
+c13 % c22
+ISNULL(c13, c22)
+c13 = c22
+c13 <> c22
+c13 < c22
+c13 >= c22
+c13 + c25
+c13 - c25
+c13 * c25
+c13 / c25
+c13 % c25
+ISNULL(c13, c25)
+c13 = c25
+c13 <> c25
+c13 < c25
+c13 >= c25
+c13 + c26
+c13 - c26
+c13 * c26
+c13 / c26
+c13 % c26
+ISNULL(c13, c26)
+c13 = c26
+c13 <> c26
+c13 < c26
+c13 >= c26
+c13 + c27
+c13 - c27
+c13 * c27
+c13 / c27
+c13 % c27
+ISNULL(c13, c27)
+c13 = c27
+c13 <> c27
+c13 < c27
+c13 >= c27
+ISNULL(c13, c29)
+c13 = c29
+c13 <> c29
+c13 < c29
+c13 >= c29
+c13 + c30
+c13 - c30
+c13 * c30
+c13 / c30
+c13 % c30
+c13 & c30
+c13 | c30
+c13 ^ c30
+c13 = c31
+c13 <> c31
+c13 < c31
+c13 >= c31
+CAST(c13 AS bit)
+CAST(c13 AS tinyint)
+CAST(c13 AS smallint)
+CAST(c13 AS int)
+CAST(c13 AS bigint)
+CAST(c13 AS decimal(10,2))
+CAST(c13 AS numeric(18,6))
+CAST(c13 AS money)
+CAST(c13 AS smallmoney)
+CAST(c13 AS real)
+CAST(c13 AS float)
+CAST(c13 AS date)
+CAST(c13 AS time(7))
+CAST(c13 AS datetime)
+CAST(c13 AS smalldatetime)
+CAST(c13 AS datetime2(7))
+CAST(c13 AS datetimeoffset(7))
+CAST(c13 AS char(10))
+CAST(c13 AS varchar(20))
+CAST(c13 AS varchar(max))
+CAST(c13 AS nchar(10))
+CAST(c13 AS nvarchar(20))
+CAST(c13 AS nvarchar(max))
+CAST(c13 AS text)
+CAST(c13 AS ntext)
+CAST(c13 AS binary(8))
+CAST(c13 AS varbinary(20))
+CAST(c13 AS varbinary(max))
+CAST(c13 AS image)
+CAST(c13 AS uniqueidentifier)
+CAST(c13 AS sql_variant)
+CAST(c13 AS xml)
+-c14
+c14 + 1
+c14 * 2.50
+c14 + 'ab'
+c14 + N'ab'
+ISNULL(c14, NULL)
+ISNULL(NULL, c14)
+ISNULL(c14, 0)
+LEN(c14)
+DATALENGTH(c14)
+ASCII(c14)
+UNICODE(c14)
+ISNUMERIC(c14)
+ABS(c14)
+SIGN(c14)
+CEILING(c14)
+FLOOR(c14)
+POWER(c14, 2)
+c14 IS NULL
+c14 IS NOT NULL
+c14 LIKE 'a%'
+c14 IN (1, 2)
+c14 IN ('a', 'b')
+c14 BETWEEN 1 AND 5
+c14 = 1
+c14 = 'a'
+c14 = N'a'
+c14 + c0
+c14 - c0
+c14 * c0
+c14 / c0
+c14 % c0
+ISNULL(c14, c0)
+c14 = c0
+c14 <> c0
+c14 < c0
+c14 >= c0
+c14 + c1
+c14 - c1
+c14 * c1
+c14 / c1
+c14 % c1
+ISNULL(c14, c1)
+c14 = c1
+c14 <> c1
+c14 < c1
+c14 >= c1
+c14 + c2
+c14 - c2
+c14 * c2
+c14 / c2
+c14 % c2
+ISNULL(c14, c2)
+c14 = c2
+c14 <> c2
+c14 < c2
+c14 >= c2
+c14 + c3
+c14 - c3
+c14 * c3
+c14 / c3
+c14 % c3
+ISNULL(c14, c3)
+c14 = c3
+c14 <> c3
+c14 < c3
+c14 >= c3
+c14 + c4
+c14 - c4
+c14 * c4
+c14 / c4
+c14 % c4
+ISNULL(c14, c4)
+c14 = c4
+c14 <> c4
+c14 < c4
+c14 >= c4
+c14 + c5
+c14 - c5
+c14 * c5
+c14 / c5
+c14 % c5
+ISNULL(c14, c5)
+c14 = c5
+c14 <> c5
+c14 < c5
+c14 >= c5
+c14 + c6
+c14 - c6
+c14 * c6
+c14 / c6
+c14 % c6
+ISNULL(c14, c6)
+c14 = c6
+c14 <> c6
+c14 < c6
+c14 >= c6
+c14 + c7
+c14 - c7
+c14 * c7
+c14 / c7
+c14 % c7
+ISNULL(c14, c7)
+c14 = c7
+c14 <> c7
+c14 < c7
+c14 >= c7
+c14 + c8
+c14 - c8
+c14 * c8
+c14 / c8
+c14 % c8
+ISNULL(c14, c8)
+c14 = c8
+c14 <> c8
+c14 < c8
+c14 >= c8
+c14 + c9
+c14 - c9
+c14 * c9
+c14 / c9
+c14 % c9
+ISNULL(c14, c9)
+c14 = c9
+c14 <> c9
+c14 < c9
+c14 >= c9
+c14 + c10
+c14 - c10
+c14 * c10
+c14 / c10
+c14 % c10
+ISNULL(c14, c10)
+c14 = c10
+c14 <> c10
+c14 < c10
+c14 >= c10
+c14 + c11
+c14 - c11
+c14 * c11
+c14 / c11
+c14 % c11
+c14 & c11
+c14 | c11
+c14 ^ c11
+ISNULL(c14, c11)
+c14 = c11
+c14 <> c11
+c14 < c11
+c14 >= c11
+c14 + c12
+c14 - c12
+c14 * c12
+c14 / c12
+c14 % c12
+c14 & c12
+c14 | c12
+c14 ^ c12
+ISNULL(c14, c12)
+c14 + c13
+c14 - c13
+c14 * c13
+c14 / c13
+c14 % c13
+ISNULL(c14, c13)
+c14 = c13
+c14 <> c13
+c14 < c13
+c14 >= c13
+c14 + c14
+c14 - c14
+c14 * c14
+c14 / c14
+c14 % c14
+ISNULL(c14, c14)
+c14 = c14
+c14 <> c14
+c14 < c14
+c14 >= c14
+c14 + c15
+c14 - c15
+c14 * c15
+c14 / c15
+c14 % c15
+c14 & c15
+c14 | c15
+c14 ^ c15
+ISNULL(c14, c15)
+c14 = c15
+c14 <> c15
+c14 < c15
+c14 >= c15
+c14 + c16
+c14 - c16
+c14 * c16
+c14 / c16
+c14 % c16
+c14 & c16
+c14 | c16
+c14 ^ c16
+ISNULL(c14, c16)
+c14 = c16
+c14 <> c16
+c14 < c16
+c14 >= c16
+c14 + c17
+c14 - c17
+c14 * c17
+c14 / c17
+c14 % c17
+ISNULL(c14, c17)
+c14 = c17
+c14 <> c17
+c14 < c17
+c14 >= c17
+c14 + c18
+c14 - c18
+c14 * c18
+c14 / c18
+c14 % c18
+ISNULL(c14, c18)
+c14 = c18
+c14 <> c18
+c14 < c18
+c14 >= c18
+c14 + c19
+c14 - c19
+c14 * c19
+c14 / c19
+c14 % c19
+ISNULL(c14, c19)
+c14 = c19
+c14 <> c19
+c14 < c19
+c14 >= c19
+c14 + c20
+c14 - c20
+c14 * c20
+c14 / c20
+c14 % c20
+ISNULL(c14, c20)
+c14 = c20
+c14 <> c20
+c14 < c20
+c14 >= c20
+c14 + c21
+c14 - c21
+c14 * c21
+c14 / c21
+c14 % c21
+ISNULL(c14, c21)
+c14 = c21
+c14 <> c21
+c14 < c21
+c14 >= c21
+c14 + c22
+c14 - c22
+c14 * c22
+c14 / c22
+c14 % c22
+ISNULL(c14, c22)
+c14 = c22
+c14 <> c22
+c14 < c22
+c14 >= c22
+c14 + c25
+c14 - c25
+c14 * c25
+c14 / c25
+c14 % c25
+ISNULL(c14, c25)
+c14 = c25
+c14 <> c25
+c14 < c25
+c14 >= c25
+c14 + c26
+c14 - c26
+c14 * c26
+c14 / c26
+c14 % c26
+ISNULL(c14, c26)
+c14 = c26
+c14 <> c26
+c14 < c26
+c14 >= c26
+c14 + c27
+c14 - c27
+c14 * c27
+c14 / c27
+c14 % c27
+ISNULL(c14, c27)
+c14 = c27
+c14 <> c27
+c14 < c27
+c14 >= c27
+ISNULL(c14, c29)
+c14 = c29
+c14 <> c29
+c14 < c29
+c14 >= c29
+c14 + c30
+c14 - c30
+c14 * c30
+c14 / c30
+c14 % c30
+c14 & c30
+c14 | c30
+c14 ^ c30
+c14 = c31
+c14 <> c31
+c14 < c31
+c14 >= c31
+CAST(c14 AS bit)
+CAST(c14 AS tinyint)
+CAST(c14 AS smallint)
+CAST(c14 AS int)
+CAST(c14 AS bigint)
+CAST(c14 AS decimal(10,2))
+CAST(c14 AS numeric(18,6))
+CAST(c14 AS money)
+CAST(c14 AS smallmoney)
+CAST(c14 AS real)
+CAST(c14 AS float)
+CAST(c14 AS date)
+CAST(c14 AS time(7))
+CAST(c14 AS datetime)
+CAST(c14 AS smalldatetime)
+CAST(c14 AS datetime2(7))
+CAST(c14 AS datetimeoffset(7))
+CAST(c14 AS char(10))
+CAST(c14 AS varchar(20))
+CAST(c14 AS varchar(max))
+CAST(c14 AS nchar(10))
+CAST(c14 AS nvarchar(20))
+CAST(c14 AS nvarchar(max))
+CAST(c14 AS text)
+CAST(c14 AS ntext)
+CAST(c14 AS binary(8))
+CAST(c14 AS varbinary(20))
+CAST(c14 AS varbinary(max))
+CAST(c14 AS image)
+CAST(c14 AS uniqueidentifier)
+CAST(c14 AS sql_variant)
+CAST(c14 AS xml)
+-c15
+c15 + 1
+c15 * 2.50
+c15 + 'ab'
+c15 + N'ab'
+ISNULL(c15, NULL)
+ISNULL(NULL, c15)
+LEN(c15)
+DATALENGTH(c15)
+ASCII(c15)
+UNICODE(c15)
+ABS(c15)
+SIGN(c15)
+CEILING(c15)
+FLOOR(c15)
+POWER(c15, 2)
+c15 IS NULL
+c15 IS NOT NULL
+c15 LIKE 'a%'
+c15 IN ('a', 'b')
+c15 = 'a'
+c15 = N'a'
+c15 + c0
+c15 - c0
+c15 * c0
+c15 / c0
+c15 % c0
+c15 & c0
+c15 | c0
+c15 ^ c0
+c15 + c1
+c15 - c1
+c15 * c1
+c15 / c1
+c15 % c1
+c15 & c1
+c15 | c1
+c15 ^ c1
+c15 + c2
+c15 - c2
+c15 * c2
+c15 / c2
+c15 % c2
+c15 & c2
+c15 | c2
+c15 ^ c2
+c15 + c3
+c15 - c3
+c15 * c3
+c15 / c3
+c15 % c3
+c15 & c3
+c15 | c3
+c15 ^ c3
+c15 + c4
+c15 - c4
+c15 * c4
+c15 / c4
+c15 % c4
+c15 & c4
+c15 | c4
+c15 ^ c4
+c15 + c5
+c15 - c5
+c15 * c5
+c15 / c5
+c15 % c5
+c15 & c5
+c15 | c5
+c15 ^ c5
+c15 + c6
+c15 - c6
+c15 * c6
+c15 / c6
+c15 % c6
+c15 & c6
+c15 | c6
+c15 ^ c6
+c15 + c7
+c15 - c7
+c15 * c7
+c15 / c7
+c15 % c7
+c15 & c7
+c15 | c7
+c15 ^ c7
+c15 + c8
+c15 - c8
+c15 * c8
+c15 / c8
+c15 % c8
+c15 & c8
+c15 | c8
+c15 ^ c8
+c15 + c9
+c15 - c9
+c15 * c9
+c15 / c9
+c15 % c9
+c15 & c9
+c15 | c9
+c15 ^ c9
+c15 + c10
+c15 - c10
+c15 * c10
+c15 / c10
+c15 % c10
+c15 & c10
+c15 | c10
+c15 ^ c10
+c15 + c11
+c15 - c11
+c15 * c11
+c15 / c11
+c15 % c11
+c15 & c11
+c15 | c11
+c15 ^ c11
+ISNULL(c15, c11)
+c15 = c11
+c15 <> c11
+c15 < c11
+c15 >= c11
+c15 + c12
+c15 - c12
+c15 * c12
+c15 / c12
+c15 % c12
+c15 & c12
+c15 | c12
+c15 ^ c12
+ISNULL(c15, c12)
+c15 + c13
+c15 - c13
+c15 * c13
+c15 / c13
+c15 % c13
+c15 & c13
+c15 | c13
+c15 ^ c13
+ISNULL(c15, c13)
+c15 = c13
+c15 <> c13
+c15 < c13
+c15 >= c13
+c15 + c14
+c15 - c14
+c15 * c14
+c15 / c14
+c15 % c14
+c15 & c14
+c15 | c14
+c15 ^ c14
+ISNULL(c15, c14)
+c15 = c14
+c15 <> c14
+c15 < c14
+c15 >= c14
+c15 + c15
+c15 - c15
+c15 * c15
+c15 / c15
+c15 % c15
+c15 & c15
+c15 | c15
+c15 ^ c15
+ISNULL(c15, c15)
+c15 = c15
+c15 <> c15
+c15 < c15
+c15 >= c15
+c15 + c16
+c15 - c16
+c15 * c16
+c15 / c16
+c15 % c16
+c15 & c16
+c15 | c16
+c15 ^ c16
+ISNULL(c15, c16)
+c15 = c16
+c15 <> c16
+c15 < c16
+c15 >= c16
+c15 + c17
+c15 - c17
+c15 * c17
+c15 / c17
+c15 % c17
+c15 & c17
+c15 | c17
+c15 ^ c17
+ISNULL(c15, c17)
+c15 = c17
+c15 <> c17
+c15 < c17
+c15 >= c17
+c15 + c18
+c15 - c18
+c15 * c18
+c15 / c18
+c15 % c18
+c15 & c18
+c15 | c18
+c15 ^ c18
+ISNULL(c15, c18)
+c15 = c18
+c15 <> c18
+c15 < c18
+c15 >= c18
+c15 + c19
+c15 - c19
+c15 * c19
+c15 / c19
+c15 % c19
+c15 & c19
+c15 | c19
+c15 ^ c19
+ISNULL(c15, c19)
+c15 = c19
+c15 <> c19
+c15 < c19
+c15 >= c19
+c15 + c20
+c15 - c20
+c15 * c20
+c15 / c20
+c15 % c20
+c15 & c20
+c15 | c20
+c15 ^ c20
+ISNULL(c15, c20)
+c15 = c20
+c15 <> c20
+c15 < c20
+c15 >= c20
+c15 + c21
+c15 - c21
+c15 * c21
+c15 / c21
+c15 % c21
+c15 & c21
+c15 | c21
+c15 ^ c21
+ISNULL(c15, c21)
+c15 = c21
+c15 <> c21
+c15 < c21
+c15 >= c21
+c15 + c22
+c15 - c22
+c15 * c22
+c15 / c22
+c15 % c22
+c15 & c22
+c15 | c22
+c15 ^ c22
+ISNULL(c15, c22)
+c15 = c22
+c15 <> c22
+c15 < c22
+c15 >= c22
+c15 + c25
+c15 - c25
+c15 * c25
+c15 / c25
+c15 % c25
+c15 & c25
+c15 | c25
+c15 ^ c25
+c15 + c26
+c15 - c26
+c15 * c26
+c15 / c26
+c15 % c26
+c15 & c26
+c15 | c26
+c15 ^ c26
+c15 + c27
+c15 - c27
+c15 * c27
+c15 / c27
+c15 % c27
+c15 & c27
+c15 | c27
+c15 ^ c27
+c15 + c30
+c15 - c30
+c15 * c30
+c15 / c30
+c15 % c30
+c15 & c30
+c15 | c30
+c15 ^ c30
+c15 = c31
+c15 <> c31
+c15 < c31
+c15 >= c31
+CAST(c15 AS bit)
+CAST(c15 AS tinyint)
+CAST(c15 AS smallint)
+CAST(c15 AS int)
+CAST(c15 AS bigint)
+CAST(c15 AS decimal(10,2))
+CAST(c15 AS numeric(18,6))
+CAST(c15 AS money)
+CAST(c15 AS smallmoney)
+CAST(c15 AS real)
+CAST(c15 AS float)
+CAST(c15 AS date)
+CAST(c15 AS time(7))
+CAST(c15 AS datetime)
+CAST(c15 AS smalldatetime)
+CAST(c15 AS datetime2(7))
+CAST(c15 AS datetimeoffset(7))
+CAST(c15 AS char(10))
+CAST(c15 AS varchar(20))
+CAST(c15 AS varchar(max))
+CAST(c15 AS nchar(10))
+CAST(c15 AS nvarchar(20))
+CAST(c15 AS nvarchar(max))
+CAST(c15 AS text)
+CAST(c15 AS ntext)
+CAST(c15 AS binary(8))
+CAST(c15 AS varbinary(20))
+CAST(c15 AS varbinary(max))
+CAST(c15 AS image)
+CAST(c15 AS uniqueidentifier)
+CAST(c15 AS sql_variant)
+CAST(c15 AS xml)
+-c16
+c16 + 1
+c16 * 2.50
+c16 + 'ab'
+c16 + N'ab'
+ISNULL(c16, NULL)
+ISNULL(NULL, c16)
+LEN(c16)
+DATALENGTH(c16)
+ASCII(c16)
+UNICODE(c16)
+ABS(c16)
+SIGN(c16)
+CEILING(c16)
+FLOOR(c16)
+POWER(c16, 2)
+c16 IS NULL
+c16 IS NOT NULL
+c16 LIKE 'a%'
+c16 IN ('a', 'b')
+c16 = 'a'
+c16 = N'a'
+c16 + c0
+c16 - c0
+c16 * c0
+c16 / c0
+c16 % c0
+c16 & c0
+c16 | c0
+c16 ^ c0
+c16 + c1
+c16 - c1
+c16 * c1
+c16 / c1
+c16 % c1
+c16 & c1
+c16 | c1
+c16 ^ c1
+c16 + c2
+c16 - c2
+c16 * c2
+c16 / c2
+c16 % c2
+c16 & c2
+c16 | c2
+c16 ^ c2
+c16 + c3
+c16 - c3
+c16 * c3
+c16 / c3
+c16 % c3
+c16 & c3
+c16 | c3
+c16 ^ c3
+c16 + c4
+c16 - c4
+c16 * c4
+c16 / c4
+c16 % c4
+c16 & c4
+c16 | c4
+c16 ^ c4
+c16 + c5
+c16 - c5
+c16 * c5
+c16 / c5
+c16 % c5
+c16 & c5
+c16 | c5
+c16 ^ c5
+c16 + c6
+c16 - c6
+c16 * c6
+c16 / c6
+c16 % c6
+c16 & c6
+c16 | c6
+c16 ^ c6
+c16 + c7
+c16 - c7
+c16 * c7
+c16 / c7
+c16 % c7
+c16 & c7
+c16 | c7
+c16 ^ c7
+c16 + c8
+c16 - c8
+c16 * c8
+c16 / c8
+c16 % c8
+c16 & c8
+c16 | c8
+c16 ^ c8
+c16 + c9
+c16 - c9
+c16 * c9
+c16 / c9
+c16 % c9
+c16 & c9
+c16 | c9
+c16 ^ c9
+c16 + c10
+c16 - c10
+c16 * c10
+c16 / c10
+c16 % c10
+c16 & c10
+c16 | c10
+c16 ^ c10
+c16 + c11
+c16 - c11
+c16 * c11
+c16 / c11
+c16 % c11
+c16 & c11
+c16 | c11
+c16 ^ c11
+ISNULL(c16, c11)
+c16 = c11
+c16 <> c11
+c16 < c11
+c16 >= c11
+c16 + c12
+c16 - c12
+c16 * c12
+c16 / c12
+c16 % c12
+c16 & c12
+c16 | c12
+c16 ^ c12
+ISNULL(c16, c12)
+c16 + c13
+c16 - c13
+c16 * c13
+c16 / c13
+c16 % c13
+c16 & c13
+c16 | c13
+c16 ^ c13
+ISNULL(c16, c13)
+c16 = c13
+c16 <> c13
+c16 < c13
+c16 >= c13
+c16 + c14
+c16 - c14
+c16 * c14
+c16 / c14
+c16 % c14
+c16 & c14
+c16 | c14
+c16 ^ c14
+ISNULL(c16, c14)
+c16 = c14
+c16 <> c14
+c16 < c14
+c16 >= c14
+c16 + c15
+c16 - c15
+c16 * c15
+c16 / c15
+c16 % c15
+c16 & c15
+c16 | c15
+c16 ^ c15
+ISNULL(c16, c15)
+c16 = c15
+c16 <> c15
+c16 < c15
+c16 >= c15
+c16 + c16
+c16 - c16
+c16 * c16
+c16 / c16
+c16 % c16
+c16 & c16
+c16 | c16
+c16 ^ c16
+ISNULL(c16, c16)
+c16 = c16
+c16 <> c16
+c16 < c16
+c16 >= c16
+c16 + c17
+c16 - c17
+c16 * c17
+c16 / c17
+c16 % c17
+c16 & c17
+c16 | c17
+c16 ^ c17
+ISNULL(c16, c17)
+c16 = c17
+c16 <> c17
+c16 < c17
+c16 >= c17
+c16 + c18
+c16 - c18
+c16 * c18
+c16 / c18
+c16 % c18
+c16 & c18
+c16 | c18
+c16 ^ c18
+ISNULL(c16, c18)
+c16 = c18
+c16 <> c18
+c16 < c18
+c16 >= c18
+c16 + c19
+c16 - c19
+c16 * c19
+c16 / c19
+c16 % c19
+c16 & c19
+c16 | c19
+c16 ^ c19
+ISNULL(c16, c19)
+c16 = c19
+c16 <> c19
+c16 < c19
+c16 >= c19
+c16 + c20
+c16 - c20
+c16 * c20
+c16 / c20
+c16 % c20
+c16 & c20
+c16 | c20
+c16 ^ c20
+ISNULL(c16, c20)
+c16 = c20
+c16 <> c20
+c16 < c20
+c16 >= c20
+c16 + c21
+c16 - c21
+c16 * c21
+c16 / c21
+c16 % c21
+c16 & c21
+c16 | c21
+c16 ^ c21
+ISNULL(c16, c21)
+c16 = c21
+c16 <> c21
+c16 < c21
+c16 >= c21
+c16 + c22
+c16 - c22
+c16 * c22
+c16 / c22
+c16 % c22
+c16 & c22
+c16 | c22
+c16 ^ c22
+ISNULL(c16, c22)
+c16 = c22
+c16 <> c22
+c16 < c22
+c16 >= c22
+c16 + c25
+c16 - c25
+c16 * c25
+c16 / c25
+c16 % c25
+c16 & c25
+c16 | c25
+c16 ^ c25
+c16 + c26
+c16 - c26
+c16 * c26
+c16 / c26
+c16 % c26
+c16 & c26
+c16 | c26
+c16 ^ c26
+c16 + c27
+c16 - c27
+c16 * c27
+c16 / c27
+c16 % c27
+c16 & c27
+c16 | c27
+c16 ^ c27
+c16 + c30
+c16 - c30
+c16 * c30
+c16 / c30
+c16 % c30
+c16 & c30
+c16 | c30
+c16 ^ c30
+c16 = c31
+c16 <> c31
+c16 < c31
+c16 >= c31
+CAST(c16 AS bit)
+CAST(c16 AS tinyint)
+CAST(c16 AS smallint)
+CAST(c16 AS int)
+CAST(c16 AS bigint)
+CAST(c16 AS decimal(10,2))
+CAST(c16 AS numeric(18,6))
+CAST(c16 AS money)
+CAST(c16 AS smallmoney)
+CAST(c16 AS real)
+CAST(c16 AS float)
+CAST(c16 AS date)
+CAST(c16 AS time(7))
+CAST(c16 AS datetime)
+CAST(c16 AS smalldatetime)
+CAST(c16 AS datetime2(7))
+CAST(c16 AS datetimeoffset(7))
+CAST(c16 AS char(10))
+CAST(c16 AS varchar(20))
+CAST(c16 AS varchar(max))
+CAST(c16 AS nchar(10))
+CAST(c16 AS nvarchar(20))
+CAST(c16 AS nvarchar(max))
+CAST(c16 AS text)
+CAST(c16 AS ntext)
+CAST(c16 AS binary(8))
+CAST(c16 AS varbinary(20))
+CAST(c16 AS varbinary(max))
+CAST(c16 AS image)
+CAST(c16 AS uniqueidentifier)
+CAST(c16 AS sql_variant)
+CAST(c16 AS xml)
+-c17
+c17 + 1
+c17 * 2.50
+c17 + 'ab'
+c17 + N'ab'
+ISNULL(c17, NULL)
+ISNULL(NULL, c17)
+ISNULL(c17, 0)
+LEN(c17)
+DATALENGTH(c17)
+UPPER(c17)
+LOWER(c17)
+LTRIM(c17)
+RTRIM(c17)
+TRIM(c17)
+REVERSE(c17)
+SUBSTRING(c17, 1, 3)
+LEFT(c17, 3)
+RIGHT(c17, 3)
+REPLACE(c17, 'a', 'bb')
+STUFF(c17, 1, 1, 'x')
+PATINDEX('%a%', c17)
+ASCII(c17)
+UNICODE(c17)
+CHAR(c17)
+NCHAR(c17)
+ISNUMERIC(c17)
+ABS(c17)
+SIGN(c17)
+CEILING(c17)
+FLOOR(c17)
+SQRT(c17)
+POWER(c17, 2)
+EXP(c17)
+c17 COLLATE Latin1_General_BIN2
+c17 IS NULL
+c17 IS NOT NULL
+c17 LIKE 'a%'
+c17 IN (1, 2)
+c17 IN ('a', 'b')
+c17 BETWEEN 1 AND 5
+c17 = 1
+c17 = 'a'
+c17 = N'a'
+c17 + c0
+c17 - c0
+c17 * c0
+c17 / c0
+c17 % c0
+ISNULL(c17, c0)
+c17 = c0
+c17 <> c0
+c17 < c0
+c17 >= c0
+c17 + c1
+c17 - c1
+c17 * c1
+c17 / c1
+c17 % c1
+c17 & c1
+c17 | c1
+c17 ^ c1
+ISNULL(c17, c1)
+c17 = c1
+c17 <> c1
+c17 < c1
+c17 >= c1
+c17 + c2
+c17 - c2
+c17 * c2
+c17 / c2
+c17 % c2
+c17 & c2
+c17 | c2
+c17 ^ c2
+ISNULL(c17, c2)
+c17 = c2
+c17 <> c2
+c17 < c2
+c17 >= c2
+c17 + c3
+c17 - c3
+c17 * c3
+c17 / c3
+c17 % c3
+c17 & c3
+c17 | c3
+c17 ^ c3
+ISNULL(c17, c3)
+c17 = c3
+c17 <> c3
+c17 < c3
+c17 >= c3
+c17 + c4
+c17 - c4
+c17 * c4
+c17 / c4
+c17 % c4
+c17 & c4
+c17 | c4
+c17 ^ c4
+ISNULL(c17, c4)
+c17 = c4
+c17 <> c4
+c17 < c4
+c17 >= c4
+c17 + c5
+c17 - c5
+c17 * c5
+c17 / c5
+c17 % c5
+ISNULL(c17, c5)
+c17 = c5
+c17 <> c5
+c17 < c5
+c17 >= c5
+c17 + c6
+c17 - c6
+c17 * c6
+c17 / c6
+c17 % c6
+ISNULL(c17, c6)
+c17 = c6
+c17 <> c6
+c17 < c6
+c17 >= c6
+c17 + c7
+c17 - c7
+c17 * c7
+c17 / c7
+c17 % c7
+ISNULL(c17, c7)
+c17 = c7
+c17 <> c7
+c17 < c7
+c17 >= c7
+c17 + c8
+c17 - c8
+c17 * c8
+c17 / c8
+c17 % c8
+ISNULL(c17, c8)
+c17 = c8
+c17 <> c8
+c17 < c8
+c17 >= c8
+c17 + c9
+c17 - c9
+c17 * c9
+c17 / c9
+c17 % c9
+ISNULL(c17, c9)
+c17 = c9
+c17 <> c9
+c17 < c9
+c17 >= c9
+c17 + c10
+c17 - c10
+c17 * c10
+c17 / c10
+c17 % c10
+ISNULL(c17, c10)
+c17 = c10
+c17 <> c10
+c17 < c10
+c17 >= c10
+c17 + c11
+c17 - c11
+c17 * c11
+c17 / c11
+c17 % c11
+c17 & c11
+c17 | c11
+c17 ^ c11
+ISNULL(c17, c11)
+c17 = c11
+c17 <> c11
+c17 < c11
+c17 >= c11
+c17 + c12
+c17 - c12
+c17 * c12
+c17 / c12
+c17 % c12
+c17 & c12
+c17 | c12
+c17 ^ c12
+ISNULL(c17, c12)
+c17 = c12
+c17 <> c12
+c17 < c12
+c17 >= c12
+c17 + c13
+c17 - c13
+c17 * c13
+c17 / c13
+c17 % c13
+ISNULL(c17, c13)
+c17 = c13
+c17 <> c13
+c17 < c13
+c17 >= c13
+c17 + c14
+c17 - c14
+c17 * c14
+c17 / c14
+c17 % c14
+ISNULL(c17, c14)
+c17 = c14
+c17 <> c14
+c17 < c14
+c17 >= c14
+c17 + c15
+c17 - c15
+c17 * c15
+c17 / c15
+c17 % c15
+c17 & c15
+c17 | c15
+c17 ^ c15
+ISNULL(c17, c15)
+c17 = c15
+c17 <> c15
+c17 < c15
+c17 >= c15
+c17 + c16
+c17 - c16
+c17 * c16
+c17 / c16
+c17 % c16
+c17 & c16
+c17 | c16
+c17 ^ c16
+ISNULL(c17, c16)
+c17 = c16
+c17 <> c16
+c17 < c16
+c17 >= c16
+c17 + c17
+c17 - c17
+c17 * c17
+c17 / c17
+c17 % c17
+ISNULL(c17, c17)
+c17 = c17
+c17 <> c17
+c17 < c17
+c17 >= c17
+c17 + c18
+c17 - c18
+c17 * c18
+c17 / c18
+c17 % c18
+c17 = c18
+c17 <> c18
+c17 < c18
+c17 >= c18
+c17 + c19
+c17 - c19
+c17 * c19
+c17 / c19
+c17 % c19
+c17 = c19
+c17 <> c19
+c17 < c19
+c17 >= c19
+c17 + c20
+c17 - c20
+c17 * c20
+c17 / c20
+c17 % c20
+ISNULL(c17, c20)
+c17 = c20
+c17 <> c20
+c17 < c20
+c17 >= c20
+c17 + c21
+c17 - c21
+c17 * c21
+c17 / c21
+c17 % c21
+ISNULL(c17, c21)
+c17 = c21
+c17 <> c21
+c17 < c21
+c17 >= c21
+c17 + c22
+c17 - c22
+c17 * c22
+c17 / c22
+c17 % c22
+ISNULL(c17, c22)
+c17 = c22
+c17 <> c22
+c17 < c22
+c17 >= c22
+ISNULL(c17, c23)
+ISNULL(c17, c24)
+c17 + c25
+c17 - c25
+c17 * c25
+c17 / c25
+c17 % c25
+c17 & c25
+c17 | c25
+c17 ^ c25
+ISNULL(c17, c25)
+c17 = c25
+c17 <> c25
+c17 < c25
+c17 >= c25
+c17 + c26
+c17 - c26
+c17 * c26
+c17 / c26
+c17 % c26
+c17 & c26
+c17 | c26
+c17 ^ c26
+ISNULL(c17, c26)
+c17 = c26
+c17 <> c26
+c17 < c26
+c17 >= c26
+c17 + c27
+c17 - c27
+c17 * c27
+c17 / c27
+c17 % c27
+c17 & c27
+c17 | c27
+c17 ^ c27
+ISNULL(c17, c27)
+c17 = c27
+c17 <> c27
+c17 < c27
+c17 >= c27
+ISNULL(c17, c29)
+c17 + c30
+c17 - c30
+c17 * c30
+c17 / c30
+c17 % c30
+c17 & c30
+c17 | c30
+c17 ^ c30
+ISNULL(c17, c30)
+c17 = c30
+c17 <> c30
+c17 < c30
+c17 >= c30
+c17 = c31
+c17 <> c31
+c17 < c31
+c17 >= c31
+CAST(c17 AS bit)
+CAST(c17 AS tinyint)
+CAST(c17 AS smallint)
+CAST(c17 AS int)
+CAST(c17 AS bigint)
+CAST(c17 AS decimal(10,2))
+CAST(c17 AS numeric(18,6))
+CAST(c17 AS money)
+CAST(c17 AS smallmoney)
+CAST(c17 AS real)
+CAST(c17 AS float)
+CAST(c17 AS date)
+CAST(c17 AS time(7))
+CAST(c17 AS datetime)
+CAST(c17 AS smalldatetime)
+CAST(c17 AS datetime2(7))
+CAST(c17 AS datetimeoffset(7))
+CAST(c17 AS char(10))
+CAST(c17 AS varchar(20))
+CAST(c17 AS varchar(max))
+CAST(c17 AS nchar(10))
+CAST(c17 AS nvarchar(20))
+CAST(c17 AS nvarchar(max))
+CAST(c17 AS text)
+CAST(c17 AS ntext)
+CAST(c17 AS binary(8))
+CAST(c17 AS varbinary(20))
+CAST(c17 AS varbinary(max))
+CAST(c17 AS image)
+CAST(c17 AS uniqueidentifier)
+CAST(c17 AS sql_variant)
+CAST(c17 AS xml)
+-c18
+c18 + 1
+c18 * 2.50
+c18 + 'ab'
+c18 + N'ab'
+ISNULL(c18, NULL)
+ISNULL(NULL, c18)
+ISNULL(c18, 0)
+LEN(c18)
+DATALENGTH(c18)
+UPPER(c18)
+LOWER(c18)
+LTRIM(c18)
+RTRIM(c18)
+TRIM(c18)
+REVERSE(c18)
+SUBSTRING(c18, 1, 3)
+LEFT(c18, 3)
+RIGHT(c18, 3)
+REPLACE(c18, 'a', 'bb')
+STUFF(c18, 1, 1, 'x')
+PATINDEX('%a%', c18)
+ASCII(c18)
+UNICODE(c18)
+CHAR(c18)
+NCHAR(c18)
+ISNUMERIC(c18)
+ABS(c18)
+SIGN(c18)
+CEILING(c18)
+FLOOR(c18)
+SQRT(c18)
+POWER(c18, 2)
+EXP(c18)
+c18 COLLATE Latin1_General_BIN2
+c18 IS NULL
+c18 IS NOT NULL
+c18 LIKE 'a%'
+c18 IN (1, 2)
+c18 IN ('a', 'b')
+c18 BETWEEN 1 AND 5
+c18 = 1
+c18 = 'a'
+c18 = N'a'
+c18 + c0
+c18 - c0
+c18 * c0
+c18 / c0
+c18 % c0
+ISNULL(c18, c0)
+c18 = c0
+c18 <> c0
+c18 < c0
+c18 >= c0
+c18 + c1
+c18 - c1
+c18 * c1
+c18 / c1
+c18 % c1
+c18 & c1
+c18 | c1
+c18 ^ c1
+ISNULL(c18, c1)
+c18 = c1
+c18 <> c1
+c18 < c1
+c18 >= c1
+c18 + c2
+c18 - c2
+c18 * c2
+c18 / c2
+c18 % c2
+c18 & c2
+c18 | c2
+c18 ^ c2
+ISNULL(c18, c2)
+c18 = c2
+c18 <> c2
+c18 < c2
+c18 >= c2
+c18 + c3
+c18 - c3
+c18 * c3
+c18 / c3
+c18 % c3
+c18 & c3
+c18 | c3
+c18 ^ c3
+ISNULL(c18, c3)
+c18 = c3
+c18 <> c3
+c18 < c3
+c18 >= c3
+c18 + c4
+c18 - c4
+c18 * c4
+c18 / c4
+c18 % c4
+c18 & c4
+c18 | c4
+c18 ^ c4
+ISNULL(c18, c4)
+c18 = c4
+c18 <> c4
+c18 < c4
+c18 >= c4
+c18 + c5
+c18 - c5
+c18 * c5
+c18 / c5
+c18 % c5
+ISNULL(c18, c5)
+c18 = c5
+c18 <> c5
+c18 < c5
+c18 >= c5
+c18 + c6
+c18 - c6
+c18 * c6
+c18 / c6
+c18 % c6
+ISNULL(c18, c6)
+c18 = c6
+c18 <> c6
+c18 < c6
+c18 >= c6
+c18 + c7
+c18 - c7
+c18 * c7
+c18 / c7
+c18 % c7
+ISNULL(c18, c7)
+c18 = c7
+c18 <> c7
+c18 < c7
+c18 >= c7
+c18 + c8
+c18 - c8
+c18 * c8
+c18 / c8
+c18 % c8
+ISNULL(c18, c8)
+c18 = c8
+c18 <> c8
+c18 < c8
+c18 >= c8
+c18 + c9
+c18 - c9
+c18 * c9
+c18 / c9
+c18 % c9
+ISNULL(c18, c9)
+c18 = c9
+c18 <> c9
+c18 < c9
+c18 >= c9
+c18 + c10
+c18 - c10
+c18 * c10
+c18 / c10
+c18 % c10
+ISNULL(c18, c10)
+c18 = c10
+c18 <> c10
+c18 < c10
+c18 >= c10
+c18 + c11
+c18 - c11
+c18 * c11
+c18 / c11
+c18 % c11
+c18 & c11
+c18 | c11
+c18 ^ c11
+ISNULL(c18, c11)
+c18 = c11
+c18 <> c11
+c18 < c11
+c18 >= c11
+c18 + c12
+c18 - c12
+c18 * c12
+c18 / c12
+c18 % c12
+c18 & c12
+c18 | c12
+c18 ^ c12
+ISNULL(c18, c12)
+c18 = c12
+c18 <> c12
+c18 < c12
+c18 >= c12
+c18 + c13
+c18 - c13
+c18 * c13
+c18 / c13
+c18 % c13
+ISNULL(c18, c13)
+c18 = c13
+c18 <> c13
+c18 < c13
+c18 >= c13
+c18 + c14
+c18 - c14
+c18 * c14
+c18 / c14
+c18 % c14
+ISNULL(c18, c14)
+c18 = c14
+c18 <> c14
+c18 < c14
+c18 >= c14
+c18 + c15
+c18 - c15
+c18 * c15
+c18 / c15
+c18 % c15
+c18 & c15
+c18 | c15
+c18 ^ c15
+ISNULL(c18, c15)
+c18 = c15
+c18 <> c15
+c18 < c15
+c18 >= c15
+c18 + c16
+c18 - c16
+c18 * c16
+c18 / c16
+c18 % c16
+c18 & c16
+c18 | c16
+c18 ^ c16
+ISNULL(c18, c16)
+c18 = c16
+c18 <> c16
+c18 < c16
+c18 >= c16
+c18 + c17
+c18 - c17
+c18 * c17
+c18 / c17
+c18 % c17
+c18 = c17
+c18 <> c17
+c18 < c17
+c18 >= c17
+c18 + c18
+c18 - c18
+c18 * c18
+c18 / c18
+c18 % c18
+ISNULL(c18, c18)
+c18 = c18
+c18 <> c18
+c18 < c18
+c18 >= c18
+c18 + c19
+c18 - c19
+c18 * c19
+c18 / c19
+c18 % c19
+c18 = c19
+c18 <> c19
+c18 < c19
+c18 >= c19
+c18 + c20
+c18 - c20
+c18 * c20
+c18 / c20
+c18 % c20
+ISNULL(c18, c20)
+c18 = c20
+c18 <> c20
+c18 < c20
+c18 >= c20
+c18 + c21
+c18 - c21
+c18 * c21
+c18 / c21
+c18 % c21
+ISNULL(c18, c21)
+c18 = c21
+c18 <> c21
+c18 < c21
+c18 >= c21
+c18 + c22
+c18 - c22
+c18 * c22
+c18 / c22
+c18 % c22
+ISNULL(c18, c22)
+c18 = c22
+c18 <> c22
+c18 < c22
+c18 >= c22
+ISNULL(c18, c23)
+ISNULL(c18, c24)
+c18 + c25
+c18 - c25
+c18 * c25
+c18 / c25
+c18 % c25
+c18 & c25
+c18 | c25
+c18 ^ c25
+ISNULL(c18, c25)
+c18 = c25
+c18 <> c25
+c18 < c25
+c18 >= c25
+c18 + c26
+c18 - c26
+c18 * c26
+c18 / c26
+c18 % c26
+c18 & c26
+c18 | c26
+c18 ^ c26
+ISNULL(c18, c26)
+c18 = c26
+c18 <> c26
+c18 < c26
+c18 >= c26
+c18 + c27
+c18 - c27
+c18 * c27
+c18 / c27
+c18 % c27
+c18 & c27
+c18 | c27
+c18 ^ c27
+ISNULL(c18, c27)
+c18 = c27
+c18 <> c27
+c18 < c27
+c18 >= c27
+ISNULL(c18, c29)
+c18 + c30
+c18 - c30
+c18 * c30
+c18 / c30
+c18 % c30
+c18 & c30
+c18 | c30
+c18 ^ c30
+ISNULL(c18, c30)
+c18 = c30
+c18 <> c30
+c18 < c30
+c18 >= c30
+c18 = c31
+c18 <> c31
+c18 < c31
+c18 >= c31
+CAST(c18 AS bit)
+CAST(c18 AS tinyint)
+CAST(c18 AS smallint)
+CAST(c18 AS int)
+CAST(c18 AS bigint)
+CAST(c18 AS decimal(10,2))
+CAST(c18 AS numeric(18,6))
+CAST(c18 AS money)
+CAST(c18 AS smallmoney)
+CAST(c18 AS real)
+CAST(c18 AS float)
+CAST(c18 AS date)
+CAST(c18 AS time(7))
+CAST(c18 AS datetime)
+CAST(c18 AS smalldatetime)
+CAST(c18 AS datetime2(7))
+CAST(c18 AS datetimeoffset(7))
+CAST(c18 AS char(10))
+CAST(c18 AS varchar(20))
+CAST(c18 AS varchar(max))
+CAST(c18 AS nchar(10))
+CAST(c18 AS nvarchar(20))
+CAST(c18 AS nvarchar(max))
+CAST(c18 AS text)
+CAST(c18 AS ntext)
+CAST(c18 AS binary(8))
+CAST(c18 AS varbinary(20))
+CAST(c18 AS varbinary(max))
+CAST(c18 AS image)
+CAST(c18 AS uniqueidentifier)
+CAST(c18 AS sql_variant)
+CAST(c18 AS xml)
+-c19
+c19 + 1
+c19 * 2.50
+c19 + 'ab'
+c19 + N'ab'
+ISNULL(c19, NULL)
+ISNULL(NULL, c19)
+ISNULL(c19, 0)
+LEN(c19)
+DATALENGTH(c19)
+UPPER(c19)
+LOWER(c19)
+LTRIM(c19)
+RTRIM(c19)
+TRIM(c19)
+REVERSE(c19)
+SUBSTRING(c19, 1, 3)
+LEFT(c19, 3)
+RIGHT(c19, 3)
+STUFF(c19, 1, 1, 'x')
+PATINDEX('%a%', c19)
+ASCII(c19)
+UNICODE(c19)
+CHAR(c19)
+NCHAR(c19)
+ABS(c19)
+SIGN(c19)
+CEILING(c19)
+FLOOR(c19)
+SQRT(c19)
+POWER(c19, 2)
+EXP(c19)
+c19 COLLATE Latin1_General_BIN2
+c19 IS NULL
+c19 IS NOT NULL
+c19 LIKE 'a%'
+c19 IN (1, 2)
+c19 IN ('a', 'b')
+c19 BETWEEN 1 AND 5
+c19 = 1
+c19 = 'a'
+c19 = N'a'
+c19 + c0
+c19 - c0
+c19 * c0
+c19 / c0
+c19 % c0
+ISNULL(c19, c0)
+c19 = c0
+c19 <> c0
+c19 < c0
+c19 >= c0
+c19 + c1
+c19 - c1
+c19 * c1
+c19 / c1
+c19 % c1
+c19 & c1
+c19 | c1
+c19 ^ c1
+ISNULL(c19, c1)
+c19 = c1
+c19 <> c1
+c19 < c1
+c19 >= c1
+c19 + c2
+c19 - c2
+c19 * c2
+c19 / c2
+c19 % c2
+c19 & c2
+c19 | c2
+c19 ^ c2
+ISNULL(c19, c2)
+c19 = c2
+c19 <> c2
+c19 < c2
+c19 >= c2
+c19 + c3
+c19 - c3
+c19 * c3
+c19 / c3
+c19 % c3
+c19 & c3
+c19 | c3
+c19 ^ c3
+ISNULL(c19, c3)
+c19 = c3
+c19 <> c3
+c19 < c3
+c19 >= c3
+c19 + c4
+c19 - c4
+c19 * c4
+c19 / c4
+c19 % c4
+c19 & c4
+c19 | c4
+c19 ^ c4
+ISNULL(c19, c4)
+c19 = c4
+c19 <> c4
+c19 < c4
+c19 >= c4
+c19 + c5
+c19 - c5
+c19 * c5
+c19 / c5
+c19 % c5
+ISNULL(c19, c5)
+c19 = c5
+c19 <> c5
+c19 < c5
+c19 >= c5
+c19 + c6
+c19 - c6
+c19 * c6
+c19 / c6
+c19 % c6
+ISNULL(c19, c6)
+c19 = c6
+c19 <> c6
+c19 < c6
+c19 >= c6
+c19 + c7
+c19 - c7
+c19 * c7
+c19 / c7
+c19 % c7
+ISNULL(c19, c7)
+c19 = c7
+c19 <> c7
+c19 < c7
+c19 >= c7
+c19 + c8
+c19 - c8
+c19 * c8
+c19 / c8
+c19 % c8
+ISNULL(c19, c8)
+c19 = c8
+c19 <> c8
+c19 < c8
+c19 >= c8
+c19 + c9
+c19 - c9
+c19 * c9
+c19 / c9
+c19 % c9
+ISNULL(c19, c9)
+c19 = c9
+c19 <> c9
+c19 < c9
+c19 >= c9
+c19 + c10
+c19 - c10
+c19 * c10
+c19 / c10
+c19 % c10
+ISNULL(c19, c10)
+c19 = c10
+c19 <> c10
+c19 < c10
+c19 >= c10
+c19 + c11
+c19 - c11
+c19 * c11
+c19 / c11
+c19 % c11
+c19 & c11
+c19 | c11
+c19 ^ c11
+ISNULL(c19, c11)
+c19 = c11
+c19 <> c11
+c19 < c11
+c19 >= c11
+c19 + c12
+c19 - c12
+c19 * c12
+c19 / c12
+c19 % c12
+c19 & c12
+c19 | c12
+c19 ^ c12
+ISNULL(c19, c12)
+c19 = c12
+c19 <> c12
+c19 < c12
+c19 >= c12
+c19 + c13
+c19 - c13
+c19 * c13
+c19 / c13
+c19 % c13
+ISNULL(c19, c13)
+c19 = c13
+c19 <> c13
+c19 < c13
+c19 >= c13
+c19 + c14
+c19 - c14
+c19 * c14
+c19 / c14
+c19 % c14
+ISNULL(c19, c14)
+c19 = c14
+c19 <> c14
+c19 < c14
+c19 >= c14
+c19 + c15
+c19 - c15
+c19 * c15
+c19 / c15
+c19 % c15
+c19 & c15
+c19 | c15
+c19 ^ c15
+ISNULL(c19, c15)
+c19 = c15
+c19 <> c15
+c19 < c15
+c19 >= c15
+c19 + c16
+c19 - c16
+c19 * c16
+c19 / c16
+c19 % c16
+c19 & c16
+c19 | c16
+c19 ^ c16
+ISNULL(c19, c16)
+c19 = c16
+c19 <> c16
+c19 < c16
+c19 >= c16
+c19 + c17
+c19 - c17
+c19 * c17
+c19 / c17
+c19 % c17
+c19 = c17
+c19 <> c17
+c19 < c17
+c19 >= c17
+c19 + c18
+c19 - c18
+c19 * c18
+c19 / c18
+c19 % c18
+c19 = c18
+c19 <> c18
+c19 < c18
+c19 >= c18
+c19 + c19
+c19 - c19
+c19 * c19
+c19 / c19
+c19 % c19
+ISNULL(c19, c19)
+c19 = c19
+c19 <> c19
+c19 < c19
+c19 >= c19
+c19 + c20
+c19 - c20
+c19 * c20
+c19 / c20
+c19 % c20
+ISNULL(c19, c20)
+c19 = c20
+c19 <> c20
+c19 < c20
+c19 >= c20
+c19 + c21
+c19 - c21
+c19 * c21
+c19 / c21
+c19 % c21
+ISNULL(c19, c21)
+c19 = c21
+c19 <> c21
+c19 < c21
+c19 >= c21
+c19 + c22
+c19 - c22
+c19 * c22
+c19 / c22
+c19 % c22
+ISNULL(c19, c22)
+c19 = c22
+c19 <> c22
+c19 < c22
+c19 >= c22
+ISNULL(c19, c23)
+ISNULL(c19, c24)
+c19 + c25
+c19 - c25
+c19 * c25
+c19 / c25
+c19 % c25
+c19 & c25
+c19 | c25
+c19 ^ c25
+ISNULL(c19, c25)
+c19 = c25
+c19 <> c25
+c19 < c25
+c19 >= c25
+c19 + c26
+c19 - c26
+c19 * c26
+c19 / c26
+c19 % c26
+c19 & c26
+c19 | c26
+c19 ^ c26
+ISNULL(c19, c26)
+c19 = c26
+c19 <> c26
+c19 < c26
+c19 >= c26
+c19 + c27
+c19 - c27
+c19 * c27
+c19 / c27
+c19 % c27
+c19 & c27
+c19 | c27
+c19 ^ c27
+ISNULL(c19, c27)
+c19 = c27
+c19 <> c27
+c19 < c27
+c19 >= c27
+ISNULL(c19, c29)
+c19 + c30
+c19 - c30
+c19 * c30
+c19 / c30
+c19 % c30
+c19 & c30
+c19 | c30
+c19 ^ c30
+ISNULL(c19, c30)
+c19 = c30
+c19 <> c30
+c19 < c30
+c19 >= c30
+CAST(c19 AS bit)
+CAST(c19 AS tinyint)
+CAST(c19 AS smallint)
+CAST(c19 AS int)
+CAST(c19 AS bigint)
+CAST(c19 AS decimal(10,2))
+CAST(c19 AS numeric(18,6))
+CAST(c19 AS money)
+CAST(c19 AS smallmoney)
+CAST(c19 AS real)
+CAST(c19 AS float)
+CAST(c19 AS date)
+CAST(c19 AS time(7))
+CAST(c19 AS datetime)
+CAST(c19 AS smalldatetime)
+CAST(c19 AS datetime2(7))
+CAST(c19 AS datetimeoffset(7))
+CAST(c19 AS char(10))
+CAST(c19 AS varchar(20))
+CAST(c19 AS varchar(max))
+CAST(c19 AS nchar(10))
+CAST(c19 AS nvarchar(20))
+CAST(c19 AS nvarchar(max))
+CAST(c19 AS text)
+CAST(c19 AS ntext)
+CAST(c19 AS binary(8))
+CAST(c19 AS varbinary(20))
+CAST(c19 AS varbinary(max))
+CAST(c19 AS image)
+CAST(c19 AS uniqueidentifier)
+CAST(c19 AS sql_variant)
+CAST(c19 AS xml)
+-c20
+c20 + 1
+c20 * 2.50
+c20 + 'ab'
+c20 + N'ab'
+ISNULL(c20, NULL)
+ISNULL(NULL, c20)
+ISNULL(c20, 0)
+LEN(c20)
+DATALENGTH(c20)
+UPPER(c20)
+LOWER(c20)
+LTRIM(c20)
+RTRIM(c20)
+TRIM(c20)
+REVERSE(c20)
+SUBSTRING(c20, 1, 3)
+LEFT(c20, 3)
+RIGHT(c20, 3)
+REPLACE(c20, 'a', 'bb')
+STUFF(c20, 1, 1, 'x')
+PATINDEX('%a%', c20)
+ASCII(c20)
+UNICODE(c20)
+CHAR(c20)
+NCHAR(c20)
+ISNUMERIC(c20)
+ABS(c20)
+SIGN(c20)
+CEILING(c20)
+FLOOR(c20)
+SQRT(c20)
+POWER(c20, 2)
+EXP(c20)
+c20 COLLATE Latin1_General_BIN2
+c20 IS NULL
+c20 IS NOT NULL
+c20 LIKE 'a%'
+c20 IN (1, 2)
+c20 IN ('a', 'b')
+c20 BETWEEN 1 AND 5
+c20 = 1
+c20 = 'a'
+c20 = N'a'
+c20 + c0
+c20 - c0
+c20 * c0
+c20 / c0
+c20 % c0
+ISNULL(c20, c0)
+c20 = c0
+c20 <> c0
+c20 < c0
+c20 >= c0
+c20 + c1
+c20 - c1
+c20 * c1
+c20 / c1
+c20 % c1
+c20 & c1
+c20 | c1
+c20 ^ c1
+ISNULL(c20, c1)
+c20 = c1
+c20 <> c1
+c20 < c1
+c20 >= c1
+c20 + c2
+c20 - c2
+c20 * c2
+c20 / c2
+c20 % c2
+c20 & c2
+c20 | c2
+c20 ^ c2
+ISNULL(c20, c2)
+c20 = c2
+c20 <> c2
+c20 < c2
+c20 >= c2
+c20 + c3
+c20 - c3
+c20 * c3
+c20 / c3
+c20 % c3
+c20 & c3
+c20 | c3
+c20 ^ c3
+ISNULL(c20, c3)
+c20 = c3
+c20 <> c3
+c20 < c3
+c20 >= c3
+c20 + c4
+c20 - c4
+c20 * c4
+c20 / c4
+c20 % c4
+c20 & c4
+c20 | c4
+c20 ^ c4
+ISNULL(c20, c4)
+c20 = c4
+c20 <> c4
+c20 < c4
+c20 >= c4
+c20 + c5
+c20 - c5
+c20 * c5
+c20 / c5
+c20 % c5
+ISNULL(c20, c5)
+c20 = c5
+c20 <> c5
+c20 < c5
+c20 >= c5
+c20 + c6
+c20 - c6
+c20 * c6
+c20 / c6
+c20 % c6
+ISNULL(c20, c6)
+c20 = c6
+c20 <> c6
+c20 < c6
+c20 >= c6
+c20 + c7
+c20 - c7
+c20 * c7
+c20 / c7
+c20 % c7
+ISNULL(c20, c7)
+c20 = c7
+c20 <> c7
+c20 < c7
+c20 >= c7
+c20 + c8
+c20 - c8
+c20 * c8
+c20 / c8
+c20 % c8
+ISNULL(c20, c8)
+c20 = c8
+c20 <> c8
+c20 < c8
+c20 >= c8
+c20 + c9
+c20 - c9
+c20 * c9
+c20 / c9
+c20 % c9
+ISNULL(c20, c9)
+c20 = c9
+c20 <> c9
+c20 < c9
+c20 >= c9
+c20 + c10
+c20 - c10
+c20 * c10
+c20 / c10
+c20 % c10
+ISNULL(c20, c10)
+c20 = c10
+c20 <> c10
+c20 < c10
+c20 >= c10
+c20 + c11
+c20 - c11
+c20 * c11
+c20 / c11
+c20 % c11
+c20 & c11
+c20 | c11
+c20 ^ c11
+ISNULL(c20, c11)
+c20 = c11
+c20 <> c11
+c20 < c11
+c20 >= c11
+c20 + c12
+c20 - c12
+c20 * c12
+c20 / c12
+c20 % c12
+c20 & c12
+c20 | c12
+c20 ^ c12
+ISNULL(c20, c12)
+c20 = c12
+c20 <> c12
+c20 < c12
+c20 >= c12
+c20 + c13
+c20 - c13
+c20 * c13
+c20 / c13
+c20 % c13
+ISNULL(c20, c13)
+c20 = c13
+c20 <> c13
+c20 < c13
+c20 >= c13
+c20 + c14
+c20 - c14
+c20 * c14
+c20 / c14
+c20 % c14
+ISNULL(c20, c14)
+c20 = c14
+c20 <> c14
+c20 < c14
+c20 >= c14
+c20 + c15
+c20 - c15
+c20 * c15
+c20 / c15
+c20 % c15
+c20 & c15
+c20 | c15
+c20 ^ c15
+ISNULL(c20, c15)
+c20 = c15
+c20 <> c15
+c20 < c15
+c20 >= c15
+c20 + c16
+c20 - c16
+c20 * c16
+c20 / c16
+c20 % c16
+c20 & c16
+c20 | c16
+c20 ^ c16
+ISNULL(c20, c16)
+c20 = c16
+c20 <> c16
+c20 < c16
+c20 >= c16
+c20 + c17
+c20 - c17
+c20 * c17
+c20 / c17
+c20 % c17
+ISNULL(c20, c17)
+c20 = c17
+c20 <> c17
+c20 < c17
+c20 >= c17
+c20 + c18
+c20 - c18
+c20 * c18
+c20 / c18
+c20 % c18
+ISNULL(c20, c18)
+c20 = c18
+c20 <> c18
+c20 < c18
+c20 >= c18
+c20 + c19
+c20 - c19
+c20 * c19
+c20 / c19
+c20 % c19
+ISNULL(c20, c19)
+c20 = c19
+c20 <> c19
+c20 < c19
+c20 >= c19
+c20 + c20
+c20 - c20
+c20 * c20
+c20 / c20
+c20 % c20
+ISNULL(c20, c20)
+c20 = c20
+c20 <> c20
+c20 < c20
+c20 >= c20
+c20 + c21
+c20 - c21
+c20 * c21
+c20 / c21
+c20 % c21
+c20 = c21
+c20 <> c21
+c20 < c21
+c20 >= c21
+c20 + c22
+c20 - c22
+c20 * c22
+c20 / c22
+c20 % c22
+c20 = c22
+c20 <> c22
+c20 < c22
+c20 >= c22
+ISNULL(c20, c23)
+ISNULL(c20, c24)
+c20 + c25
+c20 - c25
+c20 * c25
+c20 / c25
+c20 % c25
+c20 & c25
+c20 | c25
+c20 ^ c25
+ISNULL(c20, c25)
+c20 = c25
+c20 <> c25
+c20 < c25
+c20 >= c25
+c20 + c26
+c20 - c26
+c20 * c26
+c20 / c26
+c20 % c26
+c20 & c26
+c20 | c26
+c20 ^ c26
+ISNULL(c20, c26)
+c20 = c26
+c20 <> c26
+c20 < c26
+c20 >= c26
+c20 + c27
+c20 - c27
+c20 * c27
+c20 / c27
+c20 % c27
+c20 & c27
+c20 | c27
+c20 ^ c27
+ISNULL(c20, c27)
+c20 = c27
+c20 <> c27
+c20 < c27
+c20 >= c27
+c20 + c30
+c20 - c30
+c20 * c30
+c20 / c30
+c20 % c30
+c20 & c30
+c20 | c30
+c20 ^ c30
+ISNULL(c20, c30)
+c20 = c30
+c20 <> c30
+c20 < c30
+c20 >= c30
+c20 = c31
+c20 <> c31
+c20 < c31
+c20 >= c31
+CAST(c20 AS bit)
+CAST(c20 AS tinyint)
+CAST(c20 AS smallint)
+CAST(c20 AS int)
+CAST(c20 AS bigint)
+CAST(c20 AS decimal(10,2))
+CAST(c20 AS numeric(18,6))
+CAST(c20 AS money)
+CAST(c20 AS smallmoney)
+CAST(c20 AS real)
+CAST(c20 AS float)
+CAST(c20 AS date)
+CAST(c20 AS time(7))
+CAST(c20 AS datetime)
+CAST(c20 AS smalldatetime)
+CAST(c20 AS datetime2(7))
+CAST(c20 AS datetimeoffset(7))
+CAST(c20 AS char(10))
+CAST(c20 AS varchar(20))
+CAST(c20 AS varchar(max))
+CAST(c20 AS nchar(10))
+CAST(c20 AS nvarchar(20))
+CAST(c20 AS nvarchar(max))
+CAST(c20 AS text)
+CAST(c20 AS ntext)
+CAST(c20 AS binary(8))
+CAST(c20 AS varbinary(20))
+CAST(c20 AS varbinary(max))
+CAST(c20 AS image)
+CAST(c20 AS uniqueidentifier)
+CAST(c20 AS sql_variant)
+CAST(c20 AS xml)
+-c21
+c21 + 1
+c21 * 2.50
+c21 + 'ab'
+c21 + N'ab'
+ISNULL(c21, NULL)
+ISNULL(NULL, c21)
+ISNULL(c21, 0)
+LEN(c21)
+DATALENGTH(c21)
+UPPER(c21)
+LOWER(c21)
+LTRIM(c21)
+RTRIM(c21)
+TRIM(c21)
+REVERSE(c21)
+SUBSTRING(c21, 1, 3)
+LEFT(c21, 3)
+RIGHT(c21, 3)
+REPLACE(c21, 'a', 'bb')
+STUFF(c21, 1, 1, 'x')
+PATINDEX('%a%', c21)
+ASCII(c21)
+UNICODE(c21)
+CHAR(c21)
+NCHAR(c21)
+ISNUMERIC(c21)
+ABS(c21)
+SIGN(c21)
+CEILING(c21)
+FLOOR(c21)
+SQRT(c21)
+POWER(c21, 2)
+EXP(c21)
+c21 COLLATE Latin1_General_BIN2
+c21 IS NULL
+c21 IS NOT NULL
+c21 LIKE 'a%'
+c21 IN (1, 2)
+c21 IN ('a', 'b')
+c21 BETWEEN 1 AND 5
+c21 = 1
+c21 = 'a'
+c21 = N'a'
+c21 + c0
+c21 - c0
+c21 * c0
+c21 / c0
+c21 % c0
+ISNULL(c21, c0)
+c21 = c0
+c21 <> c0
+c21 < c0
+c21 >= c0
+c21 + c1
+c21 - c1
+c21 * c1
+c21 / c1
+c21 % c1
+c21 & c1
+c21 | c1
+c21 ^ c1
+ISNULL(c21, c1)
+c21 = c1
+c21 <> c1
+c21 < c1
+c21 >= c1
+c21 + c2
+c21 - c2
+c21 * c2
+c21 / c2
+c21 % c2
+c21 & c2
+c21 | c2
+c21 ^ c2
+ISNULL(c21, c2)
+c21 = c2
+c21 <> c2
+c21 < c2
+c21 >= c2
+c21 + c3
+c21 - c3
+c21 * c3
+c21 / c3
+c21 % c3
+c21 & c3
+c21 | c3
+c21 ^ c3
+ISNULL(c21, c3)
+c21 = c3
+c21 <> c3
+c21 < c3
+c21 >= c3
+c21 + c4
+c21 - c4
+c21 * c4
+c21 / c4
+c21 % c4
+c21 & c4
+c21 | c4
+c21 ^ c4
+ISNULL(c21, c4)
+c21 = c4
+c21 <> c4
+c21 < c4
+c21 >= c4
+c21 + c5
+c21 - c5
+c21 * c5
+c21 / c5
+c21 % c5
+ISNULL(c21, c5)
+c21 = c5
+c21 <> c5
+c21 < c5
+c21 >= c5
+c21 + c6
+c21 - c6
+c21 * c6
+c21 / c6
+c21 % c6
+ISNULL(c21, c6)
+c21 = c6
+c21 <> c6
+c21 < c6
+c21 >= c6
+c21 + c7
+c21 - c7
+c21 * c7
+c21 / c7
+c21 % c7
+ISNULL(c21, c7)
+c21 = c7
+c21 <> c7
+c21 < c7
+c21 >= c7
+c21 + c8
+c21 - c8
+c21 * c8
+c21 / c8
+c21 % c8
+ISNULL(c21, c8)
+c21 = c8
+c21 <> c8
+c21 < c8
+c21 >= c8
+c21 + c9
+c21 - c9
+c21 * c9
+c21 / c9
+c21 % c9
+ISNULL(c21, c9)
+c21 = c9
+c21 <> c9
+c21 < c9
+c21 >= c9
+c21 + c10
+c21 - c10
+c21 * c10
+c21 / c10
+c21 % c10
+ISNULL(c21, c10)
+c21 = c10
+c21 <> c10
+c21 < c10
+c21 >= c10
+c21 + c11
+c21 - c11
+c21 * c11
+c21 / c11
+c21 % c11
+c21 & c11
+c21 | c11
+c21 ^ c11
+ISNULL(c21, c11)
+c21 = c11
+c21 <> c11
+c21 < c11
+c21 >= c11
+c21 + c12
+c21 - c12
+c21 * c12
+c21 / c12
+c21 % c12
+c21 & c12
+c21 | c12
+c21 ^ c12
+ISNULL(c21, c12)
+c21 = c12
+c21 <> c12
+c21 < c12
+c21 >= c12
+c21 + c13
+c21 - c13
+c21 * c13
+c21 / c13
+c21 % c13
+ISNULL(c21, c13)
+c21 = c13
+c21 <> c13
+c21 < c13
+c21 >= c13
+c21 + c14
+c21 - c14
+c21 * c14
+c21 / c14
+c21 % c14
+ISNULL(c21, c14)
+c21 = c14
+c21 <> c14
+c21 < c14
+c21 >= c14
+c21 + c15
+c21 - c15
+c21 * c15
+c21 / c15
+c21 % c15
+c21 & c15
+c21 | c15
+c21 ^ c15
+ISNULL(c21, c15)
+c21 = c15
+c21 <> c15
+c21 < c15
+c21 >= c15
+c21 + c16
+c21 - c16
+c21 * c16
+c21 / c16
+c21 % c16
+c21 & c16
+c21 | c16
+c21 ^ c16
+ISNULL(c21, c16)
+c21 = c16
+c21 <> c16
+c21 < c16
+c21 >= c16
+c21 + c17
+c21 - c17
+c21 * c17
+c21 / c17
+c21 % c17
+ISNULL(c21, c17)
+c21 = c17
+c21 <> c17
+c21 < c17
+c21 >= c17
+c21 + c18
+c21 - c18
+c21 * c18
+c21 / c18
+c21 % c18
+ISNULL(c21, c18)
+c21 = c18
+c21 <> c18
+c21 < c18
+c21 >= c18
+c21 + c19
+c21 - c19
+c21 * c19
+c21 / c19
+c21 % c19
+ISNULL(c21, c19)
+c21 = c19
+c21 <> c19
+c21 < c19
+c21 >= c19
+c21 + c20
+c21 - c20
+c21 * c20
+c21 / c20
+c21 % c20
+ISNULL(c21, c20)
+c21 = c20
+c21 <> c20
+c21 < c20
+c21 >= c20
+c21 + c21
+c21 - c21
+c21 * c21
+c21 / c21
+c21 % c21
+ISNULL(c21, c21)
+c21 = c21
+c21 <> c21
+c21 < c21
+c21 >= c21
+c21 + c22
+c21 - c22
+c21 * c22
+c21 / c22
+c21 % c22
+c21 = c22
+c21 <> c22
+c21 < c22
+c21 >= c22
+ISNULL(c21, c23)
+ISNULL(c21, c24)
+c21 + c25
+c21 - c25
+c21 * c25
+c21 / c25
+c21 % c25
+c21 & c25
+c21 | c25
+c21 ^ c25
+ISNULL(c21, c25)
+c21 = c25
+c21 <> c25
+c21 < c25
+c21 >= c25
+c21 + c26
+c21 - c26
+c21 * c26
+c21 / c26
+c21 % c26
+c21 & c26
+c21 | c26
+c21 ^ c26
+ISNULL(c21, c26)
+c21 = c26
+c21 <> c26
+c21 < c26
+c21 >= c26
+c21 + c27
+c21 - c27
+c21 * c27
+c21 / c27
+c21 % c27
+c21 & c27
+c21 | c27
+c21 ^ c27
+ISNULL(c21, c27)
+c21 = c27
+c21 <> c27
+c21 < c27
+c21 >= c27
+c21 + c30
+c21 - c30
+c21 * c30
+c21 / c30
+c21 % c30
+c21 & c30
+c21 | c30
+c21 ^ c30
+ISNULL(c21, c30)
+c21 = c30
+c21 <> c30
+c21 < c30
+c21 >= c30
+c21 = c31
+c21 <> c31
+c21 < c31
+c21 >= c31
+CAST(c21 AS bit)
+CAST(c21 AS tinyint)
+CAST(c21 AS smallint)
+CAST(c21 AS int)
+CAST(c21 AS bigint)
+CAST(c21 AS decimal(10,2))
+CAST(c21 AS numeric(18,6))
+CAST(c21 AS money)
+CAST(c21 AS smallmoney)
+CAST(c21 AS real)
+CAST(c21 AS float)
+CAST(c21 AS date)
+CAST(c21 AS time(7))
+CAST(c21 AS datetime)
+CAST(c21 AS smalldatetime)
+CAST(c21 AS datetime2(7))
+CAST(c21 AS datetimeoffset(7))
+CAST(c21 AS char(10))
+CAST(c21 AS varchar(20))
+CAST(c21 AS varchar(max))
+CAST(c21 AS nchar(10))
+CAST(c21 AS nvarchar(20))
+CAST(c21 AS nvarchar(max))
+CAST(c21 AS text)
+CAST(c21 AS ntext)
+CAST(c21 AS binary(8))
+CAST(c21 AS varbinary(20))
+CAST(c21 AS varbinary(max))
+CAST(c21 AS image)
+CAST(c21 AS uniqueidentifier)
+CAST(c21 AS sql_variant)
+CAST(c21 AS xml)
+-c22
+c22 + 1
+c22 * 2.50
+c22 + 'ab'
+c22 + N'ab'
+ISNULL(c22, NULL)
+ISNULL(NULL, c22)
+ISNULL(c22, 0)
+LEN(c22)
+DATALENGTH(c22)
+UPPER(c22)
+LOWER(c22)
+LTRIM(c22)
+RTRIM(c22)
+TRIM(c22)
+REVERSE(c22)
+SUBSTRING(c22, 1, 3)
+LEFT(c22, 3)
+RIGHT(c22, 3)
+REPLACE(c22, 'a', 'bb')
+STUFF(c22, 1, 1, 'x')
+PATINDEX('%a%', c22)
+ASCII(c22)
+UNICODE(c22)
+CHAR(c22)
+NCHAR(c22)
+ISNUMERIC(c22)
+ABS(c22)
+SIGN(c22)
+CEILING(c22)
+FLOOR(c22)
+SQRT(c22)
+POWER(c22, 2)
+EXP(c22)
+c22 COLLATE Latin1_General_BIN2
+c22 IS NULL
+c22 IS NOT NULL
+c22 LIKE 'a%'
+c22 IN (1, 2)
+c22 IN ('a', 'b')
+c22 BETWEEN 1 AND 5
+c22 = 1
+c22 = 'a'
+c22 = N'a'
+c22 + c0
+c22 - c0
+c22 * c0
+c22 / c0
+c22 % c0
+ISNULL(c22, c0)
+c22 = c0
+c22 <> c0
+c22 < c0
+c22 >= c0
+c22 + c1
+c22 - c1
+c22 * c1
+c22 / c1
+c22 % c1
+c22 & c1
+c22 | c1
+c22 ^ c1
+ISNULL(c22, c1)
+c22 = c1
+c22 <> c1
+c22 < c1
+c22 >= c1
+c22 + c2
+c22 - c2
+c22 * c2
+c22 / c2
+c22 % c2
+c22 & c2
+c22 | c2
+c22 ^ c2
+ISNULL(c22, c2)
+c22 = c2
+c22 <> c2
+c22 < c2
+c22 >= c2
+c22 + c3
+c22 - c3
+c22 * c3
+c22 / c3
+c22 % c3
+c22 & c3
+c22 | c3
+c22 ^ c3
+ISNULL(c22, c3)
+c22 = c3
+c22 <> c3
+c22 < c3
+c22 >= c3
+c22 + c4
+c22 - c4
+c22 * c4
+c22 / c4
+c22 % c4
+c22 & c4
+c22 | c4
+c22 ^ c4
+ISNULL(c22, c4)
+c22 = c4
+c22 <> c4
+c22 < c4
+c22 >= c4
+c22 + c5
+c22 - c5
+c22 * c5
+c22 / c5
+c22 % c5
+ISNULL(c22, c5)
+c22 = c5
+c22 <> c5
+c22 < c5
+c22 >= c5
+c22 + c6
+c22 - c6
+c22 * c6
+c22 / c6
+c22 % c6
+ISNULL(c22, c6)
+c22 = c6
+c22 <> c6
+c22 < c6
+c22 >= c6
+c22 + c7
+c22 - c7
+c22 * c7
+c22 / c7
+c22 % c7
+ISNULL(c22, c7)
+c22 = c7
+c22 <> c7
+c22 < c7
+c22 >= c7
+c22 + c8
+c22 - c8
+c22 * c8
+c22 / c8
+c22 % c8
+ISNULL(c22, c8)
+c22 = c8
+c22 <> c8
+c22 < c8
+c22 >= c8
+c22 + c9
+c22 - c9
+c22 * c9
+c22 / c9
+c22 % c9
+ISNULL(c22, c9)
+c22 = c9
+c22 <> c9
+c22 < c9
+c22 >= c9
+c22 + c10
+c22 - c10
+c22 * c10
+c22 / c10
+c22 % c10
+ISNULL(c22, c10)
+c22 = c10
+c22 <> c10
+c22 < c10
+c22 >= c10
+c22 + c11
+c22 - c11
+c22 * c11
+c22 / c11
+c22 % c11
+c22 & c11
+c22 | c11
+c22 ^ c11
+ISNULL(c22, c11)
+c22 = c11
+c22 <> c11
+c22 < c11
+c22 >= c11
+c22 + c12
+c22 - c12
+c22 * c12
+c22 / c12
+c22 % c12
+c22 & c12
+c22 | c12
+c22 ^ c12
+ISNULL(c22, c12)
+c22 = c12
+c22 <> c12
+c22 < c12
+c22 >= c12
+c22 + c13
+c22 - c13
+c22 * c13
+c22 / c13
+c22 % c13
+ISNULL(c22, c13)
+c22 = c13
+c22 <> c13
+c22 < c13
+c22 >= c13
+c22 + c14
+c22 - c14
+c22 * c14
+c22 / c14
+c22 % c14
+ISNULL(c22, c14)
+c22 = c14
+c22 <> c14
+c22 < c14
+c22 >= c14
+c22 + c15
+c22 - c15
+c22 * c15
+c22 / c15
+c22 % c15
+c22 & c15
+c22 | c15
+c22 ^ c15
+ISNULL(c22, c15)
+c22 = c15
+c22 <> c15
+c22 < c15
+c22 >= c15
+c22 + c16
+c22 - c16
+c22 * c16
+c22 / c16
+c22 % c16
+c22 & c16
+c22 | c16
+c22 ^ c16
+ISNULL(c22, c16)
+c22 = c16
+c22 <> c16
+c22 < c16
+c22 >= c16
+c22 + c17
+c22 - c17
+c22 * c17
+c22 / c17
+c22 % c17
+ISNULL(c22, c17)
+c22 = c17
+c22 <> c17
+c22 < c17
+c22 >= c17
+c22 + c18
+c22 - c18
+c22 * c18
+c22 / c18
+c22 % c18
+ISNULL(c22, c18)
+c22 = c18
+c22 <> c18
+c22 < c18
+c22 >= c18
+c22 + c19
+c22 - c19
+c22 * c19
+c22 / c19
+c22 % c19
+ISNULL(c22, c19)
+c22 = c19
+c22 <> c19
+c22 < c19
+c22 >= c19
+c22 + c20
+c22 - c20
+c22 * c20
+c22 / c20
+c22 % c20
+c22 = c20
+c22 <> c20
+c22 < c20
+c22 >= c20
+c22 + c21
+c22 - c21
+c22 * c21
+c22 / c21
+c22 % c21
+c22 = c21
+c22 <> c21
+c22 < c21
+c22 >= c21
+c22 + c22
+c22 - c22
+c22 * c22
+c22 / c22
+c22 % c22
+ISNULL(c22, c22)
+c22 = c22
+c22 <> c22
+c22 < c22
+c22 >= c22
+ISNULL(c22, c23)
+ISNULL(c22, c24)
+c22 + c25
+c22 - c25
+c22 * c25
+c22 / c25
+c22 % c25
+c22 & c25
+c22 | c25
+c22 ^ c25
+ISNULL(c22, c25)
+c22 = c25
+c22 <> c25
+c22 < c25
+c22 >= c25
+c22 + c26
+c22 - c26
+c22 * c26
+c22 / c26
+c22 % c26
+c22 & c26
+c22 | c26
+c22 ^ c26
+ISNULL(c22, c26)
+c22 = c26
+c22 <> c26
+c22 < c26
+c22 >= c26
+c22 + c27
+c22 - c27
+c22 * c27
+c22 / c27
+c22 % c27
+c22 & c27
+c22 | c27
+c22 ^ c27
+ISNULL(c22, c27)
+c22 = c27
+c22 <> c27
+c22 < c27
+c22 >= c27
+c22 + c30
+c22 - c30
+c22 * c30
+c22 / c30
+c22 % c30
+c22 & c30
+c22 | c30
+c22 ^ c30
+ISNULL(c22, c30)
+c22 = c30
+c22 <> c30
+c22 < c30
+c22 >= c30
+CAST(c22 AS bit)
+CAST(c22 AS tinyint)
+CAST(c22 AS smallint)
+CAST(c22 AS int)
+CAST(c22 AS bigint)
+CAST(c22 AS decimal(10,2))
+CAST(c22 AS numeric(18,6))
+CAST(c22 AS money)
+CAST(c22 AS smallmoney)
+CAST(c22 AS real)
+CAST(c22 AS float)
+CAST(c22 AS date)
+CAST(c22 AS time(7))
+CAST(c22 AS datetime)
+CAST(c22 AS smalldatetime)
+CAST(c22 AS datetime2(7))
+CAST(c22 AS datetimeoffset(7))
+CAST(c22 AS char(10))
+CAST(c22 AS varchar(20))
+CAST(c22 AS varchar(max))
+CAST(c22 AS nchar(10))
+CAST(c22 AS nvarchar(20))
+CAST(c22 AS nvarchar(max))
+CAST(c22 AS text)
+CAST(c22 AS ntext)
+CAST(c22 AS binary(8))
+CAST(c22 AS varbinary(20))
+CAST(c22 AS varbinary(max))
+CAST(c22 AS image)
+CAST(c22 AS uniqueidentifier)
+CAST(c22 AS sql_variant)
+CAST(c22 AS xml)
+ISNULL(c23, NULL)
+ISNULL(NULL, c23)
+DATALENGTH(c23)
+SUBSTRING(c23, 1, 3)
+REPLICATE(c23, 2)
+PATINDEX('%a%', c23)
+c23 COLLATE Latin1_General_BIN2
+c23 IS NULL
+c23 IS NOT NULL
+c23 LIKE 'a%'
+ISNULL(c23, c17)
+ISNULL(c23, c18)
+ISNULL(c23, c19)
+ISNULL(c23, c20)
+ISNULL(c23, c21)
+ISNULL(c23, c22)
+ISNULL(c23, c23)
+ISNULL(c23, c24)
+CAST(c23 AS bit)
+CAST(c23 AS tinyint)
+CAST(c23 AS smallint)
+CAST(c23 AS int)
+CAST(c23 AS bigint)
+CAST(c23 AS decimal(10,2))
+CAST(c23 AS numeric(18,6))
+CAST(c23 AS money)
+CAST(c23 AS smallmoney)
+CAST(c23 AS real)
+CAST(c23 AS float)
+CAST(c23 AS date)
+CAST(c23 AS time(7))
+CAST(c23 AS datetime)
+CAST(c23 AS smalldatetime)
+CAST(c23 AS datetime2(7))
+CAST(c23 AS datetimeoffset(7))
+CAST(c23 AS char(10))
+CAST(c23 AS varchar(20))
+CAST(c23 AS varchar(max))
+CAST(c23 AS nchar(10))
+CAST(c23 AS nvarchar(20))
+CAST(c23 AS nvarchar(max))
+CAST(c23 AS text)
+CAST(c23 AS ntext)
+CAST(c23 AS binary(8))
+CAST(c23 AS varbinary(20))
+CAST(c23 AS varbinary(max))
+CAST(c23 AS image)
+CAST(c23 AS uniqueidentifier)
+CAST(c23 AS sql_variant)
+CAST(c23 AS xml)
+ISNULL(c24, NULL)
+ISNULL(NULL, c24)
+DATALENGTH(c24)
+SUBSTRING(c24, 1, 3)
+REPLICATE(c24, 2)
+PATINDEX('%a%', c24)
+c24 COLLATE Latin1_General_BIN2
+c24 IS NULL
+c24 IS NOT NULL
+c24 LIKE 'a%'
+ISNULL(c24, c17)
+ISNULL(c24, c18)
+ISNULL(c24, c19)
+ISNULL(c24, c20)
+ISNULL(c24, c21)
+ISNULL(c24, c22)
+ISNULL(c24, c23)
+ISNULL(c24, c24)
+CAST(c24 AS bit)
+CAST(c24 AS tinyint)
+CAST(c24 AS smallint)
+CAST(c24 AS int)
+CAST(c24 AS bigint)
+CAST(c24 AS decimal(10,2))
+CAST(c24 AS numeric(18,6))
+CAST(c24 AS money)
+CAST(c24 AS smallmoney)
+CAST(c24 AS real)
+CAST(c24 AS float)
+CAST(c24 AS date)
+CAST(c24 AS time(7))
+CAST(c24 AS datetime)
+CAST(c24 AS smalldatetime)
+CAST(c24 AS datetime2(7))
+CAST(c24 AS datetimeoffset(7))
+CAST(c24 AS char(10))
+CAST(c24 AS varchar(20))
+CAST(c24 AS varchar(max))
+CAST(c24 AS nchar(10))
+CAST(c24 AS nvarchar(20))
+CAST(c24 AS nvarchar(max))
+CAST(c24 AS text)
+CAST(c24 AS ntext)
+CAST(c24 AS binary(8))
+CAST(c24 AS varbinary(20))
+CAST(c24 AS varbinary(max))
+CAST(c24 AS image)
+CAST(c24 AS uniqueidentifier)
+CAST(c24 AS sql_variant)
+CAST(c24 AS xml)
+-c25
+c25 + 1
+c25 * 2.50
+c25 + 'ab'
+c25 + N'ab'
+ISNULL(c25, NULL)
+ISNULL(NULL, c25)
+ISNULL(c25, 0)
+LEN(c25)
+DATALENGTH(c25)
+SUBSTRING(c25, 1, 3)
+ASCII(c25)
+UNICODE(c25)
+CHAR(c25)
+NCHAR(c25)
+ISNUMERIC(c25)
+ABS(c25)
+SIGN(c25)
+CEILING(c25)
+FLOOR(c25)
+POWER(c25, 2)
+c25 IS NULL
+c25 IS NOT NULL
+c25 LIKE 'a%'
+c25 IN (1, 2)
+c25 IN ('a', 'b')
+c25 BETWEEN 1 AND 5
+c25 = 1
+c25 = 'a'
+c25 = N'a'
+c25 + c0
+c25 - c0
+c25 * c0
+c25 / c0
+c25 % c0
+ISNULL(c25, c0)
+c25 = c0
+c25 <> c0
+c25 < c0
+c25 >= c0
+c25 + c1
+c25 - c1
+c25 * c1
+c25 / c1
+c25 % c1
+c25 & c1
+c25 | c1
+c25 ^ c1
+ISNULL(c25, c1)
+c25 = c1
+c25 <> c1
+c25 < c1
+c25 >= c1
+c25 + c2
+c25 - c2
+c25 * c2
+c25 / c2
+c25 % c2
+c25 & c2
+c25 | c2
+c25 ^ c2
+ISNULL(c25, c2)
+c25 = c2
+c25 <> c2
+c25 < c2
+c25 >= c2
+c25 + c3
+c25 - c3
+c25 * c3
+c25 / c3
+c25 % c3
+c25 & c3
+c25 | c3
+c25 ^ c3
+ISNULL(c25, c3)
+c25 = c3
+c25 <> c3
+c25 < c3
+c25 >= c3
+c25 + c4
+c25 - c4
+c25 * c4
+c25 / c4
+c25 % c4
+c25 & c4
+c25 | c4
+c25 ^ c4
+ISNULL(c25, c4)
+c25 = c4
+c25 <> c4
+c25 < c4
+c25 >= c4
+c25 + c5
+c25 - c5
+c25 * c5
+c25 / c5
+c25 % c5
+ISNULL(c25, c5)
+c25 = c5
+c25 <> c5
+c25 < c5
+c25 >= c5
+c25 + c6
+c25 - c6
+c25 * c6
+c25 / c6
+c25 % c6
+ISNULL(c25, c6)
+c25 = c6
+c25 <> c6
+c25 < c6
+c25 >= c6
+c25 + c7
+c25 - c7
+c25 * c7
+c25 / c7
+c25 % c7
+ISNULL(c25, c7)
+c25 = c7
+c25 <> c7
+c25 < c7
+c25 >= c7
+c25 + c8
+c25 - c8
+c25 * c8
+c25 / c8
+c25 % c8
+ISNULL(c25, c8)
+c25 = c8
+c25 <> c8
+c25 < c8
+c25 >= c8
+c25 + c9
+c25 - c9
+c25 * c9
+c25 / c9
+c25 % c9
+c25 & c9
+c25 | c9
+c25 ^ c9
+ISNULL(c25, c9)
+c25 + c10
+c25 - c10
+c25 * c10
+c25 / c10
+c25 % c10
+c25 & c10
+c25 | c10
+c25 ^ c10
+ISNULL(c25, c10)
+c25 + c11
+c25 - c11
+c25 * c11
+c25 / c11
+c25 % c11
+c25 & c11
+c25 | c11
+c25 ^ c11
+c25 + c12
+c25 - c12
+c25 * c12
+c25 / c12
+c25 % c12
+c25 & c12
+c25 | c12
+c25 ^ c12
+c25 + c13
+c25 - c13
+c25 * c13
+c25 / c13
+c25 % c13
+c25 = c13
+c25 <> c13
+c25 < c13
+c25 >= c13
+c25 + c14
+c25 - c14
+c25 * c14
+c25 / c14
+c25 % c14
+c25 = c14
+c25 <> c14
+c25 < c14
+c25 >= c14
+c25 + c15
+c25 - c15
+c25 * c15
+c25 / c15
+c25 % c15
+c25 & c15
+c25 | c15
+c25 ^ c15
+c25 + c16
+c25 - c16
+c25 * c16
+c25 / c16
+c25 % c16
+c25 & c16
+c25 | c16
+c25 ^ c16
+c25 + c17
+c25 - c17
+c25 * c17
+c25 / c17
+c25 % c17
+c25 & c17
+c25 | c17
+c25 ^ c17
+c25 = c17
+c25 <> c17
+c25 < c17
+c25 >= c17
+c25 + c18
+c25 - c18
+c25 * c18
+c25 / c18
+c25 % c18
+c25 & c18
+c25 | c18
+c25 ^ c18
+c25 = c18
+c25 <> c18
+c25 < c18
+c25 >= c18
+c25 + c19
+c25 - c19
+c25 * c19
+c25 / c19
+c25 % c19
+c25 & c19
+c25 | c19
+c25 ^ c19
+c25 = c19
+c25 <> c19
+c25 < c19
+c25 >= c19
+c25 + c20
+c25 - c20
+c25 * c20
+c25 / c20
+c25 % c20
+c25 & c20
+c25 | c20
+c25 ^ c20
+c25 = c20
+c25 <> c20
+c25 < c20
+c25 >= c20
+c25 + c21
+c25 - c21
+c25 * c21
+c25 / c21
+c25 % c21
+c25 & c21
+c25 | c21
+c25 ^ c21
+c25 = c21
+c25 <> c21
+c25 < c21
+c25 >= c21
+c25 + c22
+c25 - c22
+c25 * c22
+c25 / c22
+c25 % c22
+c25 & c22
+c25 | c22
+c25 ^ c22
+c25 = c22
+c25 <> c22
+c25 < c22
+c25 >= c22
+c25 + c25
+c25 - c25
+c25 * c25
+c25 / c25
+c25 % c25
+ISNULL(c25, c25)
+c25 = c25
+c25 <> c25
+c25 < c25
+c25 >= c25
+c25 + c26
+c25 - c26
+c25 * c26
+c25 / c26
+c25 % c26
+ISNULL(c25, c26)
+c25 = c26
+c25 <> c26
+c25 < c26
+c25 >= c26
+c25 + c27
+c25 - c27
+c25 * c27
+c25 / c27
+c25 % c27
+ISNULL(c25, c27)
+c25 = c27
+c25 <> c27
+c25 < c27
+c25 >= c27
+ISNULL(c25, c28)
+c25 + c29
+ISNULL(c25, c29)
+c25 = c29
+c25 <> c29
+c25 < c29
+c25 >= c29
+c25 + c30
+c25 - c30
+c25 * c30
+c25 / c30
+c25 % c30
+c25 & c30
+c25 | c30
+c25 ^ c30
+ISNULL(c25, c30)
+c25 = c30
+c25 <> c30
+c25 < c30
+c25 >= c30
+c25 = c31
+c25 <> c31
+c25 < c31
+c25 >= c31
+CAST(c25 AS bit)
+CAST(c25 AS tinyint)
+CAST(c25 AS smallint)
+CAST(c25 AS int)
+CAST(c25 AS bigint)
+CAST(c25 AS decimal(10,2))
+CAST(c25 AS numeric(18,6))
+CAST(c25 AS money)
+CAST(c25 AS smallmoney)
+CAST(c25 AS real)
+CAST(c25 AS float)
+CAST(c25 AS date)
+CAST(c25 AS time(7))
+CAST(c25 AS datetime)
+CAST(c25 AS smalldatetime)
+CAST(c25 AS datetime2(7))
+CAST(c25 AS datetimeoffset(7))
+CAST(c25 AS char(10))
+CAST(c25 AS varchar(20))
+CAST(c25 AS varchar(max))
+CAST(c25 AS nchar(10))
+CAST(c25 AS nvarchar(20))
+CAST(c25 AS nvarchar(max))
+CAST(c25 AS text)
+CAST(c25 AS ntext)
+CAST(c25 AS binary(8))
+CAST(c25 AS varbinary(20))
+CAST(c25 AS varbinary(max))
+CAST(c25 AS image)
+CAST(c25 AS uniqueidentifier)
+CAST(c25 AS sql_variant)
+CAST(c25 AS xml)
+-c26
+c26 + 1
+c26 * 2.50
+c26 + 'ab'
+c26 + N'ab'
+ISNULL(c26, NULL)
+ISNULL(NULL, c26)
+ISNULL(c26, 0)
+LEN(c26)
+DATALENGTH(c26)
+SUBSTRING(c26, 1, 3)
+ASCII(c26)
+UNICODE(c26)
+CHAR(c26)
+NCHAR(c26)
+ISNUMERIC(c26)
+ABS(c26)
+SIGN(c26)
+CEILING(c26)
+FLOOR(c26)
+POWER(c26, 2)
+c26 IS NULL
+c26 IS NOT NULL
+c26 LIKE 'a%'
+c26 IN (1, 2)
+c26 IN ('a', 'b')
+c26 BETWEEN 1 AND 5
+c26 = 1
+c26 = 'a'
+c26 = N'a'
+c26 + c0
+c26 - c0
+c26 * c0
+c26 / c0
+c26 % c0
+ISNULL(c26, c0)
+c26 = c0
+c26 <> c0
+c26 < c0
+c26 >= c0
+c26 + c1
+c26 - c1
+c26 * c1
+c26 / c1
+c26 % c1
+c26 & c1
+c26 | c1
+c26 ^ c1
+ISNULL(c26, c1)
+c26 = c1
+c26 <> c1
+c26 < c1
+c26 >= c1
+c26 + c2
+c26 - c2
+c26 * c2
+c26 / c2
+c26 % c2
+c26 & c2
+c26 | c2
+c26 ^ c2
+ISNULL(c26, c2)
+c26 = c2
+c26 <> c2
+c26 < c2
+c26 >= c2
+c26 + c3
+c26 - c3
+c26 * c3
+c26 / c3
+c26 % c3
+c26 & c3
+c26 | c3
+c26 ^ c3
+ISNULL(c26, c3)
+c26 = c3
+c26 <> c3
+c26 < c3
+c26 >= c3
+c26 + c4
+c26 - c4
+c26 * c4
+c26 / c4
+c26 % c4
+c26 & c4
+c26 | c4
+c26 ^ c4
+ISNULL(c26, c4)
+c26 = c4
+c26 <> c4
+c26 < c4
+c26 >= c4
+c26 + c5
+c26 - c5
+c26 * c5
+c26 / c5
+c26 % c5
+ISNULL(c26, c5)
+c26 = c5
+c26 <> c5
+c26 < c5
+c26 >= c5
+c26 + c6
+c26 - c6
+c26 * c6
+c26 / c6
+c26 % c6
+ISNULL(c26, c6)
+c26 = c6
+c26 <> c6
+c26 < c6
+c26 >= c6
+c26 + c7
+c26 - c7
+c26 * c7
+c26 / c7
+c26 % c7
+ISNULL(c26, c7)
+c26 = c7
+c26 <> c7
+c26 < c7
+c26 >= c7
+c26 + c8
+c26 - c8
+c26 * c8
+c26 / c8
+c26 % c8
+ISNULL(c26, c8)
+c26 = c8
+c26 <> c8
+c26 < c8
+c26 >= c8
+c26 + c9
+c26 - c9
+c26 * c9
+c26 / c9
+c26 % c9
+c26 & c9
+c26 | c9
+c26 ^ c9
+ISNULL(c26, c9)
+c26 + c10
+c26 - c10
+c26 * c10
+c26 / c10
+c26 % c10
+c26 & c10
+c26 | c10
+c26 ^ c10
+ISNULL(c26, c10)
+c26 + c11
+c26 - c11
+c26 * c11
+c26 / c11
+c26 % c11
+c26 & c11
+c26 | c11
+c26 ^ c11
+c26 + c12
+c26 - c12
+c26 * c12
+c26 / c12
+c26 % c12
+c26 & c12
+c26 | c12
+c26 ^ c12
+c26 + c13
+c26 - c13
+c26 * c13
+c26 / c13
+c26 % c13
+c26 = c13
+c26 <> c13
+c26 < c13
+c26 >= c13
+c26 + c14
+c26 - c14
+c26 * c14
+c26 / c14
+c26 % c14
+c26 = c14
+c26 <> c14
+c26 < c14
+c26 >= c14
+c26 + c15
+c26 - c15
+c26 * c15
+c26 / c15
+c26 % c15
+c26 & c15
+c26 | c15
+c26 ^ c15
+c26 + c16
+c26 - c16
+c26 * c16
+c26 / c16
+c26 % c16
+c26 & c16
+c26 | c16
+c26 ^ c16
+c26 + c17
+c26 - c17
+c26 * c17
+c26 / c17
+c26 % c17
+c26 & c17
+c26 | c17
+c26 ^ c17
+c26 = c17
+c26 <> c17
+c26 < c17
+c26 >= c17
+c26 + c18
+c26 - c18
+c26 * c18
+c26 / c18
+c26 % c18
+c26 & c18
+c26 | c18
+c26 ^ c18
+c26 = c18
+c26 <> c18
+c26 < c18
+c26 >= c18
+c26 + c19
+c26 - c19
+c26 * c19
+c26 / c19
+c26 % c19
+c26 & c19
+c26 | c19
+c26 ^ c19
+c26 = c19
+c26 <> c19
+c26 < c19
+c26 >= c19
+c26 + c20
+c26 - c20
+c26 * c20
+c26 / c20
+c26 % c20
+c26 & c20
+c26 | c20
+c26 ^ c20
+c26 = c20
+c26 <> c20
+c26 < c20
+c26 >= c20
+c26 + c21
+c26 - c21
+c26 * c21
+c26 / c21
+c26 % c21
+c26 & c21
+c26 | c21
+c26 ^ c21
+c26 = c21
+c26 <> c21
+c26 < c21
+c26 >= c21
+c26 + c22
+c26 - c22
+c26 * c22
+c26 / c22
+c26 % c22
+c26 & c22
+c26 | c22
+c26 ^ c22
+c26 = c22
+c26 <> c22
+c26 < c22
+c26 >= c22
+c26 + c25
+c26 - c25
+c26 * c25
+c26 / c25
+c26 % c25
+ISNULL(c26, c25)
+c26 = c25
+c26 <> c25
+c26 < c25
+c26 >= c25
+c26 + c26
+c26 - c26
+c26 * c26
+c26 / c26
+c26 % c26
+ISNULL(c26, c26)
+c26 = c26
+c26 <> c26
+c26 < c26
+c26 >= c26
+c26 + c27
+c26 - c27
+c26 * c27
+c26 / c27
+c26 % c27
+ISNULL(c26, c27)
+c26 = c27
+c26 <> c27
+c26 < c27
+c26 >= c27
+ISNULL(c26, c28)
+c26 + c29
+ISNULL(c26, c29)
+c26 = c29
+c26 <> c29
+c26 < c29
+c26 >= c29
+c26 + c30
+c26 - c30
+c26 * c30
+c26 / c30
+c26 % c30
+c26 & c30
+c26 | c30
+c26 ^ c30
+ISNULL(c26, c30)
+c26 = c30
+c26 <> c30
+c26 < c30
+c26 >= c30
+c26 = c31
+c26 <> c31
+c26 < c31
+c26 >= c31
+CAST(c26 AS bit)
+CAST(c26 AS tinyint)
+CAST(c26 AS smallint)
+CAST(c26 AS int)
+CAST(c26 AS bigint)
+CAST(c26 AS decimal(10,2))
+CAST(c26 AS numeric(18,6))
+CAST(c26 AS money)
+CAST(c26 AS smallmoney)
+CAST(c26 AS real)
+CAST(c26 AS float)
+CAST(c26 AS date)
+CAST(c26 AS time(7))
+CAST(c26 AS datetime)
+CAST(c26 AS smalldatetime)
+CAST(c26 AS datetime2(7))
+CAST(c26 AS datetimeoffset(7))
+CAST(c26 AS char(10))
+CAST(c26 AS varchar(20))
+CAST(c26 AS varchar(max))
+CAST(c26 AS nchar(10))
+CAST(c26 AS nvarchar(20))
+CAST(c26 AS nvarchar(max))
+CAST(c26 AS text)
+CAST(c26 AS ntext)
+CAST(c26 AS binary(8))
+CAST(c26 AS varbinary(20))
+CAST(c26 AS varbinary(max))
+CAST(c26 AS image)
+CAST(c26 AS uniqueidentifier)
+CAST(c26 AS sql_variant)
+CAST(c26 AS xml)
+-c27
+c27 + 1
+c27 * 2.50
+c27 + 'ab'
+c27 + N'ab'
+ISNULL(c27, NULL)
+ISNULL(NULL, c27)
+ISNULL(c27, 0)
+LEN(c27)
+DATALENGTH(c27)
+SUBSTRING(c27, 1, 3)
+ASCII(c27)
+UNICODE(c27)
+CHAR(c27)
+NCHAR(c27)
+ISNUMERIC(c27)
+ABS(c27)
+SIGN(c27)
+CEILING(c27)
+FLOOR(c27)
+POWER(c27, 2)
+c27 IS NULL
+c27 IS NOT NULL
+c27 LIKE 'a%'
+c27 IN (1, 2)
+c27 IN ('a', 'b')
+c27 BETWEEN 1 AND 5
+c27 = 1
+c27 = 'a'
+c27 = N'a'
+c27 + c0
+c27 - c0
+c27 * c0
+c27 / c0
+c27 % c0
+ISNULL(c27, c0)
+c27 = c0
+c27 <> c0
+c27 < c0
+c27 >= c0
+c27 + c1
+c27 - c1
+c27 * c1
+c27 / c1
+c27 % c1
+c27 & c1
+c27 | c1
+c27 ^ c1
+ISNULL(c27, c1)
+c27 = c1
+c27 <> c1
+c27 < c1
+c27 >= c1
+c27 + c2
+c27 - c2
+c27 * c2
+c27 / c2
+c27 % c2
+c27 & c2
+c27 | c2
+c27 ^ c2
+ISNULL(c27, c2)
+c27 = c2
+c27 <> c2
+c27 < c2
+c27 >= c2
+c27 + c3
+c27 - c3
+c27 * c3
+c27 / c3
+c27 % c3
+c27 & c3
+c27 | c3
+c27 ^ c3
+ISNULL(c27, c3)
+c27 = c3
+c27 <> c3
+c27 < c3
+c27 >= c3
+c27 + c4
+c27 - c4
+c27 * c4
+c27 / c4
+c27 % c4
+c27 & c4
+c27 | c4
+c27 ^ c4
+ISNULL(c27, c4)
+c27 = c4
+c27 <> c4
+c27 < c4
+c27 >= c4
+c27 + c5
+c27 - c5
+c27 * c5
+c27 / c5
+c27 % c5
+ISNULL(c27, c5)
+c27 = c5
+c27 <> c5
+c27 < c5
+c27 >= c5
+c27 + c6
+c27 - c6
+c27 * c6
+c27 / c6
+c27 % c6
+ISNULL(c27, c6)
+c27 = c6
+c27 <> c6
+c27 < c6
+c27 >= c6
+c27 + c7
+c27 - c7
+c27 * c7
+c27 / c7
+c27 % c7
+ISNULL(c27, c7)
+c27 = c7
+c27 <> c7
+c27 < c7
+c27 >= c7
+c27 + c8
+c27 - c8
+c27 * c8
+c27 / c8
+c27 % c8
+ISNULL(c27, c8)
+c27 = c8
+c27 <> c8
+c27 < c8
+c27 >= c8
+c27 + c9
+c27 - c9
+c27 * c9
+c27 / c9
+c27 % c9
+c27 & c9
+c27 | c9
+c27 ^ c9
+ISNULL(c27, c9)
+c27 + c10
+c27 - c10
+c27 * c10
+c27 / c10
+c27 % c10
+c27 & c10
+c27 | c10
+c27 ^ c10
+ISNULL(c27, c10)
+c27 + c11
+c27 - c11
+c27 * c11
+c27 / c11
+c27 % c11
+c27 & c11
+c27 | c11
+c27 ^ c11
+c27 + c12
+c27 - c12
+c27 * c12
+c27 / c12
+c27 % c12
+c27 & c12
+c27 | c12
+c27 ^ c12
+c27 + c13
+c27 - c13
+c27 * c13
+c27 / c13
+c27 % c13
+c27 = c13
+c27 <> c13
+c27 < c13
+c27 >= c13
+c27 + c14
+c27 - c14
+c27 * c14
+c27 / c14
+c27 % c14
+c27 = c14
+c27 <> c14
+c27 < c14
+c27 >= c14
+c27 + c15
+c27 - c15
+c27 * c15
+c27 / c15
+c27 % c15
+c27 & c15
+c27 | c15
+c27 ^ c15
+c27 + c16
+c27 - c16
+c27 * c16
+c27 / c16
+c27 % c16
+c27 & c16
+c27 | c16
+c27 ^ c16
+c27 + c17
+c27 - c17
+c27 * c17
+c27 / c17
+c27 % c17
+c27 & c17
+c27 | c17
+c27 ^ c17
+c27 = c17
+c27 <> c17
+c27 < c17
+c27 >= c17
+c27 + c18
+c27 - c18
+c27 * c18
+c27 / c18
+c27 % c18
+c27 & c18
+c27 | c18
+c27 ^ c18
+c27 = c18
+c27 <> c18
+c27 < c18
+c27 >= c18
+c27 + c19
+c27 - c19
+c27 * c19
+c27 / c19
+c27 % c19
+c27 & c19
+c27 | c19
+c27 ^ c19
+c27 = c19
+c27 <> c19
+c27 < c19
+c27 >= c19
+c27 + c20
+c27 - c20
+c27 * c20
+c27 / c20
+c27 % c20
+c27 & c20
+c27 | c20
+c27 ^ c20
+c27 = c20
+c27 <> c20
+c27 < c20
+c27 >= c20
+c27 + c21
+c27 - c21
+c27 * c21
+c27 / c21
+c27 % c21
+c27 & c21
+c27 | c21
+c27 ^ c21
+c27 = c21
+c27 <> c21
+c27 < c21
+c27 >= c21
+c27 + c22
+c27 - c22
+c27 * c22
+c27 / c22
+c27 % c22
+c27 & c22
+c27 | c22
+c27 ^ c22
+c27 = c22
+c27 <> c22
+c27 < c22
+c27 >= c22
+c27 + c25
+c27 - c25
+c27 * c25
+c27 / c25
+c27 % c25
+ISNULL(c27, c25)
+c27 = c25
+c27 <> c25
+c27 < c25
+c27 >= c25
+c27 + c26
+c27 - c26
+c27 * c26
+c27 / c26
+c27 % c26
+ISNULL(c27, c26)
+c27 = c26
+c27 <> c26
+c27 < c26
+c27 >= c26
+c27 + c27
+c27 - c27
+c27 * c27
+c27 / c27
+c27 % c27
+ISNULL(c27, c27)
+c27 = c27
+c27 <> c27
+c27 < c27
+c27 >= c27
+ISNULL(c27, c28)
+c27 + c29
+ISNULL(c27, c29)
+c27 = c29
+c27 <> c29
+c27 < c29
+c27 >= c29
+c27 + c30
+c27 - c30
+c27 * c30
+c27 / c30
+c27 % c30
+c27 & c30
+c27 | c30
+c27 ^ c30
+ISNULL(c27, c30)
+c27 = c30
+c27 <> c30
+c27 < c30
+c27 >= c30
+CAST(c27 AS bit)
+CAST(c27 AS tinyint)
+CAST(c27 AS smallint)
+CAST(c27 AS int)
+CAST(c27 AS bigint)
+CAST(c27 AS decimal(10,2))
+CAST(c27 AS numeric(18,6))
+CAST(c27 AS money)
+CAST(c27 AS smallmoney)
+CAST(c27 AS real)
+CAST(c27 AS float)
+CAST(c27 AS date)
+CAST(c27 AS time(7))
+CAST(c27 AS datetime)
+CAST(c27 AS smalldatetime)
+CAST(c27 AS datetime2(7))
+CAST(c27 AS datetimeoffset(7))
+CAST(c27 AS char(10))
+CAST(c27 AS varchar(20))
+CAST(c27 AS varchar(max))
+CAST(c27 AS nchar(10))
+CAST(c27 AS nvarchar(20))
+CAST(c27 AS nvarchar(max))
+CAST(c27 AS text)
+CAST(c27 AS ntext)
+CAST(c27 AS binary(8))
+CAST(c27 AS varbinary(20))
+CAST(c27 AS varbinary(max))
+CAST(c27 AS image)
+CAST(c27 AS uniqueidentifier)
+CAST(c27 AS sql_variant)
+CAST(c27 AS xml)
+ISNULL(c28, NULL)
+ISNULL(NULL, c28)
+DATALENGTH(c28)
+REPLICATE(c28, 2)
+ABS(c28)
+SIGN(c28)
+CEILING(c28)
+FLOOR(c28)
+POWER(c28, 2)
+c28 IS NULL
+c28 IS NOT NULL
+ISNULL(c28, c17)
+ISNULL(c28, c18)
+ISNULL(c28, c19)
+ISNULL(c28, c25)
+ISNULL(c28, c26)
+ISNULL(c28, c27)
+ISNULL(c28, c28)
+ISNULL(c28, c29)
+c28 = c29
+c28 <> c29
+c28 < c29
+c28 >= c29
+CAST(c28 AS bit)
+CAST(c28 AS tinyint)
+CAST(c28 AS smallint)
+CAST(c28 AS int)
+CAST(c28 AS bigint)
+CAST(c28 AS decimal(10,2))
+CAST(c28 AS numeric(18,6))
+CAST(c28 AS money)
+CAST(c28 AS smallmoney)
+CAST(c28 AS real)
+CAST(c28 AS float)
+CAST(c28 AS date)
+CAST(c28 AS time(7))
+CAST(c28 AS datetime)
+CAST(c28 AS smalldatetime)
+CAST(c28 AS datetime2(7))
+CAST(c28 AS datetimeoffset(7))
+CAST(c28 AS char(10))
+CAST(c28 AS varchar(20))
+CAST(c28 AS varchar(max))
+CAST(c28 AS nchar(10))
+CAST(c28 AS nvarchar(20))
+CAST(c28 AS nvarchar(max))
+CAST(c28 AS text)
+CAST(c28 AS ntext)
+CAST(c28 AS binary(8))
+CAST(c28 AS varbinary(20))
+CAST(c28 AS varbinary(max))
+CAST(c28 AS image)
+CAST(c28 AS uniqueidentifier)
+CAST(c28 AS sql_variant)
+CAST(c28 AS xml)
+-c29
+c29 + 1
+ISNULL(c29, NULL)
+ISNULL(NULL, c29)
+ISNULL(c29, 0)
+LEN(c29)
+DATALENGTH(c29)
+ASCII(c29)
+CHAR(c29)
+NCHAR(c29)
+ISNUMERIC(c29)
+ABS(c29)
+SIGN(c29)
+CEILING(c29)
+FLOOR(c29)
+POWER(c29, 2)
+c29 IS NULL
+c29 IS NOT NULL
+c29 LIKE 'a%'
+c29 IN (1, 2)
+c29 BETWEEN 1 AND 5
+c29 = 1
+c29 & c0
+c29 | c0
+c29 ^ c0
+ISNULL(c29, c0)
+c29 = c0
+c29 <> c0
+c29 < c0
+c29 >= c0
+c29 + c1
+c29 - c1
+c29 * c1
+c29 / c1
+c29 % c1
+c29 & c1
+c29 | c1
+c29 ^ c1
+ISNULL(c29, c1)
+c29 = c1
+c29 <> c1
+c29 < c1
+c29 >= c1
+c29 + c2
+c29 - c2
+c29 * c2
+c29 / c2
+c29 % c2
+c29 & c2
+c29 | c2
+c29 ^ c2
+ISNULL(c29, c2)
+c29 = c2
+c29 <> c2
+c29 < c2
+c29 >= c2
+c29 + c3
+c29 - c3
+c29 * c3
+c29 / c3
+c29 % c3
+c29 & c3
+c29 | c3
+c29 ^ c3
+ISNULL(c29, c3)
+c29 = c3
+c29 <> c3
+c29 < c3
+c29 >= c3
+c29 + c4
+c29 - c4
+c29 * c4
+c29 / c4
+c29 % c4
+c29 & c4
+c29 | c4
+c29 ^ c4
+ISNULL(c29, c4)
+c29 = c4
+c29 <> c4
+c29 < c4
+c29 >= c4
+ISNULL(c29, c5)
+c29 = c5
+c29 <> c5
+c29 < c5
+c29 >= c5
+ISNULL(c29, c6)
+c29 = c6
+c29 <> c6
+c29 < c6
+c29 >= c6
+c29 + c7
+c29 - c7
+c29 * c7
+c29 / c7
+ISNULL(c29, c7)
+c29 = c7
+c29 <> c7
+c29 < c7
+c29 >= c7
+c29 + c8
+c29 - c8
+c29 * c8
+c29 / c8
+ISNULL(c29, c8)
+c29 = c8
+c29 <> c8
+c29 < c8
+c29 >= c8
+c29 = c13
+c29 <> c13
+c29 < c13
+c29 >= c13
+c29 = c14
+c29 <> c14
+c29 < c14
+c29 >= c14
+c29 + c25
+ISNULL(c29, c25)
+c29 = c25
+c29 <> c25
+c29 < c25
+c29 >= c25
+c29 + c26
+ISNULL(c29, c26)
+c29 = c26
+c29 <> c26
+c29 < c26
+c29 >= c26
+c29 + c27
+ISNULL(c29, c27)
+c29 = c27
+c29 <> c27
+c29 < c27
+c29 >= c27
+ISNULL(c29, c28)
+c29 = c28
+c29 <> c28
+c29 < c28
+c29 >= c28
+c29 + c29
+ISNULL(c29, c29)
+c29 = c29
+c29 <> c29
+c29 < c29
+c29 >= c29
+CAST(c29 AS bit)
+CAST(c29 AS tinyint)
+CAST(c29 AS smallint)
+CAST(c29 AS int)
+CAST(c29 AS bigint)
+CAST(c29 AS decimal(10,2))
+CAST(c29 AS numeric(18,6))
+CAST(c29 AS money)
+CAST(c29 AS smallmoney)
+CAST(c29 AS real)
+CAST(c29 AS float)
+CAST(c29 AS date)
+CAST(c29 AS time(7))
+CAST(c29 AS datetime)
+CAST(c29 AS smalldatetime)
+CAST(c29 AS datetime2(7))
+CAST(c29 AS datetimeoffset(7))
+CAST(c29 AS char(10))
+CAST(c29 AS varchar(20))
+CAST(c29 AS varchar(max))
+CAST(c29 AS nchar(10))
+CAST(c29 AS nvarchar(20))
+CAST(c29 AS nvarchar(max))
+CAST(c29 AS text)
+CAST(c29 AS ntext)
+CAST(c29 AS binary(8))
+CAST(c29 AS varbinary(20))
+CAST(c29 AS varbinary(max))
+CAST(c29 AS image)
+CAST(c29 AS uniqueidentifier)
+CAST(c29 AS sql_variant)
+CAST(c29 AS xml)
+-c30
+c30 + 1
+c30 * 2.50
+c30 + 'ab'
+c30 + N'ab'
+ISNULL(c30, NULL)
+ISNULL(NULL, c30)
+LEN(c30)
+DATALENGTH(c30)
+ASCII(c30)
+UNICODE(c30)
+ISNUMERIC(c30)
+ABS(c30)
+SIGN(c30)
+CEILING(c30)
+FLOOR(c30)
+POWER(c30, 2)
+c30 IS NULL
+c30 IS NOT NULL
+c30 LIKE 'a%'
+c30 IN ('a', 'b')
+c30 = 'a'
+c30 = N'a'
+c30 + c0
+c30 - c0
+c30 * c0
+c30 / c0
+c30 % c0
+c30 & c0
+c30 | c0
+c30 ^ c0
+c30 + c1
+c30 - c1
+c30 * c1
+c30 / c1
+c30 % c1
+c30 & c1
+c30 | c1
+c30 ^ c1
+c30 + c2
+c30 - c2
+c30 * c2
+c30 / c2
+c30 % c2
+c30 & c2
+c30 | c2
+c30 ^ c2
+c30 + c3
+c30 - c3
+c30 * c3
+c30 / c3
+c30 % c3
+c30 & c3
+c30 | c3
+c30 ^ c3
+c30 + c4
+c30 - c4
+c30 * c4
+c30 / c4
+c30 % c4
+c30 & c4
+c30 | c4
+c30 ^ c4
+c30 + c5
+c30 - c5
+c30 * c5
+c30 / c5
+c30 % c5
+c30 & c5
+c30 | c5
+c30 ^ c5
+c30 + c6
+c30 - c6
+c30 * c6
+c30 / c6
+c30 % c6
+c30 & c6
+c30 | c6
+c30 ^ c6
+c30 + c7
+c30 - c7
+c30 * c7
+c30 / c7
+c30 % c7
+c30 & c7
+c30 | c7
+c30 ^ c7
+c30 + c8
+c30 - c8
+c30 * c8
+c30 / c8
+c30 % c8
+c30 & c8
+c30 | c8
+c30 ^ c8
+c30 + c9
+c30 - c9
+c30 * c9
+c30 / c9
+c30 % c9
+c30 & c9
+c30 | c9
+c30 ^ c9
+c30 + c10
+c30 - c10
+c30 * c10
+c30 / c10
+c30 % c10
+c30 & c10
+c30 | c10
+c30 ^ c10
+c30 + c11
+c30 - c11
+c30 * c11
+c30 / c11
+c30 % c11
+c30 & c11
+c30 | c11
+c30 ^ c11
+c30 + c12
+c30 - c12
+c30 * c12
+c30 / c12
+c30 % c12
+c30 & c12
+c30 | c12
+c30 ^ c12
+c30 + c13
+c30 - c13
+c30 * c13
+c30 / c13
+c30 % c13
+c30 & c13
+c30 | c13
+c30 ^ c13
+c30 + c14
+c30 - c14
+c30 * c14
+c30 / c14
+c30 % c14
+c30 & c14
+c30 | c14
+c30 ^ c14
+c30 + c15
+c30 - c15
+c30 * c15
+c30 / c15
+c30 % c15
+c30 & c15
+c30 | c15
+c30 ^ c15
+c30 + c16
+c30 - c16
+c30 * c16
+c30 / c16
+c30 % c16
+c30 & c16
+c30 | c16
+c30 ^ c16
+c30 + c17
+c30 - c17
+c30 * c17
+c30 / c17
+c30 % c17
+c30 & c17
+c30 | c17
+c30 ^ c17
+ISNULL(c30, c17)
+c30 = c17
+c30 <> c17
+c30 < c17
+c30 >= c17
+c30 + c18
+c30 - c18
+c30 * c18
+c30 / c18
+c30 % c18
+c30 & c18
+c30 | c18
+c30 ^ c18
+ISNULL(c30, c18)
+c30 = c18
+c30 <> c18
+c30 < c18
+c30 >= c18
+c30 + c19
+c30 - c19
+c30 * c19
+c30 / c19
+c30 % c19
+c30 & c19
+c30 | c19
+c30 ^ c19
+ISNULL(c30, c19)
+c30 = c19
+c30 <> c19
+c30 < c19
+c30 >= c19
+c30 + c20
+c30 - c20
+c30 * c20
+c30 / c20
+c30 % c20
+c30 & c20
+c30 | c20
+c30 ^ c20
+ISNULL(c30, c20)
+c30 = c20
+c30 <> c20
+c30 < c20
+c30 >= c20
+c30 + c21
+c30 - c21
+c30 * c21
+c30 / c21
+c30 % c21
+c30 & c21
+c30 | c21
+c30 ^ c21
+ISNULL(c30, c21)
+c30 = c21
+c30 <> c21
+c30 < c21
+c30 >= c21
+c30 + c22
+c30 - c22
+c30 * c22
+c30 / c22
+c30 % c22
+c30 & c22
+c30 | c22
+c30 ^ c22
+ISNULL(c30, c22)
+c30 = c22
+c30 <> c22
+c30 < c22
+c30 >= c22
+c30 + c25
+c30 - c25
+c30 * c25
+c30 / c25
+c30 % c25
+c30 & c25
+c30 | c25
+c30 ^ c25
+ISNULL(c30, c25)
+c30 = c25
+c30 <> c25
+c30 < c25
+c30 >= c25
+c30 + c26
+c30 - c26
+c30 * c26
+c30 / c26
+c30 % c26
+c30 & c26
+c30 | c26
+c30 ^ c26
+ISNULL(c30, c26)
+c30 = c26
+c30 <> c26
+c30 < c26
+c30 >= c26
+c30 + c27
+c30 - c27
+c30 * c27
+c30 / c27
+c30 % c27
+c30 & c27
+c30 | c27
+c30 ^ c27
+ISNULL(c30, c27)
+c30 = c27
+c30 <> c27
+c30 < c27
+c30 >= c27
+c30 + c30
+c30 - c30
+c30 * c30
+c30 / c30
+c30 % c30
+c30 & c30
+c30 | c30
+c30 ^ c30
+ISNULL(c30, c30)
+c30 = c30
+c30 <> c30
+c30 < c30
+c30 >= c30
+c30 = c31
+c30 <> c31
+c30 < c31
+c30 >= c31
+CAST(c30 AS bit)
+CAST(c30 AS tinyint)
+CAST(c30 AS smallint)
+CAST(c30 AS int)
+CAST(c30 AS bigint)
+CAST(c30 AS decimal(10,2))
+CAST(c30 AS numeric(18,6))
+CAST(c30 AS money)
+CAST(c30 AS smallmoney)
+CAST(c30 AS real)
+CAST(c30 AS float)
+CAST(c30 AS date)
+CAST(c30 AS time(7))
+CAST(c30 AS datetime)
+CAST(c30 AS smalldatetime)
+CAST(c30 AS datetime2(7))
+CAST(c30 AS datetimeoffset(7))
+CAST(c30 AS char(10))
+CAST(c30 AS varchar(20))
+CAST(c30 AS varchar(max))
+CAST(c30 AS nchar(10))
+CAST(c30 AS nvarchar(20))
+CAST(c30 AS nvarchar(max))
+CAST(c30 AS text)
+CAST(c30 AS ntext)
+CAST(c30 AS binary(8))
+CAST(c30 AS varbinary(20))
+CAST(c30 AS varbinary(max))
+CAST(c30 AS image)
+CAST(c30 AS uniqueidentifier)
+CAST(c30 AS sql_variant)
+CAST(c30 AS xml)
+ISNULL(c31, NULL)
+ISNULL(NULL, c31)
+ISNULL(c31, 0)
+DATALENGTH(c31)
+REPLICATE(c31, 2)
+ABS(c31)
+SIGN(c31)
+CEILING(c31)
+FLOOR(c31)
+POWER(c31, 2)
+c31 IS NULL
+c31 IS NOT NULL
+c31 IN (1, 2)
+c31 IN ('a', 'b')
+c31 BETWEEN 1 AND 5
+c31 = 1
+c31 = 'a'
+c31 = N'a'
+ISNULL(c31, c0)
+c31 = c0
+c31 <> c0
+c31 < c0
+c31 >= c0
+ISNULL(c31, c1)
+c31 = c1
+c31 <> c1
+c31 < c1
+c31 >= c1
+ISNULL(c31, c2)
+c31 = c2
+c31 <> c2
+c31 < c2
+c31 >= c2
+ISNULL(c31, c3)
+c31 = c3
+c31 <> c3
+c31 < c3
+c31 >= c3
+ISNULL(c31, c4)
+c31 = c4
+c31 <> c4
+c31 < c4
+c31 >= c4
+ISNULL(c31, c5)
+c31 = c5
+c31 <> c5
+c31 < c5
+c31 >= c5
+ISNULL(c31, c6)
+c31 = c6
+c31 <> c6
+c31 < c6
+c31 >= c6
+ISNULL(c31, c7)
+c31 = c7
+c31 <> c7
+c31 < c7
+c31 >= c7
+ISNULL(c31, c8)
+c31 = c8
+c31 <> c8
+c31 < c8
+c31 >= c8
+ISNULL(c31, c9)
+c31 = c9
+c31 <> c9
+c31 < c9
+c31 >= c9
+ISNULL(c31, c10)
+c31 = c10
+c31 <> c10
+c31 < c10
+c31 >= c10
+ISNULL(c31, c11)
+c31 = c11
+c31 <> c11
+c31 < c11
+c31 >= c11
+ISNULL(c31, c12)
+c31 = c12
+c31 <> c12
+c31 < c12
+c31 >= c12
+ISNULL(c31, c13)
+c31 = c13
+c31 <> c13
+c31 < c13
+c31 >= c13
+ISNULL(c31, c14)
+c31 = c14
+c31 <> c14
+c31 < c14
+c31 >= c14
+ISNULL(c31, c15)
+c31 = c15
+c31 <> c15
+c31 < c15
+c31 >= c15
+ISNULL(c31, c16)
+c31 = c16
+c31 <> c16
+c31 < c16
+c31 >= c16
+ISNULL(c31, c17)
+c31 = c17
+c31 <> c17
+c31 < c17
+c31 >= c17
+ISNULL(c31, c18)
+c31 = c18
+c31 <> c18
+c31 < c18
+c31 >= c18
+ISNULL(c31, c20)
+c31 = c20
+c31 <> c20
+c31 < c20
+c31 >= c20
+ISNULL(c31, c21)
+c31 = c21
+c31 <> c21
+c31 < c21
+c31 >= c21
+ISNULL(c31, c25)
+c31 = c25
+c31 <> c25
+c31 < c25
+c31 >= c25
+ISNULL(c31, c26)
+c31 = c26
+c31 <> c26
+c31 < c26
+c31 >= c26
+ISNULL(c31, c30)
+c31 = c30
+c31 <> c30
+c31 < c30
+c31 >= c30
+ISNULL(c31, c31)
+c31 = c31
+c31 <> c31
+c31 < c31
+c31 >= c31
+CAST(c31 AS bit)
+CAST(c31 AS tinyint)
+CAST(c31 AS smallint)
+CAST(c31 AS int)
+CAST(c31 AS bigint)
+CAST(c31 AS decimal(10,2))
+CAST(c31 AS numeric(18,6))
+CAST(c31 AS money)
+CAST(c31 AS smallmoney)
+CAST(c31 AS real)
+CAST(c31 AS float)
+CAST(c31 AS date)
+CAST(c31 AS time(7))
+CAST(c31 AS datetime)
+CAST(c31 AS smalldatetime)
+CAST(c31 AS datetime2(7))
+CAST(c31 AS datetimeoffset(7))
+CAST(c31 AS char(10))
+CAST(c31 AS varchar(20))
+CAST(c31 AS varchar(max))
+CAST(c31 AS nchar(10))
+CAST(c31 AS nvarchar(20))
+CAST(c31 AS nvarchar(max))
+CAST(c31 AS text)
+CAST(c31 AS ntext)
+CAST(c31 AS binary(8))
+CAST(c31 AS varbinary(20))
+CAST(c31 AS varbinary(max))
+CAST(c31 AS image)
+CAST(c31 AS uniqueidentifier)
+CAST(c31 AS sql_variant)
+CAST(c31 AS xml)
+ISNULL(c32, NULL)
+ISNULL(NULL, c32)
+DATALENGTH(c32)
+REPLICATE(c32, 2)
+ABS(c32)
+SIGN(c32)
+CEILING(c32)
+FLOOR(c32)
+POWER(c32, 2)
+c32 IS NULL
+c32 IS NOT NULL
+ISNULL(c32, c17)
+ISNULL(c32, c18)
+ISNULL(c32, c19)
+ISNULL(c32, c20)
+ISNULL(c32, c21)
+ISNULL(c32, c22)
+ISNULL(c32, c23)
+ISNULL(c32, c24)
+ISNULL(c32, c25)
+ISNULL(c32, c26)
+ISNULL(c32, c27)
+ISNULL(c32, c32)
+c32 = c32
+c32 <> c32
+c32 < c32
+c32 >= c32
+CAST(c32 AS bit)
+CAST(c32 AS tinyint)
+CAST(c32 AS smallint)
+CAST(c32 AS int)
+CAST(c32 AS bigint)
+CAST(c32 AS decimal(10,2))
+CAST(c32 AS numeric(18,6))
+CAST(c32 AS money)
+CAST(c32 AS smallmoney)
+CAST(c32 AS real)
+CAST(c32 AS float)
+CAST(c32 AS date)
+CAST(c32 AS time(7))
+CAST(c32 AS datetime)
+CAST(c32 AS smalldatetime)
+CAST(c32 AS datetime2(7))
+CAST(c32 AS datetimeoffset(7))
+CAST(c32 AS char(10))
+CAST(c32 AS varchar(20))
+CAST(c32 AS varchar(max))
+CAST(c32 AS nchar(10))
+CAST(c32 AS nvarchar(20))
+CAST(c32 AS nvarchar(max))
+CAST(c32 AS text)
+CAST(c32 AS ntext)
+CAST(c32 AS binary(8))
+CAST(c32 AS varbinary(20))
+CAST(c32 AS varbinary(max))
+CAST(c32 AS image)
+CAST(c32 AS uniqueidentifier)
+CAST(c32 AS sql_variant)
+CAST(c32 AS xml)
+1
+1.50
+1e0
+$1
+'a'
+N'a'
+0x01
+NULL
+1 + 2
+'a' + 'b'
+'a' + N'b'
+-5
+-1.5
+GETDATE()
+SYSDATETIME()
+NEWID()
+PI()

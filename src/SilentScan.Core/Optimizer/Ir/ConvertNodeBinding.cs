@@ -22,6 +22,18 @@ public abstract class ColumnValueReference : ValueReference
     public abstract bool DescribesColumn();
 }
 
+public sealed class ScannedColumnValueReference : ColumnValueReference
+{
+    public ScannedColumnValueReference(string name, int collationWord)
+        : base(name, collationWord)
+    {
+    }
+
+    public override int ColumnId() => throw new NotSupportedException("column number of a scanned column");
+
+    public override bool DescribesColumn() => false;
+}
+
 public readonly record struct ConvertRequest(object Arena, TypeInfo Target, BoundExpression Child, byte Coercibility, uint Flags, int Style, ValueReference? Column);
 
 public interface IConvertBindEnvironment : ILineContextSource

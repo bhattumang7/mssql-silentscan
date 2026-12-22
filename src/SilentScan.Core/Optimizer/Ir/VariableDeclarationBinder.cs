@@ -114,8 +114,6 @@ public abstract class VariableDeclarationBinder
 
     private const int Utf8CodePage = 0xfde9;
 
-    private const int ConstantClassNo = 0x62;
-
     private const int TempDatabaseId = 2;
 
     private const uint SystemNameTypeId = 0x100;
@@ -506,14 +504,14 @@ public abstract class VariableDeclarationBinder
 
     private bool AcceptDefault(DeclaredVariable parameter)
     {
-        if (IsNativeModule && DefaultClassNo(parameter) != ConstantClassNo)
+        if (IsNativeModule && DefaultClassNo(parameter) != ScalarClassNo.Constant)
         {
             RaiseUnsupportedNative(NativeDefaultFeature);
             return false;
         }
 
         var bound = BindDefault(parameter);
-        if (IsNativeModule && !IsInlineFunction && bound.ClassNo != ConstantClassNo && !HeldStringLength.IsUnlimitedStringOrBinary(bound.Type))
+        if (IsNativeModule && !IsInlineFunction && bound.ClassNo != ScalarClassNo.Constant && !HeldStringLength.IsUnlimitedStringOrBinary(bound.Type))
         {
             Raise(NativeDefaultNotConstant);
             return false;

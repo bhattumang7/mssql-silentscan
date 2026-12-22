@@ -1,0 +1,261 @@
+using System.Globalization;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
+
+namespace SilentScan.Core.Optimizer.Algebrizer;
+
+public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession session, ScalarDerivation derivation)
+{
+    private const byte NullTag = 0xff;
+
+    private const byte CoercibleLabel = 1;
+
+    private const byte ImplicitLabel = 2;
+
+    private const byte ExplicitLabel = 4;
+
+    private const byte UntypedCode = 0x1f;
+
+    private const byte NotNullFlag = 1;
+
+    public BoundExpression Build(ScalarOp op)
+    {
+        ArgumentNullException.ThrowIfNull(op);
+        return op switch
+        {
+            ScaColRef column => BuildColumn(column.ColRef),
+            ScaConst constant => BuildConstant(constant),
+            ScaParam parameter => BuildParameter(parameter),
+            ScaConvert convert => BuildConvert(convert),
+            ScaComp comparison => BuildComparison(comparison),
+            ScaIsNull isNull => BuildNullTest(isNull),
+            ScaLogical logical => Node(new BoundLogical(derivation.Arena, LogicalKind(logical.Operator)), [.. logical.Children]),
+            ScaArithmetic arithmetic => Node(new ArithmeticOperator(derivation.Arena, OperationOf(arithmetic.Operator), BoundOperator.EmptyType, 0), arithmetic.Left, arithmetic.Right),
+            ScaIntrinsic function => BuildIntrinsic(function),
+            ScaCase choice => BuildCase(choice),
+            ScaAggFunc aggregate => Underived(ScalarClassNo.Aggregate, $"rule selection of aggregate {aggregate.AggregateName.ToUpperInvariant()}", aggregate.Argument is null ? [] : [aggregate.Argument]),
+            ScaCollate collate => Node(new BoundCollate(derivation.Arena, collate.CollationName), collate.Child),
+            ScaInList list => BuildInList(list),
+            ScaLike like => BuildLike(like),
+            ScaBetween between => BuildBetween(between),
+            ScaSubquery subquery => BuildSubquery(subquery),
+            ScaUnsupported unsupported => throw new NotSupportedException($"{nameof(ScaUnsupported)}: {unsupported.Reason}"),
+            _ => throw new NotSupportedException(op.GetType().Name),
+        };
+    }
+
+    private BoundExpression Node(BoundOperator op, params ScalarOp[] children) => new(op, [.. children.Select(Build)]);
+
+    private BoundExpression Underived(int classNo, string missing, ScalarOp[] children) =>
+        Node(new BoundUnderivedOperator(derivation.Arena, classNo, missing), children);
+
+    private BoundExpression BuildNullTest(ScaIsNull test)
+    {
+        var kind = test.IsNotNull ? OperatorTypeCallbacks.NullTestNegatedKind : OperatorTypeCallbacks.NullTestKind;
+        return new BoundExpression(new BoundComparison(derivation.Arena, kind), Build(test.Child), UntypedNull());
+    }
+
+    private BoundExpression UntypedNull() =>
+        new(new BoundConstant(derivation.Arena, TypeInfoConstruction.Init(UntypedCode), new RuleConstant(false, true, 0, NullTag), CoercibleLabel));
+
+    private static int LogicalKind(LogicalBoolOp op) => op switch
+    {
+        LogicalBoolOp.And => BoundLogical.AndKind,
+        LogicalBoolOp.Or => BoundLogical.OrKind,
+        _ => BoundLogical.NotKind,
+    };
+
+    private static int OperationOf(string name) => name switch
+    {
+        "Add" => 0,
+        "Subtract" => 1,
+        "Multiply" => 2,
+        "Divide" => 3,
+        "Modulo" => 4,
+        "BitwiseAnd" => 7,
+        "BitwiseOr" => 8,
+        "BitwiseXor" => 9,
+        _ => throw new NotSupportedException($"{nameof(ScaArithmetic)} operator {name}"),
+    };
+
+    private string CollationNameOf(SqlType type)
+    {
+        var name = type.Collation?.Name ?? session.Collations.DatabaseCollationName;
+        return !type.IsStringFamily || CollationWords.TryGet(name, out _)
+            ? name
+            : throw new NotSupportedException($"collation word of {name}");
+    }
+
+    private TypeInfo TypeOf(SqlType? type, bool nullable, string subject)
+    {
+        if (type is null)
+        {
+            throw new NotSupportedException($"type of {subject}");
+        }
+
+        return SqlTypeInfo.ToOperandType(type, CollationNameOf(type), nullable)
+            ?? throw new NotSupportedException($"operand of category {type.Category}");
+    }
+
+    private BoundExpression Identifier(TypeInfo type, byte coercibility, ValueReference value) =>
+        new(new IdentifierOperator(derivation.Arena, type, 0, value) { Coercibility = coercibility });
+
+    private BoundExpression Computed(TypeInfo type, byte coercibility) =>
+        Identifier(type, coercibility, new ComputedValueReference(string.Empty, type.CollationWord, false));
+
+    private static byte LabelOf(SqlType? type, byte fallback) =>
+        type?.Collation?.Source == CollationSource.ExplicitCollateClause ? ExplicitLabel : fallback;
+
+    private BoundExpression BuildColumn(ColRefId id)
+    {
+        var column = colRefs.Get(id);
+        var type = TypeOf(column.Type, column.IsNullable, "a column");
+        return Identifier(type, LabelOf(column.Type, ImplicitLabel), new ScannedColumnValueReference(column.BaseColumnName ?? column.DebugName, type.CollationWord));
+    }
+
+    private BoundExpression BuildConstant(ScaConst constant)
+    {
+        if (constant.IsNull)
+        {
+            var untyped = constant.Type is null
+                ? TypeInfoConstruction.Init(UntypedCode)
+                : TypeOf(constant.Type, true, "a constant");
+            return new BoundExpression(new BoundConstant(derivation.Arena, untyped, new RuleConstant(false, true, 0, NullTag), CoercibleLabel));
+        }
+
+        var type = TypeOf(constant.Type, false, constant.Type is null ? $"the keyword argument {constant.Value}" : "a constant");
+        if (constant.Value is decimal)
+        {
+            type = type with { Xvt = TdsTypeCode.Numeric };
+        }
+
+        var text = Convert.ToString(constant.Value, CultureInfo.InvariantCulture);
+        var number = constant.Value is long whole and >= int.MinValue and <= int.MaxValue ? (int)whole : constant.Value as int? ?? 0;
+        var bytes = constant.Value is string held ? held.Length * (constant.Type!.IsUnicodeString ? 2 : 1) : 0;
+        var value = new RuleConstant(false, false, number, constant.VariantTag, text, bytes);
+        return new BoundExpression(new BoundConstant(derivation.Arena, type, value, LabelOf(constant.Type, CoercibleLabel)));
+    }
+
+    private BoundExpression BuildParameter(ScaParam parameter)
+    {
+        var declared = parameter.Type ?? (colRefs.VariableTypes.TryGetValue(parameter.Name, out var found) ? found : null);
+        var type = TypeOf(declared, true, "an undeclared variable");
+        return Identifier(type, CoercibleLabel, new VariableValueReference(parameter.Name, type.CollationWord) { DeclaredType = type });
+    }
+
+    private BoundExpression BuildConvert(ScaConvert convert)
+    {
+        var declared = convert.TargetType;
+        var target = SqlTypeInfo.ToOperandType(declared, CollationNameOf(declared), true)
+            ?? throw new NotSupportedException($"conversion target of category {declared.Category}");
+        return Node(new BoundConvert(derivation.Arena, target, 0, 0, 0), convert.Child);
+    }
+
+    private BoundExpression BuildComparison(ScaComp comparison)
+    {
+        if (comparison.IsNullSafe)
+        {
+            throw new NotSupportedException($"{nameof(ScaComp)} IS DISTINCT FROM");
+        }
+
+        var kind = comparison.Operator switch
+        {
+            ComparisonOperator.Equal => OperatorTypeCallbacks.EqualKind,
+            ComparisonOperator.NotEqual => OperatorTypeCallbacks.NotEqualKind,
+            ComparisonOperator.LessThan => BoundComparison.LessKind,
+            ComparisonOperator.LessThanOrEqual => BoundComparison.LessOrEqualKind,
+            ComparisonOperator.GreaterThan => BoundComparison.GreaterKind,
+            ComparisonOperator.GreaterThanOrEqual => BoundComparison.GreaterOrEqualKind,
+            _ => throw new NotSupportedException($"{nameof(ScaComp)} operator {comparison.Operator}"),
+        };
+        return Node(new BoundComparison(derivation.Arena, kind), comparison.Left, comparison.Right);
+    }
+
+    private BoundExpression BuildIntrinsic(ScaIntrinsic function)
+    {
+        var name = function.FunctionName.ToUpperInvariant();
+        ScalarOp[] arguments = [.. function.Arguments];
+        if (name is "COALESCE" or "IIF" or "NULLIF")
+        {
+            return Underived(ScalarClassNo.Case, $"CASE result type derivation ({name})", arguments);
+        }
+
+        var declared = function.ExplicitReturnType;
+        if (declared is null && session.Catalog.Scanned is { } catalog && catalog.TryGetScalarFunctionReturnType(function.FunctionName, out var returned))
+        {
+            declared = returned;
+        }
+
+        if (declared is not null)
+        {
+            var type = TypeOf(declared, true, function.FunctionName);
+            return Computed(type, ImplicitLabel);
+        }
+
+        return BuiltinRuleTable.Find(name, arguments.Length) is { } entry
+            ? Node(new BoundIntrinsic(derivation.Arena, entry), arguments)
+            : throw new NotSupportedException($"{nameof(ScaIntrinsic)} {name}");
+    }
+
+    private BoundExpression BuildCase(ScaCase choice)
+    {
+        var children = choice.Branches.SelectMany(branch => new[] { branch.When, branch.Then });
+        return Underived(ScalarClassNo.Case, "CASE result type derivation", choice.Else is null ? [.. children] : [.. children, choice.Else]);
+    }
+
+    private BoundExpression BuildInList(ScaInList list)
+    {
+        BoundExpression[] tests = [.. list.Values.Select(value => BuildComparison(new ScaComp(ComparisonOperator.Equal, list.Column, value)))];
+        var any = tests.Length == 1 ? tests[0] : new BoundExpression(new BoundLogical(derivation.Arena, BoundLogical.OrKind), tests);
+        return Negated(any, list.IsNot);
+    }
+
+    private BoundExpression BuildBetween(ScaBetween between)
+    {
+        var low = BuildComparison(new ScaComp(ComparisonOperator.GreaterThanOrEqual, between.Column, between.Low));
+        var high = BuildComparison(new ScaComp(ComparisonOperator.LessThanOrEqual, between.Column, between.High));
+        return Negated(new BoundExpression(new BoundLogical(derivation.Arena, BoundLogical.AndKind), low, high), between.IsNot);
+    }
+
+    private BoundExpression BuildLike(ScaLike like)
+    {
+        var escape = like.Escape is null ? UntypedNull() : Build(like.Escape);
+        var entry = BuiltinRuleTable.Find("like", 2) ?? throw new NotSupportedException($"{nameof(ScaLike)}");
+        return Negated(new BoundExpression(new BoundIntrinsic(derivation.Arena, entry), Build(like.Column), Build(like.Pattern), escape), like.IsNot);
+    }
+
+    private BoundExpression Negated(BoundExpression test, bool negated) =>
+        negated ? new BoundExpression(new BoundLogical(derivation.Arena, BoundLogical.NotKind), test) : test;
+
+    private BoundExpression BuildSubquery(ScaSubquery subquery)
+    {
+        if (subquery.Kind is SubqueryKind.Exists or SubqueryKind.NotExists)
+        {
+            var exists = TypeInfoConstruction.Init(TdsTypeCode.Bit) with { Flags = NotNullFlag };
+            return Computed(exists, CoercibleLabel);
+        }
+
+        var output = OutputOf(subquery.Subquery);
+        if (subquery.Kind == SubqueryKind.Scalar)
+        {
+            var column = colRefs.Get(output);
+            var type = TypeOf(column.Type, true, "a subquery column");
+            return Computed(type, LabelOf(column.Type, ImplicitLabel));
+        }
+
+        var test = BuildComparison(new ScaComp(ComparisonOperator.Equal, subquery.LeftExpr!, new ScaColRef(output)));
+        return Negated(test, subquery.Kind == SubqueryKind.NotIn);
+    }
+
+    private static ColRefId OutputOf(RelOp op) => op switch
+    {
+        RelGet { OutputCols.Count: 1 } get => get.OutputCols[0],
+        RelProject { OutputCols.Count: 1 } project => project.OutputCols[0],
+        RelGroupBy { OutputCols.Count: 1 } group => group.OutputCols[0],
+        RelSelect select => OutputOf(select.Child),
+        RelSort sort => OutputOf(sort.Child),
+        RelTop top => OutputOf(top.Child),
+        _ => throw new NotSupportedException($"{nameof(ScaSubquery)} output column"),
+    };
+}

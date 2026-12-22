@@ -22,8 +22,6 @@ public static class OperatorTypeCallbacks
 
     public const int XmlExemptIntrinsic = 0x11c;
 
-    private const int IntrinsicClass = 0x58;
-
     private const int MaxPrecision = 0x26;
 
     private const byte NotNullBit = 1;
@@ -47,7 +45,7 @@ public static class OperatorTypeCallbacks
 
     public static OperatorCallbackResult XmlComparison(int operatorClass, int intrinsicId, int operatorKind, bool raise)
     {
-        if (operatorClass == IntrinsicClass && intrinsicId == XmlExemptIntrinsic)
+        if (operatorClass == ScalarClassNo.Intrinsic && intrinsicId == XmlExemptIntrinsic)
         {
             return new OperatorCallbackResult(true, 0);
         }

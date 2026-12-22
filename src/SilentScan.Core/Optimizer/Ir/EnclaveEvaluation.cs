@@ -10,16 +10,6 @@ public static class EnclaveEvaluation
 {
     public const int PairwiseIntrinsic = 0x1ad;
 
-    private const int ConvertClass = 0x60;
-
-    private const int ComparisonClass = 0x64;
-
-    private const int TupleComparisonClass = 0x70;
-
-    private const int IntrinsicClass = 0x58;
-
-    private const int ArithmeticClass = 0x57;
-
     private const int ModuloCode = 6;
 
     private const int DeterministicKind = 2;
@@ -38,18 +28,18 @@ public static class EnclaveEvaluation
         Func<int, int> codePageOfCollation)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        if (expression.ClassNo == ConvertClass
+        if (expression.ClassNo == BoundClassCode.Convert
             && EncryptionTypeChange.Check(expression.Operands[0].Type, expression.ResultType, codePageOfCollation, out _))
         {
             return true;
         }
 
-        if (expression.ClassNo == ComparisonClass || replacement is not null)
+        if (expression.ClassNo == ScalarClassNo.Comparison || replacement is not null)
         {
             return RequiredForComparison(expression, allowMarked, ignoreEnclaveBit, replacement);
         }
 
-        if (expression.ClassNo == TupleComparisonClass)
+        if (expression.ClassNo == ScalarClassNo.TupleComparison)
         {
             for (var index = 0; index < expression.Operands.Count; index += 2)
             {
@@ -62,7 +52,7 @@ public static class EnclaveEvaluation
             return false;
         }
 
-        if (expression.ClassNo == IntrinsicClass && expression.Operands.Count >= 2)
+        if (expression.ClassNo == ScalarClassNo.Intrinsic && expression.Operands.Count >= 2)
         {
             var first = expression.Operands[0].Type;
             if (expression.IntrinsicId == PairwiseIntrinsic)
@@ -76,7 +66,7 @@ public static class EnclaveEvaluation
             }
         }
 
-        return expression.ClassNo == ArithmeticClass && expression.Kind == ModuloCode && CompareRequired(expression.Operands[0].Type);
+        return expression.ClassNo == ScalarClassNo.Arithmetic && expression.Kind == ModuloCode && CompareRequired(expression.Operands[0].Type);
     }
 
     public static bool CompareRequired(TypeInfo type) =>

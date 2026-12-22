@@ -8,8 +8,10 @@ public sealed partial class BindCatalog
 
     public ICatalogAccess? Access { get; init; }
 
+    public DatabaseCatalog? Scanned { get; init; }
+
     public static BindCatalog From(DatabaseCatalog? catalog) =>
-        new() { Access = catalog is null ? null : new ScannedCatalogAccess(catalog) };
+        new() { Access = catalog is null ? null : new ScannedCatalogAccess(catalog), Scanned = catalog };
 
     public static bool AreUdtsEquivalent(TypeInfo source, TypeInfo target) => false;
 

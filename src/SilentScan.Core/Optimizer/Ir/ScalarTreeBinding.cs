@@ -13,21 +13,8 @@ public sealed class ScalarBindScope
     public bool AggregateScopeFlag { get; set; }
 }
 
-public abstract class ScalarTreeBinding<TExpression>
-    where TExpression : class
+public abstract class ScalarTreeBinding
 {
-    private const int ConditionalClass = 0x82;
-
-    private const int IntrinsicClass = 0x58;
-
-    private const int AggregateClass = 0x5a;
-
-    private const int GraphColumnClass = 0x87;
-
-    private const int ConstantClass = 0x62;
-
-    private const int IdentifierClass = 0x63;
-
     private const int ConditionalIntrinsic = 0x24;
 
     private const int ParameterSequenceIntrinsic = 0x1ad;
@@ -38,57 +25,49 @@ public abstract class ScalarTreeBinding<TExpression>
 
     public bool QueryHasUdtValue { get; private set; }
 
-    protected abstract TExpression PrepareBind(TExpression expression, ScalarBindScope scope);
+    protected abstract BoundExpression PrepareBind(BoundExpression expression, ScalarBindScope scope);
 
-    protected abstract int ClassOf(TExpression expression);
+    protected abstract BoundExpression BindChild(BoundExpression expression, int index, BoundExpression child, ScalarBindScope scope);
 
-    protected abstract int IntrinsicOf(TExpression expression);
+    protected abstract bool ChildNeedsXmlFinalize(BoundExpression expression, int index, BoundExpression child);
 
-    protected abstract byte TypeCodeOf(TExpression expression);
+    protected abstract BoundExpression FinalizeXml(BoundExpression child, ScalarBindScope scope);
 
-    protected abstract IList<TExpression?> ChildrenOf(TExpression expression);
-
-    protected abstract TExpression BindChild(TExpression expression, int index, TExpression child, ScalarBindScope scope);
-
-    protected abstract bool ChildNeedsXmlFinalize(TExpression expression, int index, TExpression child);
-
-    protected abstract TExpression FinalizeXml(TExpression child, ScalarBindScope scope);
-
-    protected abstract object? SimpleColumnOf(TExpression child);
+    protected abstract object? SimpleColumnOf(BoundExpression child);
 
     protected abstract int SequenceKindOf(object column);
 
-    protected abstract TExpression GraphInternalColumn(object column);
+    protected abstract BoundExpression GraphInternalColumn(object column);
 
     protected abstract void MarkSequenceColumn(object column, bool parameterSequence);
 
-    protected abstract void BindSelf(TExpression expression, ScalarBindScope scope);
+    protected abstract void BindSelf(BoundExpression expression, ScalarBindScope scope);
 
     protected abstract bool HasErrors();
 
-    protected abstract void DeriveType(TExpression expression, ScalarBindScope scope, bool raise);
+    protected abstract void DeriveType(BoundExpression expression, ScalarBindScope scope, bool raise);
 
-    protected abstract TExpression CompleteBind(TExpression expression, ScalarBindScope scope);
+    protected abstract BoundExpression CompleteBind(BoundExpression expression, ScalarBindScope scope);
 
-    protected abstract TExpression NullExpression();
+    protected abstract BoundExpression NullExpression();
 
-    protected abstract TExpression? LookupGroupingColumn(object groupingScope, TExpression expression);
+    protected abstract BoundExpression? LookupGroupingColumn(object groupingScope, BoundExpression expression);
 
     protected abstract bool InTypeDeduction();
 
-    protected abstract TExpression Fold(TExpression expression);
+    protected abstract BoundExpression Fold(BoundExpression expression);
 
-    protected abstract void PostBind(TExpression expression, ScalarBindScope scope);
+    protected abstract void PostBind(BoundExpression expression, ScalarBindScope scope);
 
-    public TExpression Bind(TExpression expression, ScalarBindScope scope)
+    public BoundExpression Bind(BoundExpression expression, ScalarBindScope scope)
     {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(scope);
         var bound = PrepareBind(expression, scope);
         var node = bound;
         var previouslyConditional = scope.InConditionalExpression;
-        var nodeClass = ClassOf(node);
-        if (nodeClass == ConditionalClass || (nodeClass == IntrinsicClass && IntrinsicOf(node) == ConditionalIntrinsic))
+        var nodeClass = node.Operator.ClassNo;
+        if (nodeClass == ScalarClassNo.Case || (nodeClass == ScalarClassNo.Intrinsic && node.Operator.IntrinsicId == ConditionalIntrinsic))
         {
             scope.InConditionalExpression = true;
         }
@@ -103,9 +82,9 @@ public abstract class ScalarTreeBinding<TExpression>
         }
     }
 
-    private TExpression BindPrepared(TExpression bound, TExpression node, ScalarBindScope scope)
+    private BoundExpression BindPrepared(BoundExpression bound, BoundExpression node, ScalarBindScope scope)
     {
-        if (ClassOf(node) == AggregateClass)
+        if (node.Operator.ClassNo == ScalarClassNo.Aggregate)
         {
             scope.AggregateScope = null;
             scope.AggregateScopeFlag = false;
@@ -113,8 +92,8 @@ public abstract class ScalarTreeBinding<TExpression>
 
         object? grouping = null;
         var conflict = false;
-        var children = ChildrenOf(bound);
-        for (var index = 0; index < children.Count; index++)
+        var children = bound.Children;
+        for (var index = 0; index < children.Length; index++)
         {
             BindOneChild(bound, node, children, index, scope, ref grouping, ref conflict);
         }
@@ -122,7 +101,7 @@ public abstract class ScalarTreeBinding<TExpression>
         scope.GroupingScope = null;
         scope.GroupingScopeConflict = false;
         BindSelf(node, scope);
-        if (ChildrenOf(bound).Count == 0)
+        if (bound.Children.Length == 0)
         {
             grouping = scope.GroupingScope;
             conflict = scope.GroupingScopeConflict;
@@ -158,12 +137,12 @@ public abstract class ScalarTreeBinding<TExpression>
 
         if (!HasErrors())
         {
-            if (TypeCodeOf(node) == UntypedCode && ClassOf(node) is not (ConstantClass or IdentifierClass))
+            if (node.Operator.Type.Xvt == UntypedCode && node.Operator.ClassNo is not (ScalarClassNo.Constant or ScalarClassNo.Identifier))
             {
                 return NullExpression();
             }
 
-            if (TypeCodeOf(node) == TdsTypeCode.UserDefined)
+            if (node.Operator.Type.Xvt == TdsTypeCode.UserDefined)
             {
                 QueryHasUdtValue = true;
             }
@@ -189,9 +168,9 @@ public abstract class ScalarTreeBinding<TExpression>
     }
 
     private void BindOneChild(
-        TExpression bound,
-        TExpression node,
-        IList<TExpression?> children,
+        BoundExpression bound,
+        BoundExpression node,
+        BoundExpression?[] children,
         int index,
         ScalarBindScope scope,
         ref object? grouping,
@@ -209,7 +188,7 @@ public abstract class ScalarTreeBinding<TExpression>
         }
 
         var column = SimpleColumnOf(result);
-        if (ClassOf(node) == GraphColumnClass && column is not null && SequenceKindOf(column) == GraphSequenceKind)
+        if (node.Operator.ClassNo == ScalarClassNo.GraphColumn && column is not null && SequenceKindOf(column) == GraphSequenceKind)
         {
             children[index] = GraphInternalColumn(column);
         }
@@ -220,7 +199,7 @@ public abstract class ScalarTreeBinding<TExpression>
 
         if (column is not null)
         {
-            var parameterSequence = ClassOf(bound) == IntrinsicClass && IntrinsicOf(bound) == ParameterSequenceIntrinsic;
+            var parameterSequence = bound.Operator.ClassNo == ScalarClassNo.Intrinsic && bound.Operator.IntrinsicId == ParameterSequenceIntrinsic;
             MarkSequenceColumn(column, parameterSequence);
         }
 

@@ -6,7 +6,7 @@ public sealed class PredicateConjunctsTests
 {
     private sealed record Logical(int LogicalKind) : ScalarOp, ILogicalOperator
     {
-        public override int ClassNo => PredicateConjuncts.LogicalClassNo;
+        public override int ClassNo => ScalarClassNo.Logical;
     }
 
     private sealed record Constant(byte ConstantTypeCode, byte ConstantState, byte ConstantByte) : ScalarOp, IConstantOperator
@@ -16,7 +16,7 @@ public sealed class PredicateConjunctsTests
 
     private sealed record Comparison(int ComparisonCode) : ScalarOp, IComparisonOperatorNode
     {
-        public override int ClassNo => PredicateConjuncts.ComparisonClassNo;
+        public override int ClassNo => ScalarClassNo.Comparison;
     }
 
     private sealed record Column(ColRefId? Id) : ScalarOp, IColumnOperator

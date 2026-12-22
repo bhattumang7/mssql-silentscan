@@ -12,14 +12,12 @@ file SilentScan.Core/Optimizer/Engine/Migration/EnginePrecisionLossBridge.cs
 file SilentScan.Core/Optimizer/Engine/Migration/ModuleUpgradeScanner.cs
 file SilentScan.Core/Optimizer/Ir/ArithmeticOperatorNames.cs
 file SilentScan.Core/Optimizer/Ir/ByteStringHash.cs
-file SilentScan.Core/Optimizer/Ir/CastCollationDerivation.cs
 file SilentScan.Core/Optimizer/Ir/ClientEncryptedParameter.cs
 file SilentScan.Core/Optimizer/Ir/CollationWordFlags.cs
 file SilentScan.Core/Optimizer/Ir/ColumnPropertyPropagation.cs
 file SilentScan.Core/Optimizer/Ir/CompatibilityLevelSource.cs
 file SilentScan.Core/Optimizer/Ir/CompileErrorDeferral.cs
 file SilentScan.Core/Optimizer/Ir/CompileErrorHandlers.cs
-file SilentScan.Core/Optimizer/Ir/ConstantVariantTag.cs
 file SilentScan.Core/Optimizer/Ir/ConversionDescriptor.cs
 file SilentScan.Core/Optimizer/Ir/ConversionShowplan.cs
 file SilentScan.Core/Optimizer/Ir/ConvertEncryptionDeduction.cs
@@ -49,9 +47,6 @@ file SilentScan.Core/Optimizer/Ir/ModuleEncryptionDeduction.cs
 file SilentScan.Core/Optimizer/Ir/MultiPartSetTarget.cs
 file SilentScan.Core/Optimizer/Ir/NotificationRewrite.cs
 file SilentScan.Core/Optimizer/Ir/ObjectDrop.cs
-file SilentScan.Core/Optimizer/Ir/OperatorRuleData.cs
-file SilentScan.Core/Optimizer/Ir/OperatorRuleDerivation.cs
-file SilentScan.Core/Optimizer/Ir/OperatorTypeCallbacks.cs
 file SilentScan.Core/Optimizer/Ir/ParameterEncryptionMapBuilder.cs
 file SilentScan.Core/Optimizer/Ir/ParsedObjectName.cs
 file SilentScan.Core/Optimizer/Ir/PredicateConjuncts.cs
@@ -64,7 +59,6 @@ file SilentScan.Core/Optimizer/Ir/RewindRestriction.cs
 file SilentScan.Core/Optimizer/Ir/RowSecurityBinder.cs
 file SilentScan.Core/Optimizer/Ir/RowsetClassification.cs
 file SilentScan.Core/Optimizer/Ir/ScalarTreeBinding.cs
-file SilentScan.Core/Optimizer/Ir/ScalarTreeTypeDerivation.cs
 file SilentScan.Core/Optimizer/Ir/ServerFeatureGates.cs
 file SilentScan.Core/Optimizer/Ir/SizedTypeConstruction.cs
 file SilentScan.Core/Optimizer/Ir/SpatialFeatureSwitch.cs
@@ -93,12 +87,9 @@ file SilentScan.Core/Rules/SargShapeMatrix.cs
 file SilentScan.Core/Rules/SetOptionMatrix.cs
 type ClientEncryptedParameterReader
 type ColumnLookupSession
-type ColumnValueReference
 type CompileErrorHandlers
 type ComputedTableNameSpace
-type ConstantOperator
 type ConversionShowplan
-type ConvertOperator
 type CopyNameSpace
 type DatabaseTableNameSpace
 type DerivedGroupProperties
@@ -143,7 +134,6 @@ type IndexDdlHost
 type LevelObject
 type NotificationRewrite
 type ObjectDropHost
-type OperatorRuleDerivation
 type ProjectAssembly
 type ProjectElementOperator
 type ProjectReduction
@@ -152,7 +142,6 @@ type PseudoTableNameSpace
 type RowSecurityBinder
 type ScalarTreeBinder
 type ScalarTreeBinding
-type ScalarTreeNode
 type SelectQueryOperatorNameSpace
 type SystemProcedureFilter
 type TableMetadata

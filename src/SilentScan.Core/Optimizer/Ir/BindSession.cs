@@ -47,6 +47,8 @@ public sealed partial class BindSession :
 
     public ulong AvailableStackBytes => Settings.AvailableStackBytes;
 
+    public bool QueryRestrictsEncryptedTargets => Settings.QueryRestrictsEncryptedTargets;
+
     public int DefaultCollationWord => Collations.DatabaseDefaultCollation;
 
     public bool ExecutionLevelIsNativelyCompiled => Settings.NativelyCompiledModule;
@@ -110,6 +112,11 @@ public sealed partial class BindSession :
     public void SetSessionTrace(uint flag) => Settings.SessionTraceFlags.Add(checked((int)flag));
 
     public void ClearSessionTrace(uint flag) => Settings.SessionTraceFlags.Remove(checked((int)flag));
+
+    public ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber) =>
+        new BoundConvert(arena, target, flags, style, lineNumber) { Inserted = true };
+
+    public bool NeedsConversion(TypeInfo source, TypeInfo target, bool ansiPadding) => ConversionNeed.Needed(source, target, ansiPadding, 0, this);
 
     private static NotSupportedException Unsupported(string name) => new($"{name} is not supplied by the tool.");
 }

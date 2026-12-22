@@ -26,10 +26,6 @@ public interface IColumnOperator
 
 public static class PredicateConjuncts
 {
-    public const int LogicalClassNo = 0x59;
-
-    public const int ComparisonClassNo = 0x64;
-
     private const int ConjunctionKind = 0;
 
     private const byte BitTypeCode = 0x68;
@@ -47,7 +43,7 @@ public static class PredicateConjuncts
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(output);
 
-        if (expr.Operator.ClassNo == LogicalClassNo && ((ILogicalOperator)expr.Operator).LogicalKind == ConjunctionKind)
+        if (expr.Operator.ClassNo == ScalarClassNo.Logical && ((ILogicalOperator)expr.Operator).LogicalKind == ConjunctionKind)
         {
             foreach (var child in expr.Children)
             {
@@ -69,7 +65,7 @@ public static class PredicateConjuncts
     {
         ArgumentNullException.ThrowIfNull(expr);
 
-        return expr.Operator.ClassNo == ComparisonClassNo
+        return expr.Operator.ClassNo == ScalarClassNo.Comparison
             && ((IComparisonOperatorNode)expr.Operator).ComparisonCode is EqualCode or NullSafeEqualCode;
     }
 

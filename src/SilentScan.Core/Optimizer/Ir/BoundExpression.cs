@@ -55,6 +55,10 @@ public abstract class BoundOperator
 
     public abstract int ClassNo { get; }
 
+    public virtual int IntrinsicId => 0;
+
+    public bool TypeDerived { get; set; }
+
     public object Arena { get; }
 
     public TypeInfo Type { get; private set; }
@@ -91,4 +95,6 @@ public abstract class BoundOperator
     public abstract BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment);
 
     public abstract void AfterCopy(BoundExpression node);
+
+    public virtual bool DeriveType(BoundExpression node, ScalarDerivation derivation, bool raise) => true;
 }

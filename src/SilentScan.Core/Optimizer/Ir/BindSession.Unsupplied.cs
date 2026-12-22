@@ -10,8 +10,6 @@ public sealed partial class BindSession
 
     public bool OptionTypesXmlSchemas => throw Unsupported(nameof(OptionTypesXmlSchemas));
 
-    public bool QueryRestrictsEncryptedTargets => throw Unsupported(nameof(QueryRestrictsEncryptedTargets));
-
     public bool LargeLiteralOptionOn => throw Unsupported(nameof(LargeLiteralOptionOn));
 
     public bool RemoteFlagOn => throw Unsupported(nameof(RemoteFlagOn));
@@ -48,8 +46,6 @@ public sealed partial class BindSession
 
     public BoundExpression FoldOtherOperator(BoundExpression expr, QueryBindState query) => throw Unsupported(nameof(FoldOtherOperator));
 
-    public ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber) => throw Unsupported(nameof(CreateConvertOperator));
-
     public BoundExpression TransformPlainConvert(BoundExpression expr) => throw Unsupported(nameof(TransformPlainConvert));
 
     public int XmlSourceKind(BoundExpression expr) => throw Unsupported(nameof(XmlSourceKind));
@@ -61,8 +57,6 @@ public sealed partial class BindSession
     public bool IsEqualForConversion(TypeInfo child, TypeInfo target) => throw Unsupported(nameof(IsEqualForConversion));
 
     public bool CharacterCollationsDiffer(TypeInfo first, TypeInfo second) => throw Unsupported(nameof(CharacterCollationsDiffer));
-
-    public bool NeedsConversion(TypeInfo source, TypeInfo target, bool ansiPadding) => throw Unsupported(nameof(NeedsConversion));
 
     public bool UdtNeedsTwoSteps(TypeInfo source, TypeInfo target) => throw Unsupported(nameof(UdtNeedsTwoSteps));
 

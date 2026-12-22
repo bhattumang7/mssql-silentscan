@@ -93,8 +93,6 @@ public interface IAssignmentTypingEnvironment : IImplicitCastEnvironment, IEngin
 
 public sealed class AssignOperator : BoundOperator
 {
-    public const int AssignClassNo = 0x61;
-
     private const int InsertQueryClassNo = 0xfb;
 
     private const int UpdateQueryClassNo = 0xf8;
@@ -110,7 +108,7 @@ public sealed class AssignOperator : BoundOperator
     {
     }
 
-    public override int ClassNo => AssignClassNo;
+    public override int ClassNo => ScalarClassNo.Assign;
 
     public byte Marker { get; set; }
 
@@ -172,14 +170,12 @@ public sealed class AssignOperator : BoundOperator
 
 public sealed class UdtMultiUpdateOperator : BoundOperator
 {
-    public const int MultiUpdateClassNo = 0x6b;
-
     private const byte CopiedStateBit = 1;
 
     public UdtMultiUpdateOperator(object arena, TypeInfo type, uint lineNumber, bool option)
         : base(arena, type, 1, lineNumber) => Option = option;
 
-    public override int ClassNo => MultiUpdateClassNo;
+    public override int ClassNo => ScalarClassNo.MultiAssign;
 
     public bool Option { get; }
 

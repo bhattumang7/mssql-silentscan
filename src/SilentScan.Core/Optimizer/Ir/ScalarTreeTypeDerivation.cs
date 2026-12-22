@@ -1,32 +1,24 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public abstract class ScalarTreeNode
-{
-    public bool TypeDerived { get; set; }
-
-    public abstract IReadOnlyList<ScalarTreeNode?> Children { get; }
-
-    public abstract bool DeriveType(bool raise);
-}
-
 public static class ScalarTreeTypeDerivation
 {
-    public static bool Derive(ScalarTreeNode node, bool force, bool raise)
+    public static bool Derive(BoundExpression node, ScalarDerivation derivation, bool force, bool raise)
     {
         ArgumentNullException.ThrowIfNull(node);
-        if (node.TypeDerived && !force)
+        ArgumentNullException.ThrowIfNull(derivation);
+        if (node.Operator.TypeDerived && !force)
         {
             return true;
         }
 
-        for (var index = 0; index < node.Children.Count; index++)
+        for (var index = 0; index < node.Children.Length; index++)
         {
-            if (node.Children[index] is { } child && !Derive(child, raise, true))
+            if (node.Children[index] is { } child && !Derive(child, derivation, raise, true))
             {
                 return false;
             }
         }
 
-        return node.DeriveType(raise);
+        return node.Operator.DeriveType(node, derivation, raise);
     }
 }
