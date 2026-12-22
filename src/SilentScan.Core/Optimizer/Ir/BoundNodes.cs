@@ -59,6 +59,16 @@ public static class BoundClassCode
     public const int QuerySpecification = 0x103;
 
     public const int ElementList = 0x89;
+
+    public const int DerivedTable = 0xf4;
+
+    public const int Union = 0xd8;
+
+    public const int IntersectExcept = 0xd9;
+
+    public const int UnionAll = 0xda;
+
+    public const int MergeQuery = 0xf9;
 }
 
 public abstract class ConstantOperator : BoundOperator

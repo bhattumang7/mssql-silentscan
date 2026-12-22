@@ -20,11 +20,7 @@ public sealed partial class SelectBinder
         switch (scope.LookupColumn(ColumnAttributes.None, new ColumnQualifier(0, 0, prefix, 0, 0, 0, 0), parts[^1], result))
         {
             case ColumnLookupStatus.Found:
-                var column = result.RequireColumn() as TableColumnValueReference
-                    ?? throw new NotSupportedException("column that is not a table column");
-                identifier.Value = column;
-                identifier.SetType(column.Type);
-                identifier.Coercibility = ImplicitLabel;
+                BindColumn(identifier, result);
                 break;
             case ColumnLookupStatus.Missing:
                 Fail(InvalidColumn, identifier.LineNumber, parts[^1]);
@@ -34,6 +30,28 @@ public sealed partial class SelectBinder
                 break;
             default:
                 throw new NotSupportedException("multi-part name that no table prefix matches");
+        }
+    }
+
+    private static void BindColumn(IdentifierOperator identifier, LookupResult result)
+    {
+        switch (result.RequireColumn())
+        {
+            case TableColumnValueReference column:
+                identifier.Value = column;
+                identifier.SetType(column.Type);
+                identifier.Coercibility = ImplicitLabel;
+                break;
+            case ComputedValueReference { Element.Children: [{ } source, ..] } computed:
+                identifier.Value = computed;
+                var type = source.Operator.Type;
+                identifier.SetType((result.Flags & LookupResult.NullExtendedBit) != 0
+                    ? type with { Flags = (byte)(type.Flags & ~NotNullFlag) }
+                    : type);
+                identifier.Coercibility = TypeComparabilityCheck.IsCharacter(type) ? source.Operator.Coercibility : (byte)0;
+                break;
+            default:
+                throw new NotSupportedException($"column of kind {result.RequireColumn().Kind}");
         }
     }
 

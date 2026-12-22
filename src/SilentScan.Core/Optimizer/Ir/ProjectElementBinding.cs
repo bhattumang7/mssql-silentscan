@@ -24,6 +24,13 @@ public sealed class ComputedValueReference : ValueReference
     public IReadOnlyList<string>? Qualifier { get; set; }
 
     public BoundExpression? Element { get; set; }
+
+    public bool InnerSideMarked { get; private set; }
+
+    public override byte TypeByte =>
+        Element?.Children[0]?.Operator.Type.Xvt ?? base.TypeByte;
+
+    public override void MarkNullExtended() => InnerSideMarked = true;
 }
 
 public abstract class ProjectElementOperator : BoundOperator

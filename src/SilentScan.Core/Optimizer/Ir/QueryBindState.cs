@@ -4,6 +4,8 @@ public sealed class QueryBindState
 {
     public int ClassNo { get; set; }
 
+    public int ObjectKind { get; init; }
+
     public bool InnerSide { get; set; }
 
     public bool NullExtendingJoin { get; set; }

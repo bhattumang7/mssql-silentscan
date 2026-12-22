@@ -69,11 +69,16 @@ public static class JoinBinding
         }
     }
 
-    public static void CheckAndMarkDerivedTable(ColumnNameSpace space)
+    public static void CheckAndMarkDerivedTable(ColumnNameSpace space, SelectBinder binder, BoundOperator join)
     {
-        if (space is DerivedTableNameSpace)
+        ArgumentNullException.ThrowIfNull(binder);
+        ArgumentNullException.ThrowIfNull(join);
+        if (binder.MatchWithJoinChecked
+            && space is BoundDerivedTableNameSpace derived
+            && binder.QueryState.ClassNo != BoundClassCode.MergeQuery
+            && join is not JoinOperator { ClassNo: BoundClassCode.LeftOuterJoin, Byte38: not 0 })
         {
-            throw new NotSupportedException("SetDerivedTableUnderJoin");
+            derived.UnderJoin = true;
         }
     }
 

@@ -16,6 +16,8 @@ public sealed partial class SelectBinder : IGroupingEnvironment
 
     private const byte ImplicitLabel = 2;
 
+    private const byte NotNullFlag = 1;
+
     private const int ErrorSeverity = 16;
 
     private const int DistinctTypeError = 421;

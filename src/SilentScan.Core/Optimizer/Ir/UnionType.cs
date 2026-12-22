@@ -29,6 +29,24 @@ public static class UnionType
         return ordinal < Ranks.Length ? Ranks[ordinal] : throw new NotSupportedException($"rank of type code {type.Xvt}");
     }
 
+    public static int CompareForSetOperation(TypeInfo first, TypeInfo second)
+    {
+        var firstRank = Rank(first);
+        var secondRank = Rank(second);
+        if (firstRank == secondRank)
+        {
+            return 0;
+        }
+
+        var sign = firstRank > secondRank ? 1 : -1;
+        return SameFamily(OrdinalOf(first), OrdinalOf(second)) ? -sign : sign;
+    }
+
+    private static bool SameFamily(int first, int second) =>
+        (first is ConversionTables.Char or ConversionTables.VarChar && second is ConversionTables.Char or ConversionTables.VarChar)
+        || (ConversionTables.IsWideString(first) && ConversionTables.IsWideString(second))
+        || (first is ConversionTables.Binary or ConversionTables.VarBinary && second is ConversionTables.Binary or ConversionTables.VarBinary);
+
     public static int Compare(TypeInfo first, TypeInfo second)
     {
         var firstRank = Rank(first);
@@ -53,9 +71,9 @@ public static class UnionType
         return firstLength > secondLength ? 1 : 0;
     }
 
-    public static UnionTypeResult Combine(TypeInfo first, TypeInfo second, byte firstPrecision, byte secondPrecision, bool keepsUnlimited)
+    public static UnionTypeResult Combine(TypeInfo first, TypeInfo second, byte firstPrecision, byte secondPrecision, bool keepsUnlimited, bool setOrdering = false)
     {
-        var comparison = Compare(first, second);
+        var comparison = setOrdering ? CompareForSetOperation(first, second) : Compare(first, second);
         TypeInfo chosen;
         if (comparison != 0)
         {

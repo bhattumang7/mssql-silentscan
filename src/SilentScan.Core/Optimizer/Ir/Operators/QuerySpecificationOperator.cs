@@ -29,7 +29,7 @@ public sealed class QuerySpecificationOperator(object arena, uint lineNumber) : 
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(binder);
         ArgumentNullException.ThrowIfNull(frame);
-        var child = new SelectFrame(frame.Outer) { State = FromState };
+        var child = new SelectFrame(frame.Outer) { State = FromState, HasParent = true };
         var input = node.Children[InputSlot]!;
         var list = node.Children[SelectListSlot]!;
         binder.BindOperator(input, child);

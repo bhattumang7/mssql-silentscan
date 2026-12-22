@@ -36,6 +36,25 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
 
     private BoundExpression Query(QueryExpression expression)
     {
+        if (expression is QueryParenthesisExpression { OrderByClause: null, OffsetClause: null, ForClause: null } parenthesis)
+        {
+            return Query(parenthesis.QueryExpression);
+        }
+
+        if (expression is BinaryQueryExpression { OrderByClause: null, OffsetClause: null, ForClause: null } binary)
+        {
+            var kind = binary.BinaryQueryExpressionType switch
+            {
+                BinaryQueryExpressionType.Union => binary.All ? BoundSetKind.UnionAll : BoundSetKind.Union,
+                BinaryQueryExpressionType.Intersect => BoundSetKind.Intersect,
+                _ => BoundSetKind.Except,
+            };
+            return new BoundExpression(
+                new SetOperator(arena, kind, Line(binary)),
+                Query(binary.FirstQueryExpression),
+                Query(binary.SecondQueryExpression));
+        }
+
         if (expression is not QuerySpecification specification)
         {
             throw new NotSupportedException(expression.GetType().Name);
@@ -105,21 +124,24 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
     private BoundExpression Table(TableReference reference) => reference switch
     {
         NamedTableReference named => Get(named),
+        QueryDerivedTable derived => Derived(derived),
         QualifiedJoin join => Join(join),
         UnqualifiedJoin { UnqualifiedJoinType: UnqualifiedJoinType.CrossJoin } cross => new BoundExpression(
             new JoinOperator(arena, BoundJoinType.Inner, Line(cross)), Table(cross.FirstTableReference), Table(cross.SecondTableReference), null),
         UnqualifiedJoin apply => new BoundExpression(
             new ApplyOperator(arena, apply.UnqualifiedJoinType == UnqualifiedJoinType.OuterApply ? BoundJoinType.LeftOuter : BoundJoinType.Inner, Line(apply)),
             Table(apply.FirstTableReference),
-            apply.SecondTableReference is QueryDerivedTable { Columns.Count: 0 } derived
-                ? Derived(derived)
-                : Table(apply.SecondTableReference)),
+            Table(apply.SecondTableReference)),
         JoinParenthesisTableReference parenthesis => Table(parenthesis.Join),
         _ => throw new NotSupportedException(reference.GetType().Name),
     };
 
-    private static BoundExpression Derived(QueryDerivedTable derived) =>
-        throw new NotSupportedException($"derived table {derived.Alias?.Value}");
+    private BoundExpression Derived(QueryDerivedTable derived)
+    {
+        var name = derived.Alias?.Value ?? throw new NotSupportedException("derived table without a name");
+        string[]? columns = derived.Columns.Count > 0 ? [.. derived.Columns.Select(column => column.Value)] : null;
+        return new BoundExpression(new DerivedTableOperator(arena, name, columns, Line(derived)), Query(derived.QueryExpression));
+    }
 
     private BoundExpression Join(QualifiedJoin join)
     {

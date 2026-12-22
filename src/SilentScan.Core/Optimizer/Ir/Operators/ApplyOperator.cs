@@ -51,10 +51,10 @@ public sealed class ApplyOperator(object arena, BoundJoinType joinType, uint lin
 
         if (frame.NameSpace is { } outerSide)
         {
-            JoinBinding.CheckAndMarkDerivedTable(outerSide);
+            JoinBinding.CheckAndMarkDerivedTable(outerSide, binder, this);
         }
 
-        var inner = new SelectFrame(binder.CorrelatedScope(frame, CorrelatedScopeBit)) { State = FromState };
+        var inner = new SelectFrame(binder.CorrelatedScope(frame, CorrelatedScopeBit)) { State = FromState, HasParent = true };
         if (JoinBinding.IsInnerSide(JoinType, true))
         {
             query.InnerSide = true;
@@ -65,7 +65,7 @@ public sealed class ApplyOperator(object arena, BoundJoinType joinType, uint lin
         var rightSpace = inner.NameSpace;
         if (rightSpace is not null)
         {
-            JoinBinding.CheckAndMarkDerivedTable(rightSpace);
+            JoinBinding.CheckAndMarkDerivedTable(rightSpace, binder, this);
         }
 
         ClearScopes(rightSpace);

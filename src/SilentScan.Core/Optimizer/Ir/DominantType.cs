@@ -21,6 +21,8 @@ public static class DominantType
 {
     public const int XmlCollectionsDiffer = 526;
 
+    public const int NotComparableForDistinct = 5335;
+
     public const int AllCaseResultsNull = 8133;
 
     public const int AllCoalesceArgumentsNull = 4127;
@@ -48,7 +50,9 @@ public static class DominantType
         bool allConstants,
         bool raise,
         IEngineErrorSink errors,
-        out AlgTypeInfo result)
+        out AlgTypeInfo result,
+        bool setOrdering = false,
+        bool comparesVectors = false)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(constants);
@@ -56,11 +60,6 @@ public static class DominantType
         if (!Enum.IsDefined(current))
         {
             throw new ArgumentOutOfRangeException(nameof(current));
-        }
-
-        if (current == DominantOperator.Union)
-        {
-            throw new NotSupportedException("comparable check of a union result");
         }
 
         RejectEncrypted(inputs);
@@ -99,7 +98,7 @@ public static class DominantType
                 errors.Report(new EngineError(XmlCollectionsDiffer, 16, 2, NameOf(current)));
             }
 
-            var combined = UnionType.Combine(running, element, precision, length, current != DominantOperator.GreatestLeast);
+            var combined = UnionType.Combine(running, element, precision, length, current != DominantOperator.GreatestLeast, setOrdering);
             running = combined.Type;
             precision = combined.Precision;
             allNotNull &= (element.Flags & NotNullBit) != 0;
@@ -113,6 +112,16 @@ public static class DominantType
         var trims = DominantTrimming(running, inputs);
         if (allConstants && running.Xvt == UntypedCode && !AcceptsAllNull(current, raise, errors))
         {
+            return false;
+        }
+
+        if (current == DominantOperator.Union && !ComparableTypes.IsComparable(running, comparesVectors, _ => true))
+        {
+            if (raise)
+            {
+                errors.Report(new EngineError(NotComparableForDistinct, 16, 1, NameOf(current)));
+            }
+
             return false;
         }
 

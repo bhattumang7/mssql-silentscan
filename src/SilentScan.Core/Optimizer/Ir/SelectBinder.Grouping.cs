@@ -25,6 +25,11 @@ public sealed partial class SelectBinder
 
     public string ObjectNameOf(ValueReference reference)
     {
+        if (reference is ComputedValueReference { Qualifier: { } qualifier })
+        {
+            return qualifier[^1];
+        }
+
         var table = (reference as TableColumnValueReference)?.Table ?? throw new NotSupportedException(nameof(ObjectNameOf));
         if (table.GetExposedName() is not { } name)
         {

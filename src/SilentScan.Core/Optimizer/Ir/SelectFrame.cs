@@ -8,6 +8,8 @@ public sealed class SelectFrame(NameLookupScope? outer)
 
     public int State { get; set; }
 
+    public bool HasParent { get; init; }
+
     public byte Byte54 { get; set; }
 
     public byte Byte55 { get; set; }

@@ -28,6 +28,8 @@ public sealed class JoinOperator(object arena, BoundJoinType joinType, uint line
 
     public bool OrderForced { get; init; }
 
+    public byte Byte38 { get; init; }
+
     public override int ClassNo => JoinType switch
     {
         BoundJoinType.LeftOuter => BoundClassCode.LeftOuterJoin,
@@ -62,7 +64,7 @@ public sealed class JoinOperator(object arena, BoundJoinType joinType, uint line
         }
 
         query.InnerSide = saved;
-        var left = Side(binder, frame);
+        var left = Side(binder, frame, node.Operator);
         frame.NameSpace = null;
         frame.State = FromState;
         if (JoinBinding.IsInnerSide(JoinType, true))
@@ -72,7 +74,7 @@ public sealed class JoinOperator(object arena, BoundJoinType joinType, uint line
 
         binder.BindOperator(node.Children[1]!, frame);
         query.InnerSide = saved;
-        var right = Side(binder, frame);
+        var right = Side(binder, frame, node.Operator);
         JoinBinding.BindSelf(node, new JoinFacts(JoinType) { Source = Source }, binder, frame, left, right);
         var before = frame.Byte54;
         frame.State = PredicateState;
@@ -87,7 +89,7 @@ public sealed class JoinOperator(object arena, BoundJoinType joinType, uint line
         frame.Byte54 = (byte)((frame.Byte54 & ~HintedPredicateBit) | (before & HintedPredicateBit));
     }
 
-    private static ColumnNameSpace? Side(SelectBinder binder, SelectFrame frame)
+    private static ColumnNameSpace? Side(SelectBinder binder, SelectFrame frame, BoundOperator join)
     {
         var space = frame.NameSpace;
         if (space is null)
@@ -96,7 +98,7 @@ public sealed class JoinOperator(object arena, BoundJoinType joinType, uint line
         }
         else
         {
-            JoinBinding.CheckAndMarkDerivedTable(space);
+            JoinBinding.CheckAndMarkDerivedTable(space, binder, join);
         }
 
         return space;

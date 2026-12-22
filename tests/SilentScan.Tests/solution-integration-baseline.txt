@@ -80,7 +80,6 @@ type ComputedTableNameSpace
 type ConversionShowplan
 type CopyNameSpace
 type DerivedGroupProperties
-type DerivedTableNameSpace
 type EmptyTableNameSpace
 type EncryptionAnalysisState
 type EncryptionClassRegistry
