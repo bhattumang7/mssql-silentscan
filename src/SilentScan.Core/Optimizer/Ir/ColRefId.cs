@@ -25,7 +25,8 @@ public sealed record ColRefMetadata(
     bool IsNullable,
     CatalogTable? BaseTable = null,
     string? BaseColumnName = null,
-    ScalarOp? DefiningExpression = null);
+    ScalarOp? DefiningExpression = null,
+    ScaAggFunc? WindowCall = null);
 
 public sealed class ColRefTable
 {
@@ -62,6 +63,8 @@ public sealed class ColRefTable
         _entries.Add(new ColRefMetadata(id, debugName, type, isNullable, DefiningExpression: definingExpression));
         return id;
     }
+
+    public void SetWindowCall(ColRefId id, ScaAggFunc call) => _entries[id.Value] = _entries[id.Value] with { WindowCall = call };
 
     public ColRefMetadata Get(ColRefId id) => _entries[id.Value];
 }

@@ -71,6 +71,8 @@ public sealed partial class ScalarDerivation
 
         protected override int AggregateKindCode => ruleOperator.Kind;
 
+        protected override int AggregateKind => ruleOperator.Kind;
+
         protected override int MaxBytesPerCharacter(int collationWord) => owner._session.CodePageOfCollation(collationWord) switch
         {
             Utf8CodePage => Utf8Width,

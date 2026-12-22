@@ -5,7 +5,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
 
-public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession session, ScalarDerivation derivation)
+public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSession session, ScalarDerivation derivation)
 {
     private const byte NullTag = 0xff;
 
@@ -141,6 +141,11 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
     private BoundExpression BuildColumn(ColRefId id)
     {
         var column = colRefs.Get(id);
+        if (column.WindowCall is { } call)
+        {
+            return BuildAggregate(call);
+        }
+
         var type = TypeOf(column.Type, column.IsNullable, "a column");
         var reference = new ScannedColumnValueReference(column.BaseColumnName ?? column.DebugName, type.CollationWord) { TableName = column.BaseTable?.QualifiedName };
         return Identifier(type, LabelOf(column.Type, ImplicitLabel), reference);
@@ -265,19 +270,6 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
         argument is ScaConst { Type: null, Value: string keyword } && DatePartKeywords.ValueOf(keyword) is { } value
             ? BuiltinArguments.IntConstant(derivation.Arena, value)
             : throw new NotSupportedException($"error {InvalidDatePartName}: the argument is not a date part name");
-
-    private BoundExpression BuildAggregate(ScaAggFunc aggregate)
-    {
-        var name = aggregate.AggregateName.ToUpperInvariant();
-        var kind = AggregateKinds.Of(name);
-        if (kind is null or AggregateKinds.StringAggregate)
-        {
-            throw new NotSupportedException($"arguments of aggregate {name} are not kept by {nameof(ScaAggFunc)}");
-        }
-
-        var argument = aggregate.Argument is null ? BuiltinArguments.IntConstant(derivation.Arena, 0) : Build(aggregate.Argument);
-        return new BoundExpression(new BoundAggregate(derivation.Arena, kind.Value, aggregate.IsDistinct), argument);
-    }
 
     private BoundExpression BuildCase(ScaCase choice)
     {

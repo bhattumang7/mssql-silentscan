@@ -55,7 +55,7 @@ public sealed partial class ScalarDerivation
         {
             if (raise)
             {
-                var character = TypeInfoConstruction.IsCharacterOrEncryptedCharacter(argument);
+                var character = ClauseExpressionCheck.IsSortedByCollation(argument);
                 _session.Report(character
                     ? new EngineError(CollationConflictInClause, 16, 11)
                     : new EngineError(InvalidOperandType, 16, 2));

@@ -406,7 +406,10 @@ public sealed record ScaCase(EquatableList<ScaCaseBranch> Branches, ScalarOp? El
     }
 }
 
-public sealed record ScaAggFunc(string AggregateName, ScalarOp? Argument, bool IsDistinct) : ScalarOp;
+public sealed record ScaAggFunc(string AggregateName, ScalarOp? Argument, bool IsDistinct) : ScalarOp
+{
+    public AggregateCall? Call { get; init; }
+}
 
 public sealed record ScaCollate(ScalarOp Child, string CollationName) : ScalarOp
 {

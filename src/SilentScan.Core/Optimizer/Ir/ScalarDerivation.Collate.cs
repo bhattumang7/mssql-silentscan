@@ -8,6 +8,8 @@ public sealed partial class ScalarDerivation
 
     private const int CollateConflict = 446;
 
+    private const int CollationRefusedForLargeObject = 4189;
+
     private const int CollationRefusedForNonUnicode = 459;
 
     private const int CodePageRefused = 2775;
@@ -61,6 +63,11 @@ public sealed partial class ScalarDerivation
                 return Refuse(raise, new EngineError(CollateConflict, 16, 6, "COLLATE"));
             }
 
+            if (IsLargeObjectRefusingCollation(target))
+            {
+                return Refuse(raise, new EngineError(CollationRefusedForLargeObject, 16, 0));
+            }
+
             if (target.Ordinal is >= 22 and <= 24 && !_session.IsLegacyLobTargetEligible(target))
             {
                 return false;
@@ -77,6 +84,10 @@ public sealed partial class ScalarDerivation
         collate.TypeDerived = true;
         return true;
     }
+
+    private static bool IsLargeObjectRefusingCollation(TypeInfo target) =>
+        target.Ordinal is >= 22 and <= 24
+        && (IntrinsicTypeShapes.IsSurrogateAware(target.CollationWord) || IntrinsicTypeShapes.IsUtf8(target.CollationWord));
 
     private bool Refuse(bool raise, EngineError error)
     {

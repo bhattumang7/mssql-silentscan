@@ -84,8 +84,14 @@ public abstract partial class OperatorRuleDerivation
     {
         var first = _elements[0] with { ConversionFlags = (byte)(_elements[0].ConversionFlags & ResetFlags) };
         var fallback = _elements[2] with { ConversionFlags = (byte)(_elements[2].ConversionFlags & ResetFlags) };
-        if (!ImplicitConversionCheck.Check(fallback.Type, first.Type, _raise, false, CompileTimeEnvironment).Allowed)
+        var conversion = ImplicitConversionCheck.Check(fallback.Type, first.Type, _raise, false, CompileTimeEnvironment);
+        if (!conversion.Allowed)
         {
+            if (conversion.ErrorNumber != 0)
+            {
+                errors.Report(new EngineError(conversion.ErrorNumber, 16, 1));
+            }
+
             return false;
         }
 

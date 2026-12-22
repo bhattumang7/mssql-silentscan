@@ -77,7 +77,6 @@ public sealed class BuiltinTypingTests
     }
 
     [Theory]
-    [InlineData("STRING_AGG(v, ',')")]
     [InlineData("DATEPART(nonsense, dt)")]
     public void LeavesWhatIsNotModelledUnsupported(string expression) =>
         Assert.NotNull(Derive(expression).Unsupported);

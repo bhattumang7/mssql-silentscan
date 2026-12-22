@@ -10,7 +10,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
 
-public static class SqlAlgebrizer
+public static partial class SqlAlgebrizer
 {
     private const string ValueColumn = "value";
 
@@ -499,6 +499,11 @@ public static class SqlAlgebrizer
             var isRanking = IsRankingWindowFunction(winCall.FunctionName.Value);
             var winOutCol = ctx.ColRefs.AllocateComputed(winCall.FunctionName.Value, winType, !isRanking);
             ctx.WindowOutputs[winCall] = winOutCol;
+            if (AggregateCallCheck.IsSequenceFunction(winCall.FunctionName.Value) || AggregateKinds.Of(winCall.FunctionName.Value) is not null)
+            {
+                ctx.ColRefs.SetWindowCall(winOutCol, BindAggregateCall(winCall, ctx, scope, window));
+            }
+
             allocatedWinCols.Add(winOutCol);
 
             var winAggInputs = ColRefSet.Empty;
@@ -1389,12 +1394,7 @@ public static class SqlAlgebrizer
             FunctionCall func when func.OverClause is not null && ctx.WindowOutputs.TryGetValue(func, out var winOutCol) =>
                 new ScaColRef(winOutCol),
             FunctionCall func when func.OverClause is null && AggregateFunctions.Names.Contains(func.FunctionName.Value) =>
-                new ScaAggFunc(
-                    func.FunctionName.Value,
-                    func.Parameters.Count > 0 && func.Parameters[0] is not ColumnReferenceExpression { ColumnType: ColumnType.Wildcard }
-                        ? BindScalar(func.Parameters[0], ctx, scope)
-                        : null,
-                    func.UniqueRowFilter == UniqueRowFilter.Distinct),
+                BindAggregateCall(func, ctx, scope, null),
             FunctionCall func => new ScaIntrinsic(
                 func.CallTarget is MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers: [var schema] }
                     ? $"{schema.Value}.{func.FunctionName.Value}"

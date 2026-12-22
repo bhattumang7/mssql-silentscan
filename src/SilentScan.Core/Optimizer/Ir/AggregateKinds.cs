@@ -22,6 +22,14 @@ public static class AggregateKinds
 
     public const int Lead = 23;
 
+    public const int PercentileDiscrete = 19;
+
+    public const int PercentileContinuous = 20;
+
+    public const int JsonArrayAggregate = 62;
+
+    public const int JsonObjectAggregate = 63;
+
     public const int StandardDeviation = 25;
 
     public const int StandardDeviationPopulation = 26;
@@ -62,6 +70,16 @@ public static class AggregateKinds
         "CHECKSUM_AGG" => ChecksumAggregate,
         "STRING_AGG" => StringAggregate,
         "APPROX_COUNT_DISTINCT" => ApproximateCountDistinct,
+        "APPROX_PERCENTILE_CONT" => ApproximatePercentileContinuous,
+        "APPROX_PERCENTILE_DISC" => ApproximatePercentileDiscrete,
+        "PERCENTILE_CONT" => PercentileContinuous,
+        "PERCENTILE_DISC" => PercentileDiscrete,
+        "LAG" => Lag,
+        "LEAD" => Lead,
+        "FIRST_VALUE" => FirstValue,
+        "LAST_VALUE" => LastValue,
+        "JSON_ARRAYAGG" => JsonArrayAggregate,
+        "JSON_OBJECTAGG" => JsonObjectAggregate,
         _ => null,
     };
 

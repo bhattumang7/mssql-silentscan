@@ -10,6 +10,10 @@ public static class DerivedScalarTypeBinder
 {
     private const byte UntypedCode = 0x1f;
 
+    private const byte NoCollationLabel = 3;
+
+    private const int NoCollationForResultColumn = 451;
+
     public static DerivedScalarType Derive(ScalarOp expr, ColRefTable colRefs, BindSession session)
     {
         ArgumentNullException.ThrowIfNull(expr);
@@ -18,9 +22,16 @@ public static class DerivedScalarTypeBinder
         var raisedBefore = derivation.Errors.Raised.Count;
         try
         {
-            var root = new BoundExpressionBuilder(colRefs, session, derivation).Build(expr);
+            var builder = new BoundExpressionBuilder(colRefs, session, derivation);
+            var root = builder.Build(expr);
             var derived = ScalarTreeTypeDerivation.Derive(root, derivation, false, true);
             var raised = derivation.Errors.Raised;
+            derived = derived && raised.Count == raisedBefore && ChecksPass(builder.Clauses, derivation);
+            if (derived && root.Operator.Coercibility == NoCollationLabel && TypeInfoConstruction.IsCharacterOrEncryptedCharacter(root.Operator.Type))
+            {
+                session.Report(new EngineError(NoCollationForResultColumn, 16, 1));
+            }
+
             if (!derived || raised.Count > raisedBefore)
             {
                 return new DerivedScalarType(null, Refused: true, ErrorNumber: raised.Count > raisedBefore ? raised[raisedBefore].Number : 0);
@@ -33,6 +44,26 @@ public static class DerivedScalarTypeBinder
         {
             return new DerivedScalarType(null, missing.Message);
         }
+    }
+
+    private static bool ChecksPass(IReadOnlyList<ClauseExpression> clauses, ScalarDerivation derivation)
+    {
+        foreach (var clause in clauses)
+        {
+            var before = derivation.Errors.Raised.Count;
+            if (!ScalarTreeTypeDerivation.Derive(clause.Expression, derivation, false, true) || derivation.Errors.Raised.Count > before)
+            {
+                return false;
+            }
+
+            if (ClauseExpressionCheck.Check(clause) is { } refused)
+            {
+                derivation.Errors.Report(refused);
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static Collation? CollationOf(int word) =>
