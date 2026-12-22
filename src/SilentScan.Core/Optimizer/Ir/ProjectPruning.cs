@@ -1,8 +1,8 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public interface ISequencePayloadOperator
+public interface IColumnOperator
 {
-    bool HasSequencePayload { get; }
+    ColRefId? Column { get; }
 }
 
 public sealed class ColumnExpressionMap
@@ -42,61 +42,4 @@ public sealed class ColumnExpressionMap
             Enter(column, expression);
         }
     }
-}
-
-public abstract class ProjectReduction
-{
-    private const int SequenceProjectClassNo = 0x1e;
-
-    private const int ProjectListChild = 1;
-
-    public static EngineExpr ReduceList(EngineExpr projectList, ColRefSet required)
-    {
-        ArgumentNullException.ThrowIfNull(projectList);
-
-        if (projectList.ChildCount == 0)
-        {
-            return projectList;
-        }
-
-        var kept = new List<EngineExpr>();
-        foreach (var element in projectList.Children)
-        {
-            if (((IColumnOperator)element.Operator).Column is { } column && required.Contains(column))
-            {
-                kept.Add(element);
-            }
-        }
-
-        return kept.Count == projectList.ChildCount
-            ? projectList
-            : new EngineExpr(projectList.Operator, EquatableList.From(kept));
-    }
-
-    public EngineExpr? Reduce(EngineExpr expr, ColRefSet required, ref bool removedProject)
-    {
-        ArgumentNullException.ThrowIfNull(expr);
-
-        var hasPayload = ((ISequencePayloadOperator)expr.Operator).HasSequencePayload;
-        var list = expr.Children[ProjectListChild];
-        var reduced = ReduceList(list, required);
-        if (!hasPayload && ReferenceEquals(reduced, list))
-        {
-            return null;
-        }
-
-        var input = expr.Children[0];
-        if (reduced.ChildCount == 0)
-        {
-            removedProject = true;
-            return input;
-        }
-
-        var projecting = expr.Operator.ClassNo == SequenceProjectClassNo ? CreateSequenceProject() : CreateProject();
-        return new EngineExpr(projecting, EquatableList.Of(input, reduced));
-    }
-
-    protected abstract ScalarOp CreateProject();
-
-    protected abstract ScalarOp CreateSequenceProject();
 }

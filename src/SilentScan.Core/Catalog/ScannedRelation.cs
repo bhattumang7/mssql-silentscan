@@ -13,6 +13,8 @@ public sealed class ScannedRelation : ICatalogRelation
 
     private readonly CatalogTable? table;
 
+    public CatalogTable? Table => table;
+
     private readonly IReadOnlyList<string> columnNames;
 
     internal ScannedRelation(DatabaseCatalog catalog, CatalogTable table)

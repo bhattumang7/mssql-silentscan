@@ -32,7 +32,6 @@ file SilentScan.Core/Optimizer/Ir/ExecutionLevelKinds.cs
 file SilentScan.Core/Optimizer/Ir/ExpressionQueryTarget.cs
 file SilentScan.Core/Optimizer/Ir/ForcedIndexList.cs
 file SilentScan.Core/Optimizer/Ir/FunctionArgumentCount.cs
-file SilentScan.Core/Optimizer/Ir/GroupColumnNormalization.cs
 file SilentScan.Core/Optimizer/Ir/GroupPropertyDerivation.cs
 file SilentScan.Core/Optimizer/Ir/IgnoreCaseComparison.cs
 file SilentScan.Core/Optimizer/Ir/IndexDdlModel.cs
@@ -47,7 +46,6 @@ file SilentScan.Core/Optimizer/Ir/NotificationRewrite.cs
 file SilentScan.Core/Optimizer/Ir/ObjectDrop.cs
 file SilentScan.Core/Optimizer/Ir/ParameterEncryptionMapBuilder.cs
 file SilentScan.Core/Optimizer/Ir/ParsedObjectName.cs
-file SilentScan.Core/Optimizer/Ir/PredicateConjuncts.cs
 file SilentScan.Core/Optimizer/Ir/ProjectAssembly.cs
 file SilentScan.Core/Optimizer/Ir/ProjectPruning.cs
 file SilentScan.Core/Optimizer/Ir/QueryDependencyList.cs
@@ -84,13 +82,10 @@ type EmptyTableNameSpace
 type EncryptionAnalysisState
 type EncryptionClassRegistry
 type ExpressionTableNameSpace
-type GroupColumnDirectory
 type GroupPropertyDerivation
 type IAlgebrizationBindContext
 type IColumnOperator
 type ICompanionObjects
-type IComparisonOperatorNode
-type IConstantOperator
 type ICursorTableOperator
 type IDdlIndex
 type IDependentOperator
@@ -104,14 +99,12 @@ type IDroppedModule
 type IDroppedObject
 type IDroppedTable
 type ILocatorTableOperator
-type ILogicalOperator
 type IModuleFacet
 type IReleasableObject
 type IRemoteRowset
 type IScopeStampTarget
 type ISecurityNode
 type ISecurityPolicy
-type ISequencePayloadOperator
 type IStoredModuleSignature
 type IgnoreCaseComparison
 type IndexDdlHost
@@ -119,7 +112,6 @@ type LevelObject
 type NotificationRewrite
 type ObjectDropHost
 type ProjectAssembly
-type ProjectReduction
 type PropagatingReference
 type PseudoTableNameSpace
 type RowSecurityBinder

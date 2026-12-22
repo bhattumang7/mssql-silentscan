@@ -2,6 +2,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Optimizer.Ir.Normalization;
 using SilentScan.Core.Parsing;
 
 namespace SilentScan.Core.Predicates;
@@ -77,8 +78,9 @@ public sealed class BoundPipelineShadow
         {
             session = BindSession.For(catalog);
             var binder = new SelectBinder(session);
-            binder.Bind(new QueryTreeBuilder(session, binder.Arena).Build(statement));
-            return (BoundPipelineOutcome.Bound, string.Empty);
+            var tree = new QueryTreeBuilder(session, binder.Arena).Build(statement);
+            binder.Bind(tree);
+            return (BoundPipelineOutcome.Bound, Normalize(session, tree));
         }
         catch (NotSupportedException unsupported)
         {
@@ -95,6 +97,19 @@ public sealed class BoundPipelineShadow
 #pragma warning restore CA1031
         {
             return (BoundPipelineOutcome.Defect, $"{defect.GetType().Name}: {defect.Message}");
+        }
+    }
+
+    private static string Normalize(BindSession session, BoundExpression tree)
+    {
+        try
+        {
+            new CatalogNormalizer(session).Normalize(tree);
+            return string.Empty;
+        }
+        catch (NotSupportedException unsupported)
+        {
+            return $"normalization: {unsupported.Message}";
         }
     }
 

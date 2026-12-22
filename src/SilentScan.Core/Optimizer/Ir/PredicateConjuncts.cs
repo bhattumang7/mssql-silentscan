@@ -1,81 +1,58 @@
+using SilentScan.Core.TypeInference;
+
 namespace SilentScan.Core.Optimizer.Ir;
-
-public interface ILogicalOperator
-{
-    int LogicalKind { get; }
-}
-
-public interface IConstantOperator
-{
-    byte ConstantTypeCode { get; }
-
-    byte ConstantState { get; }
-
-    byte ConstantByte { get; }
-}
-
-public interface IComparisonOperatorNode
-{
-    int ComparisonCode { get; }
-}
-
-public interface IColumnOperator
-{
-    ColRefId? Column { get; }
-}
 
 public static class PredicateConjuncts
 {
-    private const int ConjunctionKind = 0;
-
-    private const byte BitTypeCode = 0x68;
-
-    private const byte AbsentValueState = 3;
-
     private const int EqualCode = 2;
 
     private const int NullSafeEqualCode = 0x42;
 
     private const int ComparedSides = 2;
 
-    public static void Collect(EngineExpr expr, ICollection<EngineExpr> output)
+    public static void Collect(BoundExpression expression, ICollection<BoundExpression> output)
     {
-        ArgumentNullException.ThrowIfNull(expr);
+        ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(output);
 
-        if (expr.Operator.ClassNo == ScalarClassNo.Logical && ((ILogicalOperator)expr.Operator).LogicalKind == ConjunctionKind)
+        if (expression.Operator is BoundLogical { Kind: BoundLogical.AndKind })
         {
-            foreach (var child in expr.Children)
+            foreach (var child in expression.Children)
             {
-                output.Add(child);
+                output.Add(child!);
             }
 
             return;
         }
 
-        if (expr.Operator.ClassNo == ScalarClassNo.Constant && IsDroppedConstant((IConstantOperator)expr.Operator))
+        if (!IsTrue(expression))
         {
-            return;
+            output.Add(expression);
         }
-
-        output.Add(expr);
     }
 
-    public static bool IsEquality(EngineExpr expr)
+    public static bool IsTrue(BoundExpression expression)
     {
-        ArgumentNullException.ThrowIfNull(expr);
+        ArgumentNullException.ThrowIfNull(expression);
+        return expression.Operator is BoundConstant { Value: { IsNull: false, Value: not 0 } } constant
+            && constant.Type.Xvt == TdsTypeCode.Bit;
+    }
 
-        return expr.Operator.ClassNo == ScalarClassNo.Comparison
-            && ((IComparisonOperatorNode)expr.Operator).ComparisonCode is EqualCode or NullSafeEqualCode;
+    public static bool IsEquality(BoundExpression expression)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        return expression.Operator is BoundComparison { Kind: EqualCode or NullSafeEqualCode };
     }
 
     public static void ExtractKeyColumns(
-        IReadOnlyList<EngineExpr> predicates,
+        IReadOnlyList<BoundExpression> predicates,
         ColRefSet keyColumns,
-        Func<EngineExpr, ColRefSet> usedColumns,
+        Func<BoundExpression, ColRefId?> columnOf,
+        Func<BoundExpression, ColRefSet> usedColumns,
         IList<ColRefId> output)
     {
         ArgumentNullException.ThrowIfNull(predicates);
+        ArgumentNullException.ThrowIfNull(columnOf);
         ArgumentNullException.ThrowIfNull(usedColumns);
         ArgumentNullException.ThrowIfNull(output);
 
@@ -88,15 +65,12 @@ public static class PredicateConjuncts
 
             for (var side = 0; side < ComparedSides; side++)
             {
-                var child = predicate.Children[side];
-                if (child.Operator.ClassNo != ScalarClassNo.Identifier
-                    || ((IColumnOperator)child.Operator).Column is not { } column
-                    || !keyColumns.Contains(column))
+                if (columnOf(predicate.Children[side]!) is not { } column || !keyColumns.Contains(column))
                 {
                     continue;
                 }
 
-                if (!usedColumns(predicate.Children[1 - side]).Overlaps(keyColumns) && !output.Contains(column))
+                if (!usedColumns(predicate.Children[1 - side]!).Overlaps(keyColumns) && !output.Contains(column))
                 {
                     output.Add(column);
                 }
@@ -105,7 +79,4 @@ public static class PredicateConjuncts
             }
         }
     }
-
-    private static bool IsDroppedConstant(IConstantOperator constant) =>
-        constant.ConstantTypeCode == BitTypeCode && constant.ConstantState != AbsentValueState && constant.ConstantByte != 0;
 }

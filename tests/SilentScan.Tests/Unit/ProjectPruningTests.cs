@@ -6,19 +6,7 @@ public sealed class ProjectPruningTests
 {
     private sealed record Element(ColRefId? Column) : ScalarOp, IColumnOperator;
 
-    private sealed record Projecting(bool HasSequencePayload, int Class) : ScalarOp, ISequencePayloadOperator
-    {
-        public override int ClassNo => Class;
-    }
-
     private sealed record Named(string Name) : ScalarOp;
-
-    private sealed class Reduction : ProjectReduction
-    {
-        protected override ScalarOp CreateProject() => new Named("project");
-
-        protected override ScalarOp CreateSequenceProject() => new Named("sequence");
-    }
 
     private sealed class Assembly : ProjectAssembly
     {
@@ -72,43 +60,6 @@ public sealed class ProjectPruningTests
     public void ElementWithoutColumnThrows() =>
         Assert.Throws<InvalidOperationException>(() =>
             new ColumnExpressionMap().AddProjectElements(Node(new Named("list"), El(null)), _ => false, []));
-
-    [Fact]
-    public void ReduceListKeepsRequiredColumns()
-    {
-        var empty = Node(new Named("list"));
-        Assert.Same(empty, ProjectReduction.ReduceList(empty, Set(1)));
-        var list = Node(new Named("list"), El(1), El(2), El(null));
-        var reduced = ProjectReduction.ReduceList(list, Set(1));
-        Assert.Same(list.Children[0], Assert.Single(reduced.Children));
-        var full = Node(new Named("list"), El(1));
-        Assert.Same(full, ProjectReduction.ReduceList(full, Set(1)));
-    }
-
-    [Theory]
-    [InlineData(0x1d, "project")]
-    [InlineData(0x1e, "sequence")]
-    public void ReduceRebuildsWithTheMatchingOperator(int classNo, string expected)
-    {
-        var expr = Node(new Projecting(false, classNo), Node(new Named("input")), Node(new Named("list"), El(1), El(2)));
-        var removed = false;
-        var result = new Reduction().Reduce(expr, Set(1), ref removed);
-        Assert.Equal(new Named(expected), result!.Operator);
-        Assert.Same(expr.Children[0], result.Children[0]);
-        Assert.False(removed);
-    }
-
-    [Fact]
-    public void ReduceUnchangedRemovedOrPayload()
-    {
-        var removed = false;
-        var unchanged = Node(new Projecting(false, 0x1d), Node(new Named("input")), Node(new Named("list"), El(1)));
-        Assert.Null(new Reduction().Reduce(unchanged, Set(1), ref removed));
-        Assert.Same(unchanged.Children[0], new Reduction().Reduce(unchanged, Set(), ref removed));
-        Assert.True(removed);
-        var payload = Node(new Projecting(true, 0x1d), Node(new Named("input")), Node(new Named("list"), El(1)));
-        Assert.NotNull(new Reduction().Reduce(payload, Set(1), ref removed));
-    }
 
     [Fact]
     public void AssemblyProjectsRequestedMappedColumns()
