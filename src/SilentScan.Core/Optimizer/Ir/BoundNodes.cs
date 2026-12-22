@@ -61,7 +61,9 @@ public abstract class ConvertOperator : BoundOperator
 
     public override int ClassNo => BoundClassCode.Convert;
 
-    public int Style { get; }
+    public int Style { get; private set; }
+
+    public void SetStyle(int style) => Style = style;
 
     public bool Option41 { get; }
 

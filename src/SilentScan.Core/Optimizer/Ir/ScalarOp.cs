@@ -368,6 +368,8 @@ public sealed record ScaLogical(LogicalBoolOp Operator, EquatableList<ScalarOp> 
 
 public sealed record ScaArithmetic(string Operator, ScalarOp Left, ScalarOp Right) : ScalarOp
 {
+    public bool IsUnary { get; init; }
+
     public override bool IsNullRejecting(ColRefId colRef) =>
         Left.IsNullRejecting(colRef) || Right.IsNullRejecting(colRef);
 }
@@ -439,4 +441,7 @@ public sealed record ScaSubquery(RelOp Subquery, SubqueryKind Kind, ScalarOp? Le
         Kind == SubqueryKind.In && LeftExpr is not null && LeftExpr.IsNullRejecting(colRef);
 }
 
-public sealed record ScaUnsupported(string Reason, ColRefSet ReferencedCols) : ScalarOp;
+public sealed record ScaUnsupported(string Reason, ColRefSet ReferencedCols) : ScalarOp
+{
+    public ScalarOp? ComplementOperand { get; init; }
+}

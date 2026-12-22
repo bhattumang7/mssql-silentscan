@@ -80,7 +80,7 @@ public sealed partial class ScalarDerivation
         protected override TypeInfo SystemType(int userTypeId) => throw new NotSupportedException($"system type {userTypeId}");
 
         protected override bool DominantTypeExists(IReadOnlyList<AlgTypeInfo> candidates, bool raise) =>
-            throw new NotSupportedException("dominant type of LAG and LEAD");
+            DominantType.Derive(candidates, new RuleConstant?[candidates.Count], DominantOperator.LagLead, false, raise, owner.Errors, out _);
 
         protected override IConversionTargetEnvironment ConversionEnvironment(int? operandIndex) => owner._session;
 
@@ -89,8 +89,8 @@ public sealed partial class ScalarDerivation
         protected override bool TryCastOperand(int index, AlgTypeInfo target, bool raise) =>
             owner.CastChild(node, index, new CastTarget(target.Type, 0, target.CharacterFlag, 0), raise);
 
-        protected override void ReportNoMatch(int bestCode, int bestScore, int bestRule)
-        {
-        }
+        protected override uint LineNumber => node.Operator.LineNumber;
+
+        protected override string OperatorName => node.Operator is BoundIntrinsic intrinsic ? intrinsic.Entry.Name : base.OperatorName;
     }
 }

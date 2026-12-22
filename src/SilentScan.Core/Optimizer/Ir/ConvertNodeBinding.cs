@@ -29,6 +29,8 @@ public sealed class ScannedColumnValueReference : ColumnValueReference
     {
     }
 
+    public string? TableName { get; init; }
+
     public override int ColumnId() => throw new NotSupportedException("column number of a scanned column");
 
     public override bool DescribesColumn() => false;

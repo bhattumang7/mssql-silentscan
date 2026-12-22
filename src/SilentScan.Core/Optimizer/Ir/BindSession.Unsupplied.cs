@@ -60,8 +60,6 @@ public sealed partial class BindSession
 
     public bool UdtNeedsTwoSteps(TypeInfo source, TypeInfo target) => throw Unsupported(nameof(UdtNeedsTwoSteps));
 
-    public void NegateConstant(BoundOperator constant) => throw Unsupported(nameof(NegateConstant));
-
     public BoundExpression BuildConversion(BoundExpression source, CastInsertion plan) => throw Unsupported(nameof(BuildConversion));
 
     public BoundExpression BuildArithmetic(object arena, BoundExpression target, BoundExpression source, int arithmeticOperator, int lineNumber) => throw Unsupported(nameof(BuildArithmetic));

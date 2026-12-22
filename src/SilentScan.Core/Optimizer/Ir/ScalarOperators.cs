@@ -1,3 +1,6 @@
+using System.Globalization;
+using SilentScan.Core.Rules;
+
 namespace SilentScan.Core.Optimizer.Ir;
 
 public sealed class BoundConstant : ConstantOperator
@@ -9,7 +12,45 @@ public sealed class BoundConstant : ConstantOperator
         Coercibility = coercibility;
     }
 
-    public RuleConstant Value { get; }
+    public RuleConstant Value { get; private set; }
+
+    private const uint SmallestIntMagnitude = 0x80000000;
+
+    private const long LargestMoneyNegation = long.MinValue;
+
+    public void Negate()
+    {
+        switch (Type.Xvt)
+        {
+            case TdsTypeCode.SqlInt when Value.Value == int.MinValue:
+                SetType(TypeInfoConstruction.CreateWithPrecision(TdsTypeCode.Numeric, false, 10, 0));
+                Value = Value with { Value = 0, Text = SmallestIntMagnitude.ToString(CultureInfo.InvariantCulture) };
+                break;
+            case TdsTypeCode.SqlInt:
+                Value = Value with { Value = -Value.Value, Text = Negated(Value.Text) };
+                break;
+            case TdsTypeCode.SqlDecimal or TdsTypeCode.Numeric when Negated(Value.Text) == int.MinValue.ToString(CultureInfo.InvariantCulture):
+                SetType(TypeInfoConstruction.Create(TdsTypeCode.SqlInt, false));
+                Value = Value with { Value = int.MinValue, Text = Negated(Value.Text) };
+                break;
+            case TdsTypeCode.SqlDecimal or TdsTypeCode.Numeric or TdsTypeCode.SqlFloat:
+                Value = Value with { Text = Negated(Value.Text) };
+                break;
+            case TdsTypeCode.Money:
+                if (Value.Text == LargestMoneyNegation.ToString(CultureInfo.InvariantCulture))
+                {
+                    throw new NotSupportedException("negation of the smallest money value");
+                }
+
+                Value = Value with { Text = Negated(Value.Text) };
+                break;
+            default:
+                throw new NotSupportedException($"negation of a constant of type code {Type.Xvt}");
+        }
+    }
+
+    private static string? Negated(string? text) =>
+        text is null ? null : text.StartsWith('-') ? text[1..] : "-" + text;
 
     public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
     {
@@ -47,12 +88,7 @@ public sealed class BoundConvert : ConvertOperator
     {
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(derivation);
-        if (!Inserted)
-        {
-            derivation.DeriveExplicitConversion(node);
-        }
-
-        return true;
+        return Inserted || derivation.DeriveExplicitConversion(node, raise);
     }
 }
 
@@ -154,6 +190,32 @@ public sealed class BoundIntrinsic(object arena, BuiltinRuleEntry entry) : Bound
     {
         ArgumentNullException.ThrowIfNull(derivation);
         return derivation.DeriveIntrinsic(node, Entry, raise);
+    }
+}
+
+public sealed class BoundCase(object arena, DominantOperator current, int conditionCount) : BoundOperator(arena, EmptyType, 1, 0)
+{
+    public override int ClassNo => ScalarClassNo.Case;
+
+    public DominantOperator Operator { get; } = current;
+
+    public int ConditionCount { get; } = conditionCount;
+
+    public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
+    {
+        var copy = new BoundCase(arena, Operator, ConditionCount);
+        copy.CopyHeaderFrom(this);
+        return copy;
+    }
+
+    public override void AfterCopy(BoundExpression node)
+    {
+    }
+
+    public override bool DeriveType(BoundExpression node, ScalarDerivation derivation, bool raise)
+    {
+        ArgumentNullException.ThrowIfNull(derivation);
+        return derivation.DeriveCase(node, raise);
     }
 }
 

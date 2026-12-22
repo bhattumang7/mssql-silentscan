@@ -26,26 +26,6 @@ public sealed partial class ScalarDerivation
 
     public object Arena => this;
 
-    public void DeriveExplicitConversion(BoundExpression node)
-    {
-        ArgumentNullException.ThrowIfNull(node);
-        var convert = (BoundConvert)node.Operator;
-        var child = node.Children[0]!.Operator;
-        var target = convert.Type;
-        byte coercibility = 0;
-        if (TypeInfoConstruction.IsCharacterOrEncryptedCharacter(target))
-        {
-            var inherits = TypeInfoConstruction.IsCharacterOrEncryptedCharacter(child.Type);
-            target = target with { CollationWord = inherits ? child.Type.CollationWord : _session.DefaultCollationWord };
-            coercibility = inherits ? child.Coercibility : (byte)1;
-        }
-
-        var nullable = (child.Type.Flags & NotNullFlag) == 0 || !_session.ConvertsWithoutError(child.Type, target);
-        convert.SetType(target with { Flags = nullable ? (byte)(target.Flags & ~NotNullFlag) : (byte)(target.Flags | NotNullFlag) });
-        convert.Coercibility = coercibility;
-        convert.TypeDerived = true;
-    }
-
     public bool DeriveByRules(BoundExpression node, int kind, int firstRule, int ruleCount, bool raise)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -57,8 +37,9 @@ public sealed partial class ScalarDerivation
         var op = node.Operator;
         var operands = node.Children.Select(child => OperandOf(child!.Operator)).ToArray();
         var rules = new Rules(this, node, new RuleOperator(op.ClassNo, kind, op.IntrinsicId, 0), operands);
+        var raisedBefore = Errors.Raised.Count;
         var succeeded = rules.Derive(firstRule, ruleCount, raise);
-        if (!succeeded)
+        if (!succeeded || Errors.Raised.Count > raisedBefore)
         {
             return false;
         }
@@ -153,12 +134,20 @@ public sealed partial class ScalarDerivation
         return true;
     }
 
-    private static RuleOperand OperandOf(BoundOperator op) => new(
-        op.Type,
-        op.Coercibility,
-        op.ClassNo,
-        op is IdentifierOperator { Value.Kind: ValueReferenceKind.Variable },
-        op is BoundConstant constant ? constant.Value : null);
+    private static RuleOperand OperandOf(BoundOperator op)
+    {
+        var column = (op as IdentifierOperator)?.Value as ScannedColumnValueReference;
+        return new RuleOperand(
+            op.Type,
+            op.Coercibility,
+            op.ClassNo,
+            op is IdentifierOperator { Value.Kind: ValueReferenceKind.Variable },
+            op is BoundConstant constant ? constant.Value : null)
+        {
+            TableName = column?.TableName,
+            ColumnName = column?.TableName is null ? null : column.Name,
+        };
+    }
 
     private bool CastChild(BoundExpression node, int index, CastTarget target, bool raise)
     {
@@ -166,7 +155,7 @@ public sealed partial class ScalarDerivation
         var insertion = ImplicitCastInsertion.Plan(child.Operator.Type, child.Operator.Coercibility, target, raise, false, false, _session);
         if (insertion.ErrorNumber != 0)
         {
-            _session.Report(new EngineError(insertion.ErrorNumber));
+            _session.Report(ConversionErrorReport.Create(insertion.ErrorNumber, child.Operator.Type, target.Type, null, null, node.Operator.LineNumber));
             return false;
         }
 

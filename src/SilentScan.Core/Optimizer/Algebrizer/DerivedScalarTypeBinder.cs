@@ -1,4 +1,5 @@
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
@@ -7,6 +8,8 @@ public sealed record DerivedScalarType(SqlType? Type, string? Unsupported = null
 
 public static class DerivedScalarTypeBinder
 {
+    private const byte UntypedCode = 0x1f;
+
     public static DerivedScalarType Derive(ScalarOp expr, ColRefTable colRefs, BindSession session)
     {
         ArgumentNullException.ThrowIfNull(expr);
@@ -16,13 +19,15 @@ public static class DerivedScalarTypeBinder
         try
         {
             var root = new BoundExpressionBuilder(colRefs, session, derivation).Build(expr);
-            if (!ScalarTreeTypeDerivation.Derive(root, derivation, false, true))
+            var derived = ScalarTreeTypeDerivation.Derive(root, derivation, false, true);
+            var raised = derivation.Errors.Raised;
+            if (!derived || raised.Count > raisedBefore)
             {
-                var raised = derivation.Errors.Raised;
-                return new DerivedScalarType(null, Refused: true, ErrorNumber: raised.Count > raisedBefore ? raised[^1].Number : 0);
+                return new DerivedScalarType(null, Refused: true, ErrorNumber: raised.Count > raisedBefore ? raised[raisedBefore].Number : 0);
             }
 
-            return new DerivedScalarType(SqlTypeInfo.ToSqlType(root.Operator.Type, CollationOf));
+            var output = root.Operator.Type.Xvt == UntypedCode ? TypeInfoConstruction.Create(TdsTypeCode.SqlInt, true) : root.Operator.Type;
+            return new DerivedScalarType(SqlTypeInfo.ToSqlType(output, CollationOf));
         }
         catch (NotSupportedException missing)
         {

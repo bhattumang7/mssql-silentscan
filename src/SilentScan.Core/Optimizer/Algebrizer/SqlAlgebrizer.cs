@@ -1315,7 +1315,12 @@ public static class SqlAlgebrizer
                 new ScaArithmetic(
                     "Subtract",
                     new ScaConst(0, new SqlType(SqlTypeCategory.Int), false),
-                    BindScalar(unary.Expression, ctx, scope)),
+                    BindScalar(unary.Expression, ctx, scope))
+                {
+                    IsUnary = true,
+                },
+            UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.BitwiseNot =>
+                BindBitwiseNot(BindScalar(unary.Expression, ctx, scope)),
             UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Positive =>
                 BindScalar(unary.Expression, ctx, scope),
             VariableReference varRef => ctx.TryResolveParam(varRef.Name, out var boundParam)
@@ -1419,6 +1424,9 @@ public static class SqlAlgebrizer
 
         return result;
     }
+
+    private static ScaUnsupported BindBitwiseNot(ScalarOp operand) =>
+        new(nameof(UnaryExpression), ColRefSet.Empty) { ComplementOperand = operand };
 
     private static ScaCase BindSimpleCase(SimpleCaseExpression simple, AlgebrizerContext ctx, BindScope scope)
     {

@@ -14,6 +14,10 @@ public sealed record RuleOperand(TypeInfo Type, byte Coercibility, int ClassNo, 
 
     public bool IsColumnReference => ClassNo == ScalarClassNo.Identifier && !IsVariable;
 
+    public string? TableName { get; init; }
+
+    public string? ColumnName { get; init; }
+
     public RuleConstant Folded => Constant ?? throw new InvalidOperationException("The constant operand has no value.");
 }
 
@@ -103,8 +107,6 @@ public abstract partial class OperatorRuleDerivation(RuleOperator expression, IR
     protected abstract bool AggregateAnswers(int question);
 
     protected abstract bool TryCastOperand(int index, AlgTypeInfo target, bool raise);
-
-    protected abstract void ReportNoMatch(int bestCode, int bestScore, int bestRule);
 
     public bool Derive(int firstRule, int ruleCount, bool raise)
     {
@@ -451,9 +453,18 @@ public abstract partial class OperatorRuleDerivation(RuleOperator expression, IR
         }
 
         var keepPadding = expression.ClassNo == ScalarClassNo.Intrinsic && CompatibilityLevel < 100 && expression.IntrinsicId == 0x178;
-        var options = new ConversionTargetOptions(raise, precision, keepPadding, unlimited, collation);
+        var options = new ConversionTargetOptions(raise, precision, keepPadding, unlimited, collation)
+        {
+            NamesTableColumn = operands[index].ColumnName is not null,
+        };
         var result = ConversionTargetType.Convert(element, finalized, options, ConversionEnvironment(index));
         _elements[index] = result.Type;
+        if (result.ErrorNumber != 0)
+        {
+            var operand = operands[index];
+            errors.Report(ConversionErrorReport.Create(result.ErrorNumber, element.Type, result.Target, operand.TableName, operand.ColumnName, LineNumber));
+        }
+
         return result.Succeeded;
     }
 

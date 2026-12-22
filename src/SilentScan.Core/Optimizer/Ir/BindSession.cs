@@ -97,7 +97,7 @@ public sealed partial class BindSession :
     public bool ConvertsWithoutError(TypeInfo source, TypeInfo target) => CastRequirements.ConvertsWithoutError(source, target, this);
 
     public bool SafeToDiscardForRemote(TypeInfo source, TypeInfo target) =>
-        CastRequirements.SafeToDiscardForRemote(source, target, (_, _) => throw Unsupported("RemoteStringPairRule"));
+        CastRequirements.SafeToDiscardForRemote(source, target, TypeInfoEquality.IsEqualCollation);
 
     public bool IsNativelyCompiled(QueryBindState query) => Settings.NativelyCompiledModule;
 
@@ -115,6 +115,8 @@ public sealed partial class BindSession :
 
     public ConvertOperator CreateConvertOperator(object arena, TypeInfo target, uint flags, int style, uint lineNumber) =>
         new BoundConvert(arena, target, flags, style, lineNumber) { Inserted = true };
+
+    public void NegateConstant(BoundOperator constant) => ((BoundConstant)constant).Negate();
 
     public bool NeedsConversion(TypeInfo source, TypeInfo target, bool ansiPadding) => ConversionNeed.Needed(source, target, ansiPadding, 0, this);
 

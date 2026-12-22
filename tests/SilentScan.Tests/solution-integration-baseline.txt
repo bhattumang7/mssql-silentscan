@@ -10,7 +10,6 @@ file SilentScan.Core/Optimizer/Engine/Migration/EngineMigrationEvaluator.cs
 file SilentScan.Core/Optimizer/Engine/Migration/EngineParityDiagnostics.cs
 file SilentScan.Core/Optimizer/Engine/Migration/EnginePrecisionLossBridge.cs
 file SilentScan.Core/Optimizer/Engine/Migration/ModuleUpgradeScanner.cs
-file SilentScan.Core/Optimizer/Ir/ArithmeticOperatorNames.cs
 file SilentScan.Core/Optimizer/Ir/ByteStringHash.cs
 file SilentScan.Core/Optimizer/Ir/ClientEncryptedParameter.cs
 file SilentScan.Core/Optimizer/Ir/CollationWordFlags.cs
@@ -68,9 +67,6 @@ file SilentScan.Core/Optimizer/Ir/TableMetadataBinder.cs
 file SilentScan.Core/Optimizer/Ir/TableReferenceBinding.cs
 file SilentScan.Core/Optimizer/Ir/TableReferenceCalleeChecks.cs
 file SilentScan.Core/Optimizer/Ir/TableSampleCheck.cs
-file SilentScan.Core/Optimizer/Ir/TypeClassPredicates.cs
-file SilentScan.Core/Optimizer/Ir/TypeCodeNames.cs
-file SilentScan.Core/Optimizer/Ir/TypeDisplayName.cs
 file SilentScan.Core/Optimizer/Ir/TypeOrderComparison.cs
 file SilentScan.Core/Optimizer/Ir/UdtBinaryTypeDerivation.cs
 file SilentScan.Core/Optimizer/Ir/VariableDeclarationBinder.cs
@@ -147,7 +143,6 @@ type SystemProcedureFilter
 type TableMetadata
 type TableMetadataBinder
 type TriggerDeltaNameSpace
-type TypeDisplayName
 type UdtBinaryTypeDerivation
 type ValueReferenceMap
 type VariableDeclarationBinder

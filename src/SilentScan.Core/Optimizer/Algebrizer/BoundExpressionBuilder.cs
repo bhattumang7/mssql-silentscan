@@ -19,6 +19,10 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
 
     private const byte NotNullFlag = 1;
 
+    private const int NegateOperation = 5;
+
+    private const int BitwiseNotOperation = 10;
+
     public BoundExpression Build(ScalarOp op)
     {
         ArgumentNullException.ThrowIfNull(op);
@@ -31,6 +35,8 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
             ScaComp comparison => BuildComparison(comparison),
             ScaIsNull isNull => BuildNullTest(isNull),
             ScaLogical logical => Node(new BoundLogical(derivation.Arena, LogicalKind(logical.Operator)), [.. logical.Children]),
+            ScaArithmetic { IsUnary: true } unary => BuildNegation(unary.Right),
+            ScaUnsupported { ComplementOperand: { } operand } => BuildComplement(operand),
             ScaArithmetic arithmetic => Node(new ArithmeticOperator(derivation.Arena, OperationOf(arithmetic.Operator), BoundOperator.EmptyType, 0), arithmetic.Left, arithmetic.Right),
             ScaIntrinsic function => BuildIntrinsic(function),
             ScaCase choice => BuildCase(choice),
@@ -49,6 +55,21 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
 
     private BoundExpression Underived(int classNo, string missing, ScalarOp[] children) =>
         Node(new BoundUnderivedOperator(derivation.Arena, classNo, missing), children);
+
+    private BoundExpression BuildComplement(ScalarOp operand) =>
+        ArithmeticGeneration.Build(derivation.Arena, BitwiseNotOperation, 0, Build(operand), null, 0, session);
+
+    private BoundExpression BuildNegation(ScalarOp operand)
+    {
+        var built = Build(operand);
+        if (built.Operator is BoundConstant { Type.Xvt: TdsTypeCode.SqlDecimal or TdsTypeCode.Numeric or TdsTypeCode.SqlInt or TdsTypeCode.SqlFloat or TdsTypeCode.Money } constant)
+        {
+            constant.Negate();
+            return built;
+        }
+
+        return ArithmeticGeneration.Build(derivation.Arena, NegateOperation, 0, built, null, 0, session);
+    }
 
     private BoundExpression BuildNullTest(ScaIsNull test)
     {
@@ -111,7 +132,8 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
     {
         var column = colRefs.Get(id);
         var type = TypeOf(column.Type, column.IsNullable, "a column");
-        return Identifier(type, LabelOf(column.Type, ImplicitLabel), new ScannedColumnValueReference(column.BaseColumnName ?? column.DebugName, type.CollationWord));
+        var reference = new ScannedColumnValueReference(column.BaseColumnName ?? column.DebugName, type.CollationWord) { TableName = column.BaseTable?.QualifiedName };
+        return Identifier(type, LabelOf(column.Type, ImplicitLabel), reference);
     }
 
     private BoundExpression BuildConstant(ScaConst constant)
@@ -176,9 +198,19 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
     {
         var name = function.FunctionName.ToUpperInvariant();
         ScalarOp[] arguments = [.. function.Arguments];
-        if (name is "COALESCE" or "IIF" or "NULLIF")
+        if (name == "COALESCE")
         {
-            return Underived(ScalarClassNo.Case, $"CASE result type derivation ({name})", arguments);
+            return BuildCoalesce(arguments);
+        }
+
+        if (name == "NULLIF" && arguments.Length == 2)
+        {
+            return BuildNullIf(arguments[0], arguments[1]);
+        }
+
+        if (name == "IIF" && arguments.Length == 3)
+        {
+            return Case(DominantOperator.Case, [Build(arguments[0])], [Build(arguments[1]), Build(arguments[2])]);
         }
 
         var declared = function.ExplicitReturnType;
@@ -198,10 +230,27 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
             : throw new NotSupportedException($"{nameof(ScaIntrinsic)} {name}");
     }
 
+    private BoundExpression Case(DominantOperator current, BoundExpression[] conditions, BoundExpression[] results) =>
+        new(new BoundCase(derivation.Arena, current, conditions.Length), [.. conditions, .. results]);
+
     private BoundExpression BuildCase(ScaCase choice)
     {
-        var children = choice.Branches.SelectMany(branch => new[] { branch.When, branch.Then });
-        return Underived(ScalarClassNo.Case, "CASE result type derivation", choice.Else is null ? [.. children] : [.. children, choice.Else]);
+        BoundExpression[] conditions = [.. choice.Branches.Select(branch => Build(branch.When))];
+        BoundExpression[] results = [.. choice.Branches.Select(branch => Build(branch.Then)), choice.Else is null ? UntypedNull() : Build(choice.Else)];
+        return Case(DominantOperator.Case, conditions, results);
+    }
+
+    private BoundExpression BuildCoalesce(ScalarOp[] arguments)
+    {
+        BoundExpression[] conditions = [.. arguments.Take(arguments.Length - 1).Select(argument => BuildNullTest(new ScaIsNull(argument, true)))];
+        BoundExpression[] results = [.. arguments.Select(Build)];
+        return Case(DominantOperator.Coalesce, conditions, results);
+    }
+
+    private BoundExpression BuildNullIf(ScalarOp first, ScalarOp second)
+    {
+        var condition = BuildComparison(new ScaComp(ComparisonOperator.Equal, first, second));
+        return Case(DominantOperator.NullIf, [condition], [UntypedNull(), Build(first)]);
     }
 
     private BoundExpression BuildInList(ScaInList list)

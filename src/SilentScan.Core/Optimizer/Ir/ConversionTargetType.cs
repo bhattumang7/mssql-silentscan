@@ -9,14 +9,17 @@ public readonly record struct ConversionTargetOptions(
     byte PrecisionOverride,
     bool KeepTrailingPadding,
     bool UnlimitedLength,
-    uint CollationOverride);
+    uint CollationOverride)
+{
+    public bool NamesTableColumn { get; init; }
+}
 
 public interface IConversionTargetEnvironment : IImplicitConversionEnvironment, ISafeConversionEnvironment, IAnsiPaddingSetting
 {
     int DefaultCollationWord { get; }
 }
 
-public readonly record struct ConversionTargetResult(bool Succeeded, AlgTypeInfo Type);
+public readonly record struct ConversionTargetResult(bool Succeeded, AlgTypeInfo Type, int ErrorNumber = 0, TypeInfo Target = default);
 
 public static class ConversionTargetType
 {
@@ -48,9 +51,10 @@ public static class ConversionTargetType
         }
 
         var fake = StandInType(target, source);
-        if (!ImplicitConversionCheck.Check(self.Type, fake, options.AllowCompileTimeRaise, false, environment).Allowed)
+        var check = ImplicitConversionCheck.Check(self.Type, fake, options.AllowCompileTimeRaise, false, new OperandView(environment, options.NamesTableColumn));
+        if (!check.Allowed)
         {
-            return new ConversionTargetResult(false, self);
+            return new ConversionTargetResult(false, self, check.ErrorNumber, fake);
         }
 
         var nullable = (self.Type.Flags & NotNullBit) == 0;
@@ -279,4 +283,27 @@ public static class ConversionTargetType
 
     private static bool HasStringCollation(byte xvt) =>
         xvt is TdsTypeCode.SqlChar or TdsTypeCode.NChar or TdsTypeCode.VarChar or TdsTypeCode.NVarChar or TdsTypeCode.Text or TdsTypeCode.NText;
+
+    private sealed class OperandView(IImplicitConversionEnvironment inner, bool namesTableColumn) : IImplicitConversionEnvironment
+    {
+        public bool ConsultsEncryptionChange => false;
+
+        public bool HasBindEnvironment => false;
+
+        public bool HasExpression => true;
+
+        public bool ExpressionNamesSimpleColumn => namesTableColumn;
+
+        public bool AreUdtsEquivalent(TypeInfo source, TypeInfo target) => inner.AreUdtsEquivalent(source, target);
+
+        public int VectorDimensionCapacity(TypeInfo vector) => inner.VectorDimensionCapacity(vector);
+
+        public int CodePageOfCollation(int collationWord) => inner.CodePageOfCollation(collationWord);
+
+        public bool CanCollateNonNChar(int collationWord) => inner.CanCollateNonNChar(collationWord);
+
+        public bool IsCodePageSupported(int codePage) => inner.IsCodePageSupported(codePage);
+
+        public bool IsLegacyLobTargetEligible(TypeInfo target) => inner.IsLegacyLobTargetEligible(target);
+    }
 }
