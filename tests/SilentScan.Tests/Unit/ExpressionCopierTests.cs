@@ -249,9 +249,9 @@ public sealed class ExpressionCopierTests
         var fromBinding = new VariableValueReference("b", 1);
         var table = new Table
         {
-            Binding = new TableBinding { Source = new TableSource { SourceKind = kind, DefaultReference = fromDefault }, Reference = fromBinding },
+            Binding = new TableSourceBinding { Source = new TableSource { SourceKind = kind, DefaultReference = fromDefault }, Reference = fromBinding },
         };
-        var target = new Table { Binding = new TableBinding { Source = new TableSource() } };
+        var target = new Table { Binding = new TableSourceBinding { Source = new TableSource() } };
         var holder = new BoundExpression(new Special(1) { Table = table });
         var child = wrapped ? new BoundExpression(new Special(0xce), holder) : holder;
         Copy(new BoundExpression(new Special(0xce) { CursorFlags = 8 }, child), map: new Map { MappedTable = target });

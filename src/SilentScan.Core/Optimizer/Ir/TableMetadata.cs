@@ -7,7 +7,7 @@ public sealed class TableSource
     public ValueReference? DefaultReference { get; init; }
 }
 
-public sealed class TableBinding
+public sealed class TableSourceBinding
 {
     public required TableSource Source { get; init; }
 
@@ -18,7 +18,7 @@ public abstract class TableMetadata
 {
     public byte TableFlags { get; init; }
 
-    public TableBinding? Binding { get; init; }
+    public TableSourceBinding? Binding { get; init; }
 
     public abstract void RebindTableVariable(string name);
 
