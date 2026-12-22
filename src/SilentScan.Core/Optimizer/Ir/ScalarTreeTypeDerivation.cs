@@ -28,6 +28,7 @@ public static class ScalarTreeTypeDerivation
             }
         }
 
+        derivation.Consume(node);
         if (!node.Operator.DeriveType(node, derivation, raise))
         {
             return false;

@@ -126,7 +126,7 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
         }
 
         var operand = SqlTypeInfo.ToOperandType(type, CollationNameOf(type), nullable)
-            ?? throw new NotSupportedException($"operand of category {type.Category}");
+            ?? throw new NotSupportedException($"not read: typing of a {type.Category} operand");
         return session.Settings.AnsiPaddingOn ? TrimFlagRules.SetNoTrimOn(operand) : operand;
     }
 

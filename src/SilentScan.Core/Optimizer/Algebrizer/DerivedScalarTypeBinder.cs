@@ -37,6 +37,11 @@ public static class DerivedScalarTypeBinder
                 return new DerivedScalarType(null, Refused: true, ErrorNumber: raised.Count > raisedBefore ? raised[raisedBefore].Number : 0);
             }
 
+            if (derivation.NotEvaluated is { } missingValue)
+            {
+                return new DerivedScalarType(null, missingValue);
+            }
+
             var output = result.Operator.Type.Xvt == UntypedCode ? TypeInfoConstruction.Create(TdsTypeCode.SqlInt, true) : result.Operator.Type;
             return new DerivedScalarType(SqlTypeInfo.ToSqlType(output, CollationOf));
         }

@@ -262,7 +262,7 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
             throw new NotSupportedException($"collation word of {collation}");
         }
 
-        var operand = SqlTypeInfo.ToOperandType(type, collation, false) ?? throw new NotSupportedException($"operand of category {type.Category}");
+        var operand = SqlTypeInfo.ToOperandType(type, collation, false) ?? throw new NotSupportedException($"not read: typing of a {type.Category} operand");
         if (value is decimal)
         {
             operand = operand with { Xvt = TdsTypeCode.Numeric };
