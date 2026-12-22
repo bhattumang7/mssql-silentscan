@@ -30,6 +30,23 @@ public sealed class ScannedCatalogAccessTests
         return table;
     }
 
+    [Theory]
+    [InlineData(true, "INSERT", false, false, "dbo.t", (byte)0)]
+    [InlineData(true, "INSERT", true, false, "dbo.t", (byte)2)]
+    [InlineData(true, "INSERT", false, true, "dbo.t", (byte)4)]
+    [InlineData(true, "INSERT", true, true, "dbo.t", (byte)6)]
+    [InlineData(false, "INSERT", false, false, "dbo.t", null)]
+    [InlineData(true, "UPDATE", false, false, "dbo.t", null)]
+    [InlineData(true, "INSERT", false, false, "sales.o", null)]
+    public void TheInsteadOfInsertTriggerOfAScannedTableCarriesItsFlags(
+        bool insteadOf, string action, bool disabled, bool notForReplication, string parent, byte? flags)
+    {
+        var access = Access();
+        access.Catalog.AddTriggerEvent(new CatalogTriggerEvent("dbo.tr", parent, action, insteadOf, disabled, false, false, "dbo.tr", 0, notForReplication));
+
+        Assert.Equal(flags, access.FindObject("dbo.t")!.Relation!.InsteadOfInsertTriggerFlags);
+    }
+
     [Fact]
     public void AScannedTableAttachesAndBinds()
     {

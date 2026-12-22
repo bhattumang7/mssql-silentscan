@@ -1,5 +1,6 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 
 namespace SilentScan.Core.Optimizer.Cardinality;
 
@@ -923,7 +924,7 @@ public static class JoinCardinalityEstimator
 
         var dimTotal = HistogramEvaluator.TotalHistogramRows(dimStat, dimSide.BaseRows);
         var dimBaseDistinct = HistogramEvaluator.DistinctCount(dimStat, Math.Max(1.0, dimSide.BaseRows));
-        if (dimTotal <= 0.0 || !IsAssumeUniqueStat(dimStat, dimTotal, dimBaseDistinct))
+        if (dimTotal <= 0.0 || !IsAssumeUniqueStat(dimTotal, dimBaseDistinct))
         {
             return null;
         }
@@ -946,16 +947,8 @@ public static class JoinCardinalityEstimator
         return CardinalityConstants.ClampSelectivity(Math.Min(scaled, cap));
     }
 
-    internal static bool IsAssumeUniqueStat(CatalogStatisticsInfo stat, double totalRows, double distinctCount)
-    {
-        if (distinctCount <= 0.0 || totalRows <= 0.0)
-        {
-            return false;
-        }
-
-        return (NullRows(stat) <= 0.0 && totalRows <= distinctCount * 1.1)
-            || distinctCount >= totalRows * 0.999;
-    }
+    internal static bool IsAssumeUniqueStat(double totalRows, double distinctCount) =>
+        WalkHistogram.AssumeUnique(totalRows, distinctCount, distinctCount);
 
     private static double NullRows(CatalogStatisticsInfo stat)
     {

@@ -31,6 +31,34 @@ public static class PredicateConjuncts
         }
     }
 
+    public static void CollectConstraintConjuncts(ScalarOp expression, ICollection<ScalarOp> output)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(output);
+
+        if (expression is ScaLogical { Operator: LogicalBoolOp.And } conjunction)
+        {
+            foreach (var child in conjunction.Children)
+            {
+                if (child is ScaLogical { Operator: LogicalBoolOp.And })
+                {
+                    CollectConstraintConjuncts(child, output);
+                }
+                else
+                {
+                    output.Add(child);
+                }
+            }
+
+            return;
+        }
+
+        if (expression is not ScaConst { IsNull: false, Value: true })
+        {
+            output.Add(expression);
+        }
+    }
+
     public static bool IsTrue(BoundExpression expression)
     {
         ArgumentNullException.ThrowIfNull(expression);

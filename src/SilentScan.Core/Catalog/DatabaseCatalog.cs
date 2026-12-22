@@ -475,6 +475,18 @@ public sealed class DatabaseCatalog
     public void RemoveSynonym(string qualifiedName) =>
         _synonymTargetsByQualifiedName.Remove(qualifiedName);
 
+    public bool TryGetSynonymTarget(string qualifiedName, out string targetQualifiedName)
+    {
+        if (!_synonymTargetsByQualifiedName.TryGetValue(qualifiedName, out var target))
+        {
+            targetQualifiedName = "";
+            return false;
+        }
+
+        targetQualifiedName = StripSelfReferencingDatabasePrefix(target);
+        return true;
+    }
+
     public string ResolveSynonymName(string qualifiedName)
     {
         var seen = new HashSet<string>(_identifierComparer);

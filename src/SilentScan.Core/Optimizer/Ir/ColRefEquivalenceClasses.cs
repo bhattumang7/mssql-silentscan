@@ -39,6 +39,26 @@ public sealed class ColRefEquivalenceClasses
         return new ColRefEquivalenceClasses(next);
     }
 
+    public ColRefEquivalenceClasses AddParentEquivalences(
+        IReadOnlyList<ColRefId> childColumns,
+        IReadOnlyList<ColRefId> parentColumns)
+    {
+        ArgumentNullException.ThrowIfNull(childColumns);
+        ArgumentNullException.ThrowIfNull(parentColumns);
+
+        var firstPosition = new Dictionary<ColRefId, int>();
+        var result = this;
+        for (var i = 0; i < childColumns.Count; i++)
+        {
+            if (!firstPosition.TryAdd(childColumns[i], i))
+            {
+                result = result.AddEquality(parentColumns[firstPosition[childColumns[i]]], parentColumns[i]);
+            }
+        }
+
+        return result;
+    }
+
     public ColRefEquivalenceClasses Merge(ColRefEquivalenceClasses other)
     {
         ArgumentNullException.ThrowIfNull(other);

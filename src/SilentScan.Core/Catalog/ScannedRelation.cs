@@ -74,6 +74,8 @@ public sealed class ScannedRelation : ICatalogRelation
 
     public uint InternalTableKind => 0;
 
+    public byte? InsteadOfInsertTriggerFlags { get; init; }
+
     public bool IsTemporalCurrentTable =>
         table is not null && catalog.TemporalTablePairs.Any(pair => catalog.IdentifierComparer.Equals(pair.CurrentTableQualifiedName, table.QualifiedName));
 

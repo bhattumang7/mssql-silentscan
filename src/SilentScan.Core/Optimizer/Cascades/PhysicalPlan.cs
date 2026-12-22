@@ -52,16 +52,8 @@ public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bo
 
     public static readonly PhysicalProperties AnyParallel = new([], Parallel: true);
 
-    public static double CalculateChildRowGoal(double childCard, double parentCard, double parentRowGoal)
-    {
-        if (parentRowGoal <= 0.0 || parentRowGoal >= parentCard || childCard <= 0.0 || parentCard <= 0.0)
-        {
-            return 0.0;
-        }
-
-        var goal = Math.Max(1.0, parentRowGoal * (childCard / parentCard));
-        return goal < childCard ? goal : 0.0;
-    }
+    public static double CalculateChildRowGoal(double childCard, double parentCard, double parentRowGoal) =>
+        RowGoalModel.CalculateChildsRowGoal(childCard, parentCard, parentRowGoal).RowGoal;
 
     public bool Equals(PhysicalProperties? other)
     {

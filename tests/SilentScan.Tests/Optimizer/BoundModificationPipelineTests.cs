@@ -156,8 +156,7 @@ public sealed class BoundModificationPipelineTests
 
         Assert.Equal(7u, copy.ObjectId);
         Assert.Equal(0u, copy.QueryOrdinal);
-        Assert.NotSame(source.Enclosing, copy.Enclosing);
-        Assert.Equal(8u, copy.Enclosing!.ObjectId);
+        Assert.Same(source.Enclosing, copy.Enclosing);
     }
 
     [Fact]

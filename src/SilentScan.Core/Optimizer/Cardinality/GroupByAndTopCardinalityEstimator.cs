@@ -87,42 +87,10 @@ public static class GroupByAndTopCardinalityEstimator
         CatalogStatisticsInfo stat,
         CatalogTable table,
         string column,
-        double selectivity,
-        double baseRows,
-        double baseDistinct)
+        double selectivity)
     {
         var columnType = table.Columns.FirstOrDefault(c => string.Equals(c.Name, column, StringComparison.OrdinalIgnoreCase))?.Type;
-        var histogram = WalkHistogram.Build(stat, columnType);
-        if (histogram is null)
-        {
-            return null;
-        }
-
-        var totalRows = histogram.TotalRows;
-        var sampleRows = EngineHistogramJoinWalk.Clamp(totalRows * selectivity);
-        var distinct = EngineHistogramJoinWalk.Clamp(
-            ProbSampleWithoutReplacement(totalRows, histogram.MinDensity, sampleRows) * histogram.MinDistinct);
-        if (histogram.NullRows > 0.0)
-        {
-            distinct = EngineHistogramJoinWalk.Clamp(
-                distinct + EngineHistogramJoinWalk.Clamp(
-                    ProbSampleWithoutReplacement(totalRows, histogram.NullDensity, sampleRows) * histogram.NullDistinct));
-        }
-
-        foreach (var step in histogram.Steps)
-        {
-            var groupSize = step.Distinct > 0.0 ? EngineHistogramJoinWalk.Clamp(step.Rows / step.Distinct) : 0.0;
-            var term = EngineHistogramJoinWalk.Clamp(
-                step.Distinct * ProbSampleWithoutReplacement(totalRows, groupSize, sampleRows));
-            distinct = EngineHistogramJoinWalk.Clamp(distinct + term);
-        }
-
-        if (histogram.TotalDistinct > 0.0 && distinct <= 0.0)
-        {
-            return ScaleDistinctCountForFilter(baseRows, baseDistinct, baseRows * selectivity);
-        }
-
-        return distinct;
+        return WalkHistogram.Build(stat, columnType)?.CardDistinctMunged(selectivity);
     }
 
     public static double CardGuessedDistinctCount(double rows, int columnCount)
@@ -276,7 +244,7 @@ public static class GroupByAndTopCardinalityEstimator
             if (groupByColumns.Count == 1 && safeFiltered < safeBase && options.Estimator == CardinalityEstimator.New
                 && HistogramEvaluator.FindLeadingColumnStatistics(table, groupByColumns[0]) is { } leading)
             {
-                munged = CardDistinctMunged(leading, table, groupByColumns[0], safeFiltered / safeBase, safeBase, baseDistinct);
+                munged = CardDistinctMunged(leading, table, groupByColumns[0], safeFiltered / safeBase);
             }
 
             var scaled = munged is { } mungedDistinct
@@ -357,7 +325,7 @@ public static class GroupByAndTopCardinalityEstimator
 
             var baseColDistinct = HistogramEvaluator.DistinctCount(stat, safeBase);
             var mungedDistinct = safeFiltered < safeBase && options.Estimator == CardinalityEstimator.New
-                ? CardDistinctMunged(stat, table, col, safeFiltered / safeBase, safeBase, baseColDistinct)
+                ? CardDistinctMunged(stat, table, col, safeFiltered / safeBase)
                 : null;
             var scaledCol = mungedDistinct is { } munged
                 ? Math.Clamp(munged, Math.Min(1.0, safeFiltered), safeFiltered)

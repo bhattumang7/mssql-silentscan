@@ -17,7 +17,15 @@ public sealed class TableHintState
 
     public ulong IndexHintWord { get; set; }
 
+    public ulong IndexHintTail { get; set; }
+
     public uint IndexHintCount { get; set; }
+
+    public int TargetIndexId { get; set; } = -1;
+
+    public uint TargetPartitionOrdinal { get; set; }
+
+    public TableHintState Copy() => (TableHintState)MemberwiseClone();
 }
 
 public sealed record BindName(string Text, int PartCount);
@@ -41,6 +49,16 @@ public sealed partial class TableBinding
     private const byte RestrictedComputedAllowedBits = 6;
 
     private const uint TriggerKind = 5;
+
+    private const ulong WriteTargetClearedHints = 0x840;
+
+    private const ulong OtherTargetClearedHints = 0x40;
+
+    private const ulong TargetClearedParsedHint = 0x100000;
+
+    private const byte DisabledTriggerBit = 2;
+
+    private const byte NotForReplicationTriggerBit = 4;
 
     public ushort TypeCode { get; set; }
 
@@ -259,18 +277,69 @@ public sealed partial class TableBinding
 
     public int NameByteLength => DisplayName.Length * 2;
 
+    public bool IsTable => TableObjectKinds.IsTable(Traits, ScopeDeclared);
+
+    public uint LogicalIdentityObjectId => Underlying.ObjectId;
+
+    public ushort IdentityDatabaseId => unchecked((ushort)Underlying.DatabaseId);
+
+    public ulong EffectiveHintFlags => Hints?.EffectiveFlags ?? 0;
+
+    public int TargetIndexId => Hints?.TargetIndexId ?? -1;
+
+    public uint TargetPartitionOrdinal => Hints?.TargetPartitionOrdinal ?? 0;
+
+    private TableBinding Underlying
+    {
+        get
+        {
+            var table = this;
+            while (table.IsBoundViaSynonym)
+            {
+                table = table.Enclosing!;
+            }
+
+            return table;
+        }
+    }
+
+    public void MarkModificationTarget()
+    {
+        for (var table = this; table is not null; table = table.Enclosing)
+        {
+            table.IsModificationTarget = true;
+        }
+    }
+
+    public void AdjustHintsForDmlTable()
+    {
+        if (Hints is null)
+        {
+            return;
+        }
+
+        var kept = ~(IsModificationTarget ? WriteTargetClearedHints : OtherTargetClearedHints);
+        Hints.EffectiveFlags &= kept;
+        Hints.ParsedFlags &= kept & ~TargetClearedParsedHint;
+    }
+
+    public bool HasInsteadOfInsertTrigger(bool replicationLogin)
+    {
+        if (Found?.Relation?.InsteadOfInsertTriggerFlags is not { } flags || (flags & DisabledTriggerBit) != 0)
+        {
+            return false;
+        }
+
+        return (flags & NotForReplicationTriggerBit) == 0 || !replicationLogin;
+    }
+
     public ObjectNameParts? GetParsedName() => IsBoundViaSynonym ? Enclosing!.ParsedName : ParsedName;
 
     public ObjectNameParts? GetExposedName() => ExposedName ?? GetParsedName();
 
     public bool IsSameObject(ushort databaseId, uint objectId, ushort number)
     {
-        var table = this;
-        while (table.IsBoundViaSynonym)
-        {
-            table = table.Enclosing!;
-        }
-
+        var table = Underlying;
         if (table.IsTransient || table.IsTriggerTable)
         {
             return false;

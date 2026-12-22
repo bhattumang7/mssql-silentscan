@@ -21,7 +21,7 @@ public sealed partial class SelectBinder
         return flags;
     }
 
-    private void BindView(BoundExpression node, GetOperator operation, TableBinding table, ICatalogAccess access, SelectFrame frame)
+    private void BindView(BoundExpression node, GetOperator operation, string viewName, TableBinding table, ICatalogAccess access, SelectFrame frame)
     {
         if (!lookup.Declared.TryGetValue(table, out var stored))
         {
@@ -31,7 +31,7 @@ public sealed partial class SelectBinder
         table.ColumnCount = (uint)stored.Count;
         var anchor = new ViewAnchorState { Table = table };
         ViewResolution Resolve() =>
-            new BoundViewReferenceBinder(session, operation.QualifiedName, new SelectBinder(session, table), query, lookup)
+            new BoundViewReferenceBinder(session, viewName, new SelectBinder(session, table), query, lookup)
                 .Resolve(anchor, query, access, new ViewBindSession(), session);
 
         var resolution = Resolve();
@@ -40,7 +40,7 @@ public sealed partial class SelectBinder
         {
             throw HasErrors
                 ? new EngineErrorException(session.Errors.Raised[0].Number)
-                : new NotSupportedException($"recompilation of view {operation.QualifiedName}");
+                : new NotSupportedException($"recompilation of view {viewName}");
         }
 
         frame.NameSpace = new BoundViewNameSpace(lookup, table) { Alias = operation.Correlation };

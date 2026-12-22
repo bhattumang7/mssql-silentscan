@@ -158,13 +158,9 @@ public static class GroupByAndSetOpCeCalculator
 
         var totalRows = CardinalityConstants.ApplyRowFloor(leftStats.RowCount + rightStats.RowCount, options.DisableOneRowFloor);
         var cols = new Dictionary<ColRefId, ColRefStatInfo>(mappings.Count);
-        var leftMap = new Dictionary<ColRefId, ColRefId>(mappings.Count);
-        var rightMap = new Dictionary<ColRefId, ColRefId>(mappings.Count);
 
         foreach (var map in mappings)
         {
-            leftMap[map.LeftCol] = map.OutputCol;
-            rightMap[map.RightCol] = map.OutputCol;
             leftStats.ColumnStats.TryGetValue(map.LeftCol, out var lInfo);
             rightStats.ColumnStats.TryGetValue(map.RightCol, out var rInfo);
             var dLeft = Math.Max(1.0, lInfo?.DistinctCount ?? 1.0);
@@ -184,7 +180,9 @@ public static class GroupByAndSetOpCeCalculator
                 IsAscendingKey: false);
         }
 
-        var combinedConstraints = leftStats.Constraints.Remap(leftMap).Union(rightStats.Constraints.Remap(rightMap));
+        var outputs = mappings.Select(m => m.OutputCol).ToList();
+        var combinedConstraints = leftStats.Constraints.Remap(mappings.Select(m => m.LeftCol).ToList(), outputs)
+            .Union(rightStats.Constraints.Remap(mappings.Select(m => m.RightCol).ToList(), outputs));
         var outStats = new EngineStatsState(
             totalRows,
             Math.Max(1.0, totalRows),

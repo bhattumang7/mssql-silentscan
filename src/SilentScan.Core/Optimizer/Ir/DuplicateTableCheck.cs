@@ -83,7 +83,7 @@ public static class DuplicateTableCheck
             return;
         }
 
-        var identity = new ColumnQualifier(ColumnQualifier.ObjectIdKind, 0, null, table.DatabaseId, table.ObjectId, 0, 0);
+        var identity = new ColumnQualifier(ColumnQualifier.ObjectIdKind, 0, null, table.IdentityDatabaseId, table.LogicalIdentityObjectId, 0, 0);
         (status, found) = LookupTable(left, identity);
         if (status == NotFound)
         {

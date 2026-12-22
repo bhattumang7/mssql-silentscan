@@ -155,8 +155,7 @@ internal static class EngineHistogramIntervalFilter
         result = null;
         var isString = hist.Kind == WalkKeyKind.SortOrderString;
         var continuous = !isString && hist.Kind == WalkKeyKind.Numeric && !hist.Discrete && IsContinuous(hist.MinKey.Value);
-        if (hist.Steps.Length == 0
-            || (!isString && !continuous && (hist.Kind != WalkKeyKind.Numeric || !IsIntegral(hist.MinKey.Value))))
+        if (!isString && !continuous && (hist.Kind != WalkKeyKind.Numeric || !IsIntegral(hist.MinKey.Value)))
         {
             return false;
         }
@@ -174,11 +173,13 @@ internal static class EngineHistogramIntervalFilter
             }
         }
 
-        if (!TryTranslate(hist, elements, compatibilityLevel, out var boundaries, out var supported) || !supported)
+        if (hist.IsEmpty)
         {
-            return false;
+            result = hist;
+            return true;
         }
 
+        var boundaries = Translate(hist, elements, compatibilityLevel);
         if (boundaries is { Count: 0 })
         {
             result = hist;
@@ -214,6 +215,17 @@ internal static class EngineHistogramIntervalFilter
         out double selectivity)
     {
         selectivity = 0.0;
+        if (inner.IsEmpty)
+        {
+            selectivity = 1.0;
+            return true;
+        }
+
+        if (outer.IsEmpty)
+        {
+            return true;
+        }
+
         if (inner.TotalRows <= 0.0)
         {
             selectivity = 1.0;
@@ -223,8 +235,7 @@ internal static class EngineHistogramIntervalFilter
         if (inner.Kind != WalkKeyKind.Numeric
             || outer.Kind != WalkKeyKind.Numeric
             || !IsIntegral(inner.MinKey.Value)
-            || !IsIntegral(outer.MinKey.Value)
-            || inner.Steps.Length == 0)
+            || !IsIntegral(outer.MinKey.Value))
         {
             return false;
         }
@@ -234,11 +245,7 @@ internal static class EngineHistogramIntervalFilter
             new(outer.MinKey.Value, GreaterThanOrEqual),
             new(outer.LastKey.Value, LessThanOrEqual),
         ];
-        if (!TryTranslate(inner, elements, compatibilityLevel, out var boundaries, out var supported) || !supported)
-        {
-            return false;
-        }
-
+        var boundaries = Translate(inner, elements, compatibilityLevel);
         if (boundaries is { Count: 0 })
         {
             selectivity = 1.0;
@@ -355,19 +362,14 @@ internal static class EngineHistogramIntervalFilter
         return step.Distinct <= 0.0 ? 0.0 : EngineHistogramJoinWalk.Clamp(step.Rows / step.Distinct);
     }
 
-    private static bool TryTranslate(
+    private static List<Boundary>? Translate(
         WalkHistogram hist,
         IReadOnlyList<IntervalElement> elements,
-        int compatibilityLevel,
-        out List<Boundary>? boundaries,
-        out bool supported)
+        int compatibilityLevel)
     {
-        boundaries = null;
-        supported = true;
         if (elements.Count == 0)
         {
-            boundaries = [];
-            return true;
+            return [];
         }
 
         var last = elements[^1];
@@ -377,7 +379,8 @@ internal static class EngineHistogramIntervalFilter
         var upperInclusive = upper is { } u && ((u.Code >> 1) & 1) == 1;
         var lowerInclusive = lower is { } l && ((l.Code >> 1) & 1) == 1;
         var upperMask = 4u;
-        if (!upperInclusive || !(hist.MinDensity > 0.0 && hist.MinDistinct > 0.0))
+        var minIncluded = hist.MinDensity > 0.0 && hist.MinDistinct > 0.0;
+        if (!upperInclusive || !minIncluded)
         {
             upperMask |= 2u;
         }
@@ -385,20 +388,26 @@ internal static class EngineHistogramIntervalFilter
         var lowerMask = lowerInclusive ? 1u : 3u;
         if (lower is { } lowBound && (lowerMask & Compare(hist.LastKey, Key(lowBound.Value))) != 0)
         {
-            return true;
+            return null;
         }
 
         if (upper is { } highBound && (upperMask & Compare(hist.MinKey, Key(highBound.Value))) != 0)
         {
-            return true;
+            return null;
         }
 
         var builder = new IntervalBuilder();
         var startIndex = 0;
         var seenAbove = false;
         var open = true;
+        var compat170 = compatibilityLevel >= 170;
         foreach (var element in elements)
         {
+            if (compat170 ? startIndex > hist.Steps.Length : startIndex >= hist.Steps.Length)
+            {
+                break;
+            }
+
             var key = Key(element.Value);
             var openAfter = ((element.Code >> 2) & 1) == 1;
             if (!seenAbove)
@@ -412,7 +421,7 @@ internal static class EngineHistogramIntervalFilter
 
                 if (againstMin == 2)
                 {
-                    var minEmpty = !(hist.MinDensity > 0.0 && hist.MinDistinct > 0.0);
+                    var minEmpty = !minIncluded;
                     var ignoredAtMin = element.Code == LessThan
                         || element.Code == GreaterThanOrEqual
                         || (element.Code is 2 or LessThanOrEqual && minEmpty)
@@ -423,8 +432,16 @@ internal static class EngineHistogramIntervalFilter
                         continue;
                     }
 
-                    supported = false;
-                    return true;
+                    var atMinCode = element.Code & ~1;
+                    if (compat170 && atMinCode == GreaterThan && Compare(key, hist.LastKey) != 1)
+                    {
+                        open = false;
+                        continue;
+                    }
+
+                    builder.Enqueue(new Boundary(hist.MinKey, 0, 1.0, atMinCode));
+                    open = openAfter;
+                    continue;
                 }
 
                 if (compatibilityLevel > 139)
@@ -467,19 +484,17 @@ internal static class EngineHistogramIntervalFilter
             {
                 var count = hist.Steps.Length;
                 builder.Enqueue(new Boundary(hist.LastKey, count, 1.0, 3));
-                boundaries = builder.FinalizeBoundaries();
-                if (boundaries is not null)
+                var closed = builder.FinalizeBoundaries();
+                if (closed is not null)
                 {
-                    return true;
+                    return closed;
                 }
             }
 
-            boundaries = [];
-            return true;
+            return [];
         }
 
-        boundaries = builder.FinalizeBoundaries();
-        return true;
+        return builder.FinalizeBoundaries();
     }
 
     private static bool TryLocate(WalkHistogram hist, WalkKey value, int startIndex, out int index, out double fraction)

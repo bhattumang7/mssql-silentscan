@@ -273,7 +273,8 @@ public sealed partial class SelectBinder
 
         ModificationTargetChecks.CheckSetup(table, query.ClassNo, capturesOutput, session.Settings, session);
         StopOnFatal();
-        table.IsModificationTarget = true;
+        table.MarkModificationTarget();
+        table.AdjustHintsForDmlTable();
         if (checkedTree is not null && CheckOptionSearch.Find(checkedTree, readCursor) is not null)
         {
             throw new NotSupportedException("the check option subquery of a view target");

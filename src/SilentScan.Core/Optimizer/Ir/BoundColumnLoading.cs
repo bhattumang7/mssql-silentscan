@@ -29,7 +29,7 @@ public sealed partial class BoundTableMetadataBinder
             throw new NotSupportedException("LoadColumns for a table expression query");
         }
 
-        var scanned = session.Catalog.Scanned?.Find(qualifiedName) ?? throw new NotSupportedException("LoadColumns without a scanned table");
+        var scanned = session.Catalog.Scanned?.Find(BoundName) ?? throw new NotSupportedException("LoadColumns without a scanned table");
         var clusteredColumnstore = scanned.Indexes.Any(index => index is { IsColumnstore: true, IsClustered: true });
         var hasColumnSet = scanned.Columns.Any(column => column.IsColumnSet);
         var relation = table.Found?.Relation ?? throw new NotSupportedException("LoadColumns without a relation");
@@ -76,7 +76,7 @@ public sealed partial class BoundTableMetadataBinder
     {
         ArgumentNullException.ThrowIfNull(table);
         var catalog = session.Catalog.Scanned ?? throw new NotSupportedException("view columns without a scanned catalog");
-        if (!catalog.TryGetViewStoredColumns(qualifiedName, out var stored))
+        if (!catalog.TryGetViewStoredColumns(BoundName, out var stored))
         {
             throw new NotSupportedException("LoadViewColumns: stored view column descriptors");
         }

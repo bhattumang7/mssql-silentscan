@@ -30,7 +30,7 @@ internal enum WalkKeyKind
     SortOrderString,
 }
 
-internal sealed class WalkHistogram
+internal sealed partial class WalkHistogram
 {
     internal WalkHistogram(
         WalkKey minKey,
@@ -56,13 +56,14 @@ internal sealed class WalkHistogram
         NullRows = EngineHistogramJoinWalk.Clamp(nullDensity * nullDistinct);
         Kind = kind;
         TotalRows = NullRows + EngineHistogramJoinWalk.Clamp(minDensity * minDistinct);
-        TotalDistinct = NullDistinct + minDistinct;
-        TotalDistinctUpper = NullDistinctUpper + minDistinctUpper;
+        TotalRows = EngineHistogramJoinWalk.Clamp(TotalRows);
+        TotalDistinct = EngineHistogramJoinWalk.Clamp(NullDistinct + minDistinct);
+        TotalDistinctUpper = EngineHistogramJoinWalk.Clamp(NullDistinctUpper + minDistinctUpper);
         foreach (var step in steps)
         {
-            TotalRows += step.Rows;
-            TotalDistinct += step.Distinct;
-            TotalDistinctUpper += step.DistinctUpper;
+            TotalRows = EngineHistogramJoinWalk.Clamp(TotalRows + step.Rows);
+            TotalDistinct = EngineHistogramJoinWalk.Clamp(TotalDistinct + step.Distinct);
+            TotalDistinctUpper = EngineHistogramJoinWalk.Clamp(TotalDistinctUpper + step.DistinctUpper);
         }
     }
 

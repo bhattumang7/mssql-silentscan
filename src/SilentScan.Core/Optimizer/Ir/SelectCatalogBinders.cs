@@ -2,7 +2,7 @@ using SilentScan.Core.Catalog;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-public sealed partial class BoundTableMetadataBinder(string qualifiedName, BindSession session, BindColumnSession lookup) : TableMetadataBinder
+public sealed partial class BoundTableMetadataBinder(string qualifiedName, BindSession session, BindColumnSession lookup) : TableMetadataBinder, IPartialBindSource
 {
     private const int TableExpressionQueryClass = 0xfd;
 
@@ -15,12 +15,47 @@ public sealed partial class BoundTableMetadataBinder(string qualifiedName, BindS
 
     protected override bool KeywordEquals(string name, string keyword) => StringComparer.OrdinalIgnoreCase.Equals(name, keyword);
 
+    public string BoundName { get; private set; } = qualifiedName;
+
+    ICatalogAccess IPartialBindSource.Access => Access;
+
+    bool IPartialBindSource.SkipsDatabaseLookup => Access.Catalog.CurrentDatabaseName is null;
+
+    bool IPartialBindSource.NativelyCompiled => session.Settings.NativelyCompiledModule;
+
+    bool IPartialBindSource.InCreate => throw new NotSupportedException("whether the statement is in a CREATE");
+
+    ICatalogObject? IPartialBindSource.ModuleObject => throw new NotSupportedException("the module of the execution level");
+
+    ICatalogObject? IPartialBindSource.Find(string name) => Access.FindObject(name);
+
+    SynonymTarget IPartialBindSource.TargetOfSynonym(string name)
+    {
+        var catalog = Access.Catalog;
+        if (!catalog.TryGetSynonymTarget(name, out var target))
+        {
+            throw new NotSupportedException($"The scanned catalog has no target for synonym {name}.");
+        }
+
+        var parts = target.Split('.');
+        return parts.Length > 2
+            ? throw new NotSupportedException($"synonym {name} names an object in another database")
+            : new SynonymTarget(target, parts[^1], parts.Length);
+    }
+
+    TableVariableMatch IPartialBindSource.FindTableVariable(string name) =>
+        throw new NotSupportedException("table variable lookup");
+
+    ICatalogObject? IPartialBindSource.FindTableVariableObject(uint databaseId, uint objectId) =>
+        throw new NotSupportedException("table variable object lookup");
+
+    void IPartialBindSource.RegisterSynonymCopy(QueryBindState query, TableBinding copy) => Register(query, copy);
+
     protected override bool PartialBind(TableBinding table, QueryBindState query)
     {
-        var access = Access;
-        var found = access.FindObject(qualifiedName);
-        CatalogObjectAttach.Attach(table, access, found, access.Catalog.CurrentDatabaseName is null, _ => throw new NotSupportedException("ledger column id"));
-        return found is not null;
+        var bound = TablePartialBind.Bind(table, BoundName, query, this, session, out var name);
+        BoundName = name;
+        return bound;
     }
 
     protected override uint CheckDeprecation(int phase, string name, bool report) => throw new NotSupportedException(nameof(CheckDeprecation));
@@ -50,6 +85,7 @@ public sealed partial class BoundTableMetadataBinder(string qualifiedName, BindS
         ArgumentNullException.ThrowIfNull(table);
         if (table.TypeCode == TableObjectKinds.Synonym)
         {
+            table.QueryOrdinal = query.NextTableOrdinal++;
             return;
         }
 
@@ -61,12 +97,11 @@ public sealed partial class BoundTableMetadataBinder(string qualifiedName, BindS
 
         if (table.TypeCode != TableObjectKinds.InternalTable)
         {
+            query.RegisteredTables.Add(table);
             if (table.IsBoundViaSynonym)
             {
-                throw new NotSupportedException("RegisterSynonym");
+                query.RegisteredSynonyms.Add(table.Enclosing!);
             }
-
-            query.RegisteredTables.Add(table);
         }
 
         table.QueryOrdinal = query.NextTableOrdinal++;

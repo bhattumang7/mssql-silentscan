@@ -51,6 +51,12 @@ public interface ICatalogRelation
 
     uint InternalTableKind { get; }
 
+    bool IsSnapshotView => false;
+
+    bool IsRefreshedSnapshotView => false;
+
+    byte? InsteadOfInsertTriggerFlags { get; }
+
     ICatalogIndex? NextIndex(ICatalogIndex? previous);
 
     bool IsTemporalCurrentTable { get; }
@@ -91,6 +97,8 @@ public interface ICatalogObject : IMetadataObject
     ICatalogRelation? Relation { get; }
 
     IViewDefinitionExpression ViewExpression { get; }
+
+    bool IsNativelyCompiledModule => throw new NotSupportedException("native compilation of the function");
 
     uint SchemaOwnerId(uint schemaId);
 }

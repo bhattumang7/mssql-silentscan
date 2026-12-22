@@ -37,7 +37,7 @@ public static class CorrelatedExecutionModel
         return value < -Max ? -Max : value;
     }
 
-    private static double PowHandled(double value, double exponent)
+    internal static double PowHandled(double value, double exponent)
     {
         var raw = Math.Pow(value, exponent);
         if (double.IsNaN(raw) || double.IsNegativeInfinity(raw))
@@ -203,7 +203,7 @@ public static class CorrelatedExecutionModel
         double? histogramRewinds)
     {
         double rewinds;
-        if (histogramRewinds is { } fromHistogram)
+        if (!ordered && histogramRewinds is { } fromHistogram)
         {
             rewinds = fromHistogram;
         }
@@ -217,8 +217,8 @@ public static class CorrelatedExecutionModel
         }
 
         var cap = Handle(outerRows - CardInitial);
-        rewinds = rewinds <= cap ? rewinds : cap;
-        if (rewinds <= 0.0)
+        rewinds = rewinds > cap ? cap : rewinds;
+        if (!(rewinds > 0.0))
         {
             rewinds = 0.0;
         }

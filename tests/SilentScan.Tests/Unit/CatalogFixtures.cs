@@ -44,6 +44,12 @@ internal sealed class FakeRelation : ICatalogRelation
 
     public uint InternalTableKind { get; set; }
 
+    public bool IsSnapshotView { get; set; }
+
+    public bool IsRefreshedSnapshotView { get; set; }
+
+    public byte? InsteadOfInsertTriggerFlags { get; set; }
+
     public List<FakeIndex> Indexes { get; } = [];
 
     public ICatalogIndex? NextIndex(ICatalogIndex? previous)
@@ -122,6 +128,8 @@ internal sealed class FakeObject : ICatalogObject
     public ICatalogRelation? Relation { get; set; } = new FakeRelation();
 
     public IViewDefinitionExpression ViewExpression { get; set; } = new FakeExpression();
+
+    public bool IsNativelyCompiledModule { get; set; }
 
     public uint SchemaOwnerId(uint schemaId) => schemaId + 1000;
 

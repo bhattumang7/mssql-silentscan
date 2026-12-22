@@ -5,7 +5,7 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public sealed partial class TableBinding
 {
-    private const uint FirstSharedColumnKind = 6;
+    internal const uint FirstSharedColumnKind = 6;
 
     private const uint SecondSharedColumnKind = 10;
 
@@ -22,7 +22,7 @@ public sealed partial class TableBinding
 
     public bool RegistersCopy => Kind != UnregisteredCopyKind;
 
-    public TableBinding Copy()
+    public TableBinding Copy(Func<TableBinding, TableBinding?>? mapped = null)
     {
         if (ComputedColumns.Count > 0)
         {
@@ -49,11 +49,35 @@ public sealed partial class TableBinding
         }
 
         var copy = (TableBinding)MemberwiseClone();
-        copy.Enclosing = Enclosing?.Copy();
+        copy.Enclosing = Enclosing is null ? null : mapped?.Invoke(Enclosing) ?? Enclosing;
+        copy.Hints = Hints?.Copy();
         copy.FirstRegisteredSameObject = null;
         copy.QueryOrdinal = 0;
         copy.HostExpression = null;
+        if (Kind == FirstSharedColumnKind)
+        {
+            ReduceToSharedCopy(copy);
+        }
+
         return copy;
+    }
+
+    private void ReduceToSharedCopy(TableBinding copy)
+    {
+        copy.Hints = Hints;
+        copy.Enclosing = null;
+        copy.IsModificationTarget = false;
+        if (TypeCode == TableObjectKinds.Synonym)
+        {
+            return;
+        }
+
+        copy.TypeCode = 0;
+        copy.CatalogFlags = 0;
+        copy.ObjectId = 0;
+        copy.DatabaseId = 0;
+        copy.LedgerCurrentTableId = 0;
+        copy.Found = null;
     }
 }
 
@@ -74,7 +98,18 @@ public sealed class TargetCopyMap(QueryBindState query, BindColumnSession sessio
     public TableBinding CopyTable(TableBinding source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var copy = source.Copy();
+        TableBinding? enclosing = null;
+        if (source.Kind != TableBinding.FirstSharedColumnKind && source.Enclosing is { } original)
+        {
+            if (original.TypeCode == TableObjectKinds.Synonym)
+            {
+                CopyTable(original);
+            }
+
+            enclosing = copies.GetValueOrDefault(original) ?? (original.SharesColumnReferences ? CopyTable(original) : original);
+        }
+
+        var copy = source.Copy(_ => enclosing);
         if (source.RegistersCopy)
         {
             AddTable(source, copy);

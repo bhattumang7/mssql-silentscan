@@ -8,6 +8,10 @@ public sealed class ScannedCatalogAccess : ICatalogAccess
 
     public const uint CurrentDatabaseId = 5;
 
+    private const byte DisabledTriggerFlag = 2;
+
+    private const byte NotForReplicationTriggerFlag = 4;
+
     private readonly ScannedDatabase current;
 
     private readonly ScannedDatabase temporary;
@@ -40,7 +44,7 @@ public sealed class ScannedCatalogAccess : ICatalogAccess
         ArgumentNullException.ThrowIfNull(qualifiedName);
         var (schema, name) = Split(qualifiedName);
         var database = name.StartsWith('#') || name.StartsWith('@') ? temporary : current;
-        if (!Catalog.IdentifierComparer.Equals(Catalog.ResolveSynonymName(qualifiedName), qualifiedName))
+        if (Catalog.TryGetSynonymTarget(qualifiedName, out _))
         {
             return database.Add(qualifiedName, schema, name, TableObjectKinds.Synonym, null);
         }
@@ -60,22 +64,37 @@ public sealed class ScannedCatalogAccess : ICatalogAccess
         if (Catalog.Find(qualifiedName) is { } table)
         {
             var typeCode = CatalogTableTraits.For(Catalog, table).TypeCode;
-            return database.Add(qualifiedName, schema, name, typeCode, new ScannedRelation(Catalog, table));
+            return database.Add(qualifiedName, schema, name, typeCode, new ScannedRelation(Catalog, table) { InsteadOfInsertTriggerFlags = InsertTriggerFlags(table.QualifiedName) });
         }
 
         if (Catalog.TryGetViewStoredColumns(qualifiedName, out var stored))
         {
-            return database.Add(qualifiedName, schema, name, TableObjectKinds.View, new ScannedRelation(Catalog, stored));
+            return database.Add(qualifiedName, schema, name, TableObjectKinds.View, new ScannedRelation(Catalog, stored) { InsteadOfInsertTriggerFlags = InsertTriggerFlags(qualifiedName) });
         }
 
         if (Catalog.TryGetViewCompiledColumns(qualifiedName, out var columns))
         {
-            return database.Add(qualifiedName, schema, name, TableObjectKinds.View, new ScannedRelation(Catalog, columns));
+            return database.Add(qualifiedName, schema, name, TableObjectKinds.View, new ScannedRelation(Catalog, columns) { InsteadOfInsertTriggerFlags = InsertTriggerFlags(qualifiedName) });
         }
 
         return Catalog.TryGetViewDefinitionText(qualifiedName, out _)
             ? database.Add(qualifiedName, schema, name, TableObjectKinds.View, null)
             : null;
+    }
+
+    private byte? InsertTriggerFlags(string qualifiedName)
+    {
+        var found = Catalog.TriggerEvents.FirstOrDefault(trigger => trigger.IsInsteadOf
+            && trigger.EventTypeDescription.Equals("INSERT", StringComparison.OrdinalIgnoreCase)
+            && Catalog.IdentifierComparer.Equals(trigger.TableQualifiedName, qualifiedName));
+        if (found is null)
+        {
+            return null;
+        }
+
+        var disabled = found.IsDisabled ? DisabledTriggerFlag : 0;
+        var notForReplication = found.IsNotForReplication ? NotForReplicationTriggerFlag : 0;
+        return (byte)(disabled | notForReplication);
     }
 
     private static (string? Schema, string Name) Split(string qualifiedName)

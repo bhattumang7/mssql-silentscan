@@ -632,7 +632,8 @@ public sealed partial class LiveCatalogReader
     {
         const string sql = """
             SELECT s.name AS schema_name, o.name AS table_name, tr.name AS trigger_name,
-                   te.type_desc, tr.is_instead_of_trigger, tr.is_disabled, te.is_first, te.is_last
+                   te.type_desc, tr.is_instead_of_trigger, tr.is_disabled, te.is_first, te.is_last,
+                   tr.is_not_for_replication
             FROM sys.triggers tr
             JOIN sys.trigger_events te ON te.object_id = tr.object_id
             JOIN sys.objects o ON o.object_id = tr.parent_id AND o.type IN ('U', 'V')
@@ -657,7 +658,8 @@ public sealed partial class LiveCatalogReader
                 IsFirst: reader.GetBoolean(6),
                 IsLast: reader.GetBoolean(7),
                 SourcePath: triggerQualifiedName,
-                SourceLine: 0));
+                SourceLine: 0,
+                IsNotForReplication: reader.GetBoolean(8)));
         }
 
         return triggerEvents;

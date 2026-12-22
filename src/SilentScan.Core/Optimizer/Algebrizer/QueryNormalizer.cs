@@ -815,16 +815,11 @@ public static class QueryNormalizer
 
     private static ConstraintProperty ExtractUnionConstraints(RelUnionAll union, ColRefTable colTable, DatabaseCatalog? catalog)
     {
-        var leftMap = new Dictionary<ColRefId, ColRefId>(union.ColumnMappings.Count);
-        var rightMap = new Dictionary<ColRefId, ColRefId>(union.ColumnMappings.Count);
-        foreach (var m in union.ColumnMappings)
-        {
-            leftMap[m.LeftCol] = m.OutputCol;
-            rightMap[m.RightCol] = m.OutputCol;
-        }
-
-        var leftConstraints = ExtractSubtreeConstraints(union.Left, colTable, catalog).Remap(leftMap);
-        var rightConstraints = ExtractSubtreeConstraints(union.Right, colTable, catalog).Remap(rightMap);
+        var outputs = union.ColumnMappings.Select(m => m.OutputCol).ToList();
+        var leftConstraints = ExtractSubtreeConstraints(union.Left, colTable, catalog)
+            .Remap(union.ColumnMappings.Select(m => m.LeftCol).ToList(), outputs);
+        var rightConstraints = ExtractSubtreeConstraints(union.Right, colTable, catalog)
+            .Remap(union.ColumnMappings.Select(m => m.RightCol).ToList(), outputs);
         return leftConstraints.Union(rightConstraints);
     }
 

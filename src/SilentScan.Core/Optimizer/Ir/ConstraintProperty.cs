@@ -8,7 +8,7 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public sealed record ConstComparison(ScalarOp Expr, int Mask);
 
-public sealed class ConstraintProperty
+public sealed partial class ConstraintProperty
 {
     private const int LessMask = 1;
 
@@ -197,33 +197,29 @@ public sealed class ConstraintProperty
         return new ConstraintProperty(next, keptComparisons, false);
     }
 
-    public ConstraintProperty Remap(IReadOnlyDictionary<ColRefId, ColRefId> map)
+    public ConstraintProperty Remap(IReadOnlyList<ColRefId> childColumns, IReadOnlyList<ColRefId> parentColumns)
     {
-        ArgumentNullException.ThrowIfNull(map);
+        ArgumentNullException.ThrowIfNull(childColumns);
+        ArgumentNullException.ThrowIfNull(parentColumns);
 
         if (IsContradiction)
         {
             return this;
         }
 
+        var equivalences = ColRefEquivalenceClasses.Empty.AddParentEquivalences(childColumns, parentColumns);
         var result = Empty;
-        foreach (var (col, dom) in _domains)
+        for (var i = 0; i < childColumns.Count; i++)
         {
-            if (map.TryGetValue(col, out var target))
+            if (_domains.TryGetValue(childColumns[i], out var domain))
             {
-                result = result.Constrain(target, dom);
+                result = result.Constrain(parentColumns[i], domain);
             }
+
+            result = result.CopyComparisonsFrom(this, childColumns[i], parentColumns[i]);
         }
 
-        foreach (var col in _comparisons.Keys)
-        {
-            if (map.TryGetValue(col, out var target))
-            {
-                result = result.CopyComparisonsFrom(this, col, target);
-            }
-        }
-
-        return result;
+        return equivalences.Classes.Count == 0 ? result : result.PropagateEquivalences(equivalences);
     }
 
     public ConstraintProperty CopyComparisonsFrom(ConstraintProperty source, ColRefId sourceCol, ColRefId targetCol)
@@ -554,7 +550,9 @@ public sealed class ConstraintProperty
             case ScaLogical { Operator: LogicalBoolOp.And } andOp:
             {
                 var acc = Empty;
-                foreach (var child in andOp.Children)
+                var conjuncts = new List<ScalarOp>();
+                PredicateConjuncts.CollectConstraintConjuncts(andOp, conjuncts);
+                foreach (var child in conjuncts)
                 {
                     acc = acc.Intersect(ExtractCore(child, colRefs));
                     if (acc.IsContradiction)

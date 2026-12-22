@@ -15,7 +15,8 @@ public sealed partial class SelectBinder
             Enclosing = enclosing,
         };
         var access = session.Catalog.Access ?? throw new NotSupportedException("binding without catalog access");
-        new BoundTableMetadataBinder(operation.QualifiedName, session, lookup).Bind(table, query, new TableBindSession(), session);
+        var metadata = new BoundTableMetadataBinder(operation.QualifiedName, session, lookup);
+        metadata.Bind(table, query, new TableBindSession(), session);
         StopOnFatal();
         if (table.Found is null)
         {
@@ -30,7 +31,7 @@ public sealed partial class SelectBinder
         operation.Table = table;
         if (table.TypeCode == TableObjectKinds.View)
         {
-            BindView(node, operation, table, access, frame);
+            BindView(node, operation, metadata.BoundName, table, access, frame);
             return;
         }
 

@@ -19,6 +19,15 @@ public sealed record NestedLoopsOptions(
     double InnerRowsPerExecution = 1.0,
     double? TotalInnerIoOverride = null);
 
+internal enum HashBucketCardKind
+{
+    None = 0,
+    Distinct = 1,
+    Rows = 2,
+    DistinctAlternate = 3,
+    One = 4,
+}
+
 public sealed record JoinChildInput(
     OperatorCost Cost,
     double Rows,
@@ -352,7 +361,7 @@ public static class OperatorCostModel
         var memoryBytes = effectiveGrantKb * 1024.0;
 
         var distinct = Math.Max(1.0, Math.Min(opts.BuildDistinct ?? buildRows, buildRows));
-        var buckets = HashBucketCount(memoryBytes, buildWidth, buildRows, distinct, ctx.HighEndMachine);
+        var buckets = HashBucketCount(memoryBytes, buildWidth, HashBucketCardKind.Rows, buildRows, distinct, ctx.HighEndMachine);
         var chain = Saturate(buildRows / buckets);
         if (opts.BuildKeysDistinct)
         {
@@ -498,15 +507,28 @@ public static class OperatorCostModel
         return value > 0.0 ? (uint)(long)value : 0u;
     }
 
-    private static double HashBucketCount(double memoryBytes, double buildWidth, double buildRows, double distinct, bool highEndMachine)
+    internal static double HashBucketCount(
+        double memoryBytes,
+        double buildWidth,
+        HashBucketCardKind cardKind,
+        double buildRows,
+        double distinct,
+        bool highEndMachine)
     {
+        var card = cardKind switch
+        {
+            HashBucketCardKind.Distinct or HashBucketCardKind.DistinctAlternate => distinct,
+            HashBucketCardKind.Rows => buildRows,
+            HashBucketCardKind.One => 1.0,
+            _ => 0.0,
+        };
         var memoryUnits = Saturate(memoryBytes / 65536.0);
         var cappedUnits = memoryUnits < 2147483647.0 ? memoryUnits : 2147483647.0;
         var memoryWord = cappedUnits > 0.0 ? ToUInt32Saturating(cappedUnits) : 0u;
         var widthWord = ToUInt32Saturating(buildWidth);
         var divisor = widthWord < 2u ? 1u : widthWord;
         var rowsInMemory = (double)(unchecked(memoryWord << 16) / divisor);
-        var rowCap = Saturate(CostConstants.HashBucketRowCapFactor * buildRows);
+        var rowCap = Saturate(CostConstants.HashBucketRowCapFactor * card);
         if (rowCap < rowsInMemory)
         {
             rowsInMemory = rowCap;
@@ -862,7 +884,7 @@ public static class OperatorCostModel
         }
 
         var memoryBytes = (opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0)) * 1024.0;
-        var buckets = HashBucketCount(memoryBytes, width, distinct, distinct, ctx.HighEndMachine);
+        var buckets = HashBucketCount(memoryBytes, width, HashBucketCardKind.Distinct, distinct, distinct, ctx.HighEndMachine);
 
         var widthSteps = 0.0;
         if (width - keyBytes > 4.0)

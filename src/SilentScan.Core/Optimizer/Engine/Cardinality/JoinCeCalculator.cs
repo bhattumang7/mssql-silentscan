@@ -1094,5 +1094,5 @@ public static class JoinCeCalculator
 
     private static bool IsAssumeUnique(ColRefStatInfo info, double baseRows) =>
         info.IsUnique
-        || (info.LeadingStats is not null && JoinCardinalityEstimator.IsAssumeUniqueStat(info.LeadingStats, baseRows, info.DistinctCount));
+        || (info.LeadingStats is not null && JoinCardinalityEstimator.IsAssumeUniqueStat(baseRows, info.DistinctCount));
 }

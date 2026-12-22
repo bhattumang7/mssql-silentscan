@@ -9,4 +9,5 @@ public sealed record CatalogTriggerEvent(
     bool IsFirst,
     bool IsLast,
     string SourcePath,
-    int SourceLine);
+    int SourceLine,
+    bool IsNotForReplication = false);
