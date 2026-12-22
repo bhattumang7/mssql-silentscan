@@ -78,4 +78,15 @@ public sealed class HeldStringLengthTests
         Assert.Equal(8000, LengthFor(TdsTypeCode.VarChar, source));
         Assert.Equal(8000, LengthFor(TdsTypeCode.NVarChar, source));
     }
+
+    [Theory]
+    [InlineData(TdsTypeCode.Image, 0, 8100)]
+    [InlineData(TdsTypeCode.Text, 16, 8100)]
+    [InlineData(TdsTypeCode.NText, 16, 8100)]
+    [InlineData(TdsTypeCode.Xml, 16, 8100)]
+    [InlineData(TdsTypeCode.Json, 16, 8100)]
+    [InlineData(TdsTypeCode.VarChar, 0xffff, 8100)]
+    [InlineData(TdsTypeCode.VarChar, 30, 30)]
+    public void MaximumLengthIsTheLargeObjectLengthForUnlimitedAndLargeObjectTypes(byte xvt, ushort length, int expected) =>
+        Assert.Equal(expected, SafeConversion.MaxLength(Of(xvt, length)));
 }
