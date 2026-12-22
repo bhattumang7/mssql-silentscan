@@ -25,7 +25,8 @@ public sealed class ScannedColumn(DatabaseCatalog catalog, CatalogColumn column,
             throw new NotSupportedException($"The scanned catalog has no known collation for column {column.Name}.");
         }
 
-        return SqlTypeInfo.From(type, collation)
+        var mapped = SqlTypeInfo.From(type, collation)
             ?? throw new NotSupportedException($"The scanned catalog type {type.Category} of column {column.Name} has no type code mapping.");
+        return column.IsNullable ? mapped : mapped with { Flags = (byte)(mapped.Flags | 1) };
     }
 }

@@ -27,6 +27,38 @@ public static class BoundClassCode
     public const int Convert = 0x60;
 
     public const int Xml = 0x77;
+
+    public const int Get = 0xcc;
+
+    public const int Select = 0xcd;
+
+    public const int Project = 0xce;
+
+    public const int OrderBy = 0xd0;
+
+    public const int Join = 0xdc;
+
+    public const int FullOuterJoin = 0xdd;
+
+    public const int LeftOuterJoin = 0xde;
+
+    public const int RightOuterJoin = 0xdf;
+
+    public const int Apply = 0xe2;
+
+    public const int FromList = 0xe3;
+
+    public const int ViewAnchor = 0xef;
+
+    public const int Top = 0xd2;
+
+    public const int GroupBy = 0xd3;
+
+    public const int SelectQuery = 0xf7;
+
+    public const int QuerySpecification = 0x103;
+
+    public const int ElementList = 0x89;
 }
 
 public abstract class ConstantOperator : BoundOperator

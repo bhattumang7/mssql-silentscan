@@ -1,0 +1,122 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Parsing;
+
+namespace SilentScan.Tests.Optimizer;
+
+public sealed class BoundSelectPipelineTests
+{
+    private const string Schema = """
+        CREATE TABLE a(id int NOT NULL, k varchar(10) COLLATE SQL_Latin1_General_CP1_CI_AS);
+        CREATE TABLE b(id int, n bigint);
+        """;
+
+    private const string View = "CREATE VIEW v AS SELECT a.id, a.k, b.n FROM a JOIN b ON a.id = b.id;";
+
+    [Theory]
+    [InlineData("CREATE TABLE t(id int, c AS id + 1);", "LoadComputedColumns")]
+    [InlineData("CREATE TABLE t(id int, x int SPARSE NULL);", "LoadColumnsHelper: sparse column")]
+    [InlineData("CREATE TABLE t(id int, x varchar(max) COLLATE Latin1_General_BIN2, INDEX i CLUSTERED COLUMNSTORE);", "LoadColumnsHelper: large column under a clustered columnstore index")]
+    public void LoadingAColumnNamesTheStepThatIsNotPorted(string table, string member)
+    {
+        var catalog = CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", table)]);
+        var statement = ((TSqlScript)SqlScriptParser.ParseText("q.sql", "SELECT id FROM t;").Fragment).Batches[0].Statements.OfType<SelectStatement>().Single();
+        var session = BindSession.For(catalog);
+        var binder = new SelectBinder(session);
+
+        var raised = Assert.Throws<NotSupportedException>(() => binder.Bind(new QueryTreeBuilder(session, binder.Arena).Build(statement)));
+
+        Assert.Equal(member, raised.Message);
+    }
+
+    private static (BoundExpression Tree, IReadOnlyList<BoundOutputColumn> Output) Bind(string sql)
+    {
+        var catalog = CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", Schema)]);
+        catalog.AddViewDefinitionText("dbo.v", View);
+        catalog.AddViewCompiledColumns("dbo.v", ["id", "k", "n"]);
+        var statement = ((TSqlScript)SqlScriptParser.ParseText("q.sql", sql).Fragment).Batches[0].Statements.OfType<SelectStatement>().Single();
+        var session = BindSession.For(catalog);
+        var binder = new SelectBinder(session);
+        var tree = new QueryTreeBuilder(session, binder.Arena).Build(statement);
+        var output = binder.Bind(tree);
+        return (tree, output);
+    }
+
+    [Theory]
+    [InlineData("SELECT k, SUM(id) FROM a;", 8120)]
+    [InlineData("SELECT k FROM a GROUP BY id;", 8120)]
+    [InlineData("SELECT k FROM a GROUP BY k HAVING id > 1;", 8121)]
+    [InlineData("SELECT 1 FROM a GROUP BY 1;", 164)]
+    [InlineData("SELECT SUM(id), k FROM a;", 8120)]
+    [InlineData("SELECT nosuch FROM a;", 207)]
+    public void ReportsTheEngineErrorNumber(string sql, int number)
+    {
+        var raised = Assert.Throws<EngineErrorException>(() => Bind(sql));
+
+        Assert.Equal(number, raised.Number);
+    }
+
+    [Theory]
+    [InlineData("SELECT COUNT(*) FROM a;")]
+    [InlineData("SELECT COUNT_BIG(id) FROM a;")]
+    [InlineData("SELECT k FROM a GROUP BY k HAVING MAX(id) > 1;")]
+    public void AnAggregateQueryNamesTheStepThatIsNotPorted(string sql)
+    {
+        Assert.StartsWith("TransformAggregateList", Assert.Throws<NotSupportedException>(() => Bind(sql)).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 FROM a x, b x;", 1011)]
+    [InlineData("SELECT 1 FROM a, b a;", 1012)]
+    [InlineData("SELECT 1 FROM b a, a;", 1012)]
+    [InlineData("SELECT 1 FROM a, a;", 1013)]
+    [InlineData("SELECT 1 FROM a, dbo.a;", 1013)]
+    [InlineData("SELECT 1 FROM a JOIN a ON 1 = 0;", 1013)]
+    [InlineData("SELECT 1 FROM a CROSS APPLY a;", 1013)]
+    [InlineData("SELECT id FROM a, b;", 209)]
+    public void RaisesTheJoinErrors(string sql, int number)
+    {
+        Assert.Equal(number, Assert.Throws<EngineErrorException>(() => Bind(sql)).Number);
+    }
+
+    [Theory]
+    [InlineData("SELECT a.id FROM a, b;", "SelectQuery(Project(Join(Get,Get)))")]
+    [InlineData("SELECT a.id FROM a JOIN b ON a.id = b.id;", "SelectQuery(Project(Join(Get,Get)))")]
+    [InlineData("SELECT a.id FROM a CROSS JOIN b;", "SelectQuery(Project(Join(Get,Get)))")]
+    [InlineData("SELECT a.id FROM a CROSS APPLY b;", "SelectQuery(Project(Apply(Get,Get)))")]
+    [InlineData("SELECT a.id FROM a, b, b c;", "SelectQuery(Project(Join(Join(Get,Get),Get)))")]
+    [InlineData("SELECT DISTINCT a.k FROM a;", "SelectQuery(GroupBy(Project(Get)))")]
+    [InlineData("SELECT a.k FROM a WHERE a.id > 1 GROUP BY a.k HAVING a.k > 1;", "SelectQuery(Project(Select(GroupBy(Select(Get)))))")]
+    public void BindsJoinTrees(string sql, string shape)
+    {
+        Assert.Equal(shape, Shape(Bind(sql).Tree));
+    }
+
+    [Theory]
+    [InlineData("SELECT a.id FROM a LEFT JOIN b ON a.id = b.id;", true)]
+    [InlineData("SELECT a.id FROM b RIGHT JOIN a ON a.id = b.id;", true)]
+    [InlineData("SELECT a.id FROM b LEFT JOIN a ON a.id = b.id;", false)]
+    public void OuterJoinsClearTheNotNullBitOfTheExtendedSide(string sql, bool notNull)
+    {
+        Assert.Equal(notNull, (Bind(sql).Output[0].Type.Flags & 1) != 0);
+    }
+
+    private static string Shape(BoundExpression node)
+    {
+        var name = node.Operator.GetType().Name.Replace("Operator", string.Empty, StringComparison.Ordinal);
+        var children = node.Children.Where(child => child?.Operator is SilentScan.Core.Optimizer.Ir.Operators.RelationalOperator).ToArray();
+        return children.Length == 0 ? name : $"{name}({string.Join(",", children.Select(child => Shape(child!)))})";
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM a;", "star expansion")]
+    [InlineData("SELECT z.id FROM a;", "multi-part name that no table prefix matches")]
+    [InlineData("SELECT v.k FROM v;", "LoadViewColumns: stored view column descriptors")]
+    [InlineData("SELECT TOP 3 a.k FROM a;", "BindTop")]
+    public void NamesWhatIsNotBound(string sql, string member)
+    {
+        Assert.Equal(member, Assert.Throws<NotSupportedException>(() => Bind(sql)).Message);
+    }
+}

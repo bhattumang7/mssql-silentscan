@@ -50,6 +50,8 @@ public sealed class TableBinding
 
     public byte AttributeByte23 { get; set; }
 
+    public byte AttributeByte219 { get; set; }
+
     public byte AttributeByte28 { get; set; }
 
     public object? MemoryScope { get; set; }
@@ -177,6 +179,10 @@ public sealed class TableBinding
     public uint ViewSubKind { get; set; }
 
     public uint ObjectNumber { get; set; }
+
+    public uint QueryOrdinal { get; set; }
+
+    public TableBinding? FirstRegisteredSameObject { get; set; }
 
     public bool IsTransient { get; set; }
 

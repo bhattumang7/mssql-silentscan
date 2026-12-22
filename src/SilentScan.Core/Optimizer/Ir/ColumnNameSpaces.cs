@@ -729,6 +729,10 @@ public sealed class JoinNameSpace : ColumnNameSpace
 
     public int JoinType { get; }
 
+    public ColumnNameSpace Left => left;
+
+    public ColumnNameSpace Right => right;
+
     private int next;
 
     public override int ColumnCount()

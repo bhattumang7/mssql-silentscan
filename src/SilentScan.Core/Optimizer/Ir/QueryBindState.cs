@@ -4,6 +4,16 @@ public sealed class QueryBindState
 {
     public int ClassNo { get; set; }
 
+    public bool InnerSide { get; set; }
+
+    public bool NullExtendingJoin { get; set; }
+
+    public bool UsesAggregates { get; set; }
+
+    public IList<TableBinding> RegisteredTables { get; } = [];
+
+    public uint NextTableOrdinal { get; set; }
+
     public uint RoutineFlags { get; set; }
 
     public int ViewBlockReason { get; set; } = -1;

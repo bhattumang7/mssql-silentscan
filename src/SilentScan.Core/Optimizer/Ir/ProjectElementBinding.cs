@@ -4,6 +4,10 @@ public sealed class ComputedValueReference : ValueReference
 {
     public const byte ComputedKind = 1;
 
+    public IEqualityComparer<string>? Names { get; set; }
+
+    public override IEqualityComparer<string> NameComparer => Names ?? base.NameComparer;
+
     public ComputedValueReference(string name, int collationWord, bool explicitlyNamed)
         : base(name, collationWord) => NameOrigin = explicitlyNamed ? ExplicitNameBit : (byte)0;
 

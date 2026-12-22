@@ -31,7 +31,17 @@ public sealed class BoundExpression
 
     public BoundOperator Operator { get; set; }
 
-    public BoundExpression?[] Children { get; }
+    public BoundExpression?[] Children { get; private set; }
+
+    public BoundExpression Replacement
+    {
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            Operator = value.Operator;
+            Children = value.Children;
+        }
+    }
 }
 
 public abstract class BoundOperator

@@ -24,7 +24,8 @@ public static class ScanReportBuilder
         LineageCatalog? resolvedLineage,
         IScanProgress? progress,
         ILiveRowValueFetcher? rowValueFetcher,
-        bool applyCatalogPasses)
+        bool applyCatalogPasses,
+        BoundPipelineShadow? shadow = null)
     {
         progress ??= NullScanProgress.Instance;
         var fileHealth = new List<FileParseHealth>();
@@ -61,6 +62,8 @@ public static class ScanReportBuilder
             viewExpansionMap = Lineage.ViewExpansionMap.Build(viewDefinitions, catalog);
             fenceMapStage.Complete($"{tvfFenceMap.Count:N0} view/TVF layers inherit a fence, {scalarUdfMap.Count:N0} inherit a scalar UDF");
         }
+
+        shadow?.Run(usableParseResults, catalog);
 
         var callGraphLedger = new SkipLedger();
         ProcCallGraph procCallGraph;
