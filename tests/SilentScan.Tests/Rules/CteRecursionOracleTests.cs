@@ -30,6 +30,9 @@ public sealed class CteRecursionOracleTests : IAsyncLifetime
 
     private static CteMember RecursiveWithHint(params TypeInfo[] types) => new(types.Length, types) { RecursiveReferences = 1, ReferenceCarriesHints = true };
 
+    private static CteMember With(CteMember member, bool grouped = false, bool distinct = false, bool top = false, bool outer = false, bool pivot = false) =>
+        member with { Grouped = grouped, Distinct = distinct, HasTop = top, HasOuterJoin = outer, HasPivot = pivot };
+
     [Fact]
     public async Task FirstError_AgreesWithTheEngineForEveryRecursiveCteForm()
     {
@@ -52,6 +55,18 @@ public sealed class CteRecursionOracleTests : IAsyncLifetime
             ("c AS (SELECT CAST(1 AS decimal(9,2)) n UNION ALL SELECT CAST(n+1 AS decimal(10,2)) FROM c WHERE n<3)", new([Anchor(Decimal(9)), Recursive(1, Decimal(10))])),
             ("c AS (SELECT CAST(1 AS int) n UNION ALL SELECT CAST(NULL AS int) FROM c WHERE n<3)", new([Anchor(Int), Recursive(1, Int)])),
             ("c AS (SELECT 1 n UNION ALL SELECT NULL FROM c WHERE n<3)", new([Anchor(Int), Recursive(1, Untyped)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT MAX(n)+1 FROM c WHERE n<3)", new([Anchor(Int), With(Recursive(1, Int), grouped: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT n+1 FROM c WHERE n<3 GROUP BY n)", new([Anchor(Int), With(Recursive(1, Int), grouped: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT DISTINCT n+1 FROM c WHERE n<3)", new([Anchor(Int), With(Recursive(1, Int), distinct: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT TOP 1 n+1 FROM c)", new([Anchor(Int), With(Recursive(1, Int), top: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT TOP 1 n+1 FROM c GROUP BY n)", new([Anchor(Int), With(Recursive(1, Int), grouped: true, top: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT DISTINCT TOP 1 n+1 FROM c)", new([Anchor(Int), With(Recursive(1, Int), distinct: true, top: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT c.n+1 FROM c LEFT JOIN sys.objects o ON 1=1 WHERE c.n<3)", new([Anchor(Int), With(Recursive(1, Int), outer: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT c.n+1 FROM sys.objects o RIGHT JOIN c ON 1=1 WHERE c.n<3)", new([Anchor(Int), With(Recursive(1, Int), outer: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT DISTINCT c.n+1 FROM sys.objects o LEFT JOIN c ON 1=1)", new([Anchor(Int), With(Recursive(1, Int), distinct: true, outer: true)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT n+1 FROM c WHERE n<3 UNION ALL SELECT 5)", new([Anchor(Int), Recursive(1, Int), Anchor(Int)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT 2 UNION ALL SELECT n+1 FROM c WHERE n<3)", new([Anchor(Int), Anchor(Int), Recursive(1, Int)])),
+            ("c AS (SELECT 1 n UNION ALL SELECT MAX(n)+1 FROM c UNION ALL SELECT n+1 FROM c WHERE n<3)", new([Anchor(Int), With(Recursive(1, Int), grouped: true), Recursive(1, Int)])),
             ("c AS (SELECT 1 a), c AS (SELECT 2 a)", new([Anchor(Int)]) { NameRepeatedInList = true }),
         };
         await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));

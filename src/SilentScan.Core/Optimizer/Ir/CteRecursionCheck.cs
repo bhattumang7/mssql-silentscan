@@ -6,6 +6,16 @@ public sealed record CteMember(int ColumnCount, IReadOnlyList<TypeInfo> ColumnTy
 
     public bool ReferenceCarriesHints { get; init; }
 
+    public bool Grouped { get; init; }
+
+    public bool Distinct { get; init; }
+
+    public bool HasTop { get; init; }
+
+    public bool HasOuterJoin { get; init; }
+
+    public bool HasPivot { get; init; }
+
     public bool IsRecursive => RecursiveReferences > 0;
 }
 
@@ -31,6 +41,18 @@ public static class CteRecursionCheck
     public const int ColumnCountMismatch = 205;
 
     public const int TypeMismatch = 240;
+
+    public const int MemberDoesNotReferenceCte = 247;
+
+    public const int GroupedMember = 467;
+
+    public const int DistinctMember = 460;
+
+    public const int TopMember = 461;
+
+    public const int OuterJoinMember = 462;
+
+    public const int PivotMember = 4190;
 
     public const int HintOnRecursiveReference = 4150;
 
@@ -81,6 +103,26 @@ public static class CteRecursionCheck
             return NoAnchor;
         }
 
+        var seenRecursive = false;
+        foreach (var member in members)
+        {
+            seenRecursive |= member.IsRecursive;
+            if (!seenRecursive)
+            {
+                continue;
+            }
+
+            if (!member.IsRecursive)
+            {
+                return MemberDoesNotReferenceCte;
+            }
+
+            if (MemberRestriction(member) is { } restriction)
+            {
+                return restriction;
+            }
+        }
+
         var anchor = members[0];
         foreach (var member in recursive)
         {
@@ -100,5 +142,30 @@ public static class CteRecursionCheck
         }
 
         return null;
+    }
+
+    private static int? MemberRestriction(CteMember member)
+    {
+        if (member.Grouped)
+        {
+            return GroupedMember;
+        }
+
+        if (member.Distinct)
+        {
+            return DistinctMember;
+        }
+
+        if (member.HasTop)
+        {
+            return TopMember;
+        }
+
+        if (member.HasOuterJoin)
+        {
+            return OuterJoinMember;
+        }
+
+        return member.HasPivot ? PivotMember : null;
     }
 }
