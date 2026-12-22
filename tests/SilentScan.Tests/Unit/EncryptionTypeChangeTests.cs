@@ -18,6 +18,25 @@ public sealed class EncryptionTypeChangeTests
             EncryptionByte1F = scale,
         };
 
+    [Theory]
+    [InlineData(TdsTypeCode.SqlChar, true)]
+    [InlineData(TdsTypeCode.VarChar, true)]
+    [InlineData(TdsTypeCode.Text, true)]
+    [InlineData(TdsTypeCode.NVarChar, false)]
+    [InlineData(TdsTypeCode.NChar, false)]
+    [InlineData(TdsTypeCode.NText, false)]
+    [InlineData(TdsTypeCode.VarBinary, false)]
+    public void IsNonUnicodeOrEncryptedNonUnicode_ReadsThePlainAndTheUnderlyingType(byte underlying, bool expected)
+    {
+        Assert.Equal(expected, EncryptionTypeChange.IsNonUnicodeOrEncryptedNonUnicode(Plain(underlying)));
+        Assert.Equal(expected, EncryptionTypeChange.IsNonUnicodeOrEncryptedNonUnicode(Encrypted(underlying, 0)));
+    }
+
+    [Fact]
+    public void IsNonUnicodeOrEncryptedNonUnicode_IgnoresTheUnderlyingTypeOfAUserDefinedType() =>
+        Assert.False(EncryptionTypeChange.IsNonUnicodeOrEncryptedNonUnicode(
+            new TypeInfo(TdsTypeCode.UserDefined, 0x10, 0, 0, 0, 0) { UnencryptedXvt = TdsTypeCode.VarChar }));
+
     [Fact]
     public void Check_IsFalseWhenNeitherSideIsEncrypted() =>
         Assert.False(EncryptionTypeChange.Check(Plain(TdsTypeCode.SqlInt), Plain(TdsTypeCode.SqlInt), CodePage, out _));
