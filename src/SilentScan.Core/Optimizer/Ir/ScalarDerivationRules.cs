@@ -5,6 +5,8 @@ public sealed partial class ScalarDerivation
     private sealed class Rules(ScalarDerivation owner, BoundExpression node, RuleOperator expression, IReadOnlyList<RuleOperand> operands)
         : OperatorRuleDerivation(expression, operands, owner.Errors)
     {
+        private readonly RuleOperator ruleOperator = expression;
+
         private const int Utf8CodePage = 65001;
 
         private const int DoubleByteWidth = 2;
@@ -67,7 +69,7 @@ public sealed partial class ScalarDerivation
 
         protected override bool JsonValueReturningEnabled => throw new NotSupportedException("JSON returning clause switch");
 
-        protected override int AggregateKindCode => throw new NotSupportedException("aggregate kind code");
+        protected override int AggregateKindCode => ruleOperator.Kind;
 
         protected override int MaxBytesPerCharacter(int collationWord) => owner._session.CodePageOfCollation(collationWord) switch
         {
@@ -84,7 +86,7 @@ public sealed partial class ScalarDerivation
 
         protected override IConversionTargetEnvironment ConversionEnvironment(int? operandIndex) => owner._session;
 
-        protected override bool AggregateAnswers(int question) => throw new NotSupportedException("aggregate properties");
+        protected override bool AggregateAnswers(int question) => ruleOperator.Kind == question;
 
         protected override bool TryCastOperand(int index, AlgTypeInfo target, bool raise) =>
             owner.CastChild(node, index, new CastTarget(target.Type, 0, target.CharacterFlag, 0), raise);

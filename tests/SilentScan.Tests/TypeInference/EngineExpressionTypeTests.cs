@@ -8,13 +8,13 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Tests.TypeInference;
 
-public sealed class DerivedScalarTypeAgreementTests
+public sealed class EngineExpressionTypeTests
 {
     private const string Collation = "SQL_Latin1_General_CP1_CI_AS";
 
-    private const string ListName = "derived-type-agreement.txt";
+    private const string RecordedName = "engine-expression-types.txt";
 
-    private const string ReportVariable = "SILENTSCAN_TYPE_REPORT";
+    private const string PredicateAccepted = "predicate accepted";
 
     private static readonly string[] Types =
     [
@@ -56,39 +56,29 @@ public sealed class DerivedScalarTypeAgreementTests
         "ISNULL(NULL, NULL)", "GETDATE()", "SYSDATETIME()", "NEWID()", "RAND()", "PI()", "CURRENT_TIMESTAMP",
     ];
 
-    private enum Verdict
-    {
-        Agree,
-        Disagree,
-        Unsupported,
-        Unbound,
-    }
-
-    private sealed record Outcome(string Sql, bool Predicate, Verdict Verdict, string Old, string New);
-
-    private static readonly Lazy<IReadOnlyDictionary<string, Outcome>> Outcomes = new(Run);
+    private static readonly Lazy<IReadOnlyDictionary<string, string>> Answers = new(Run);
 
     private static string Column(int type) => $"c{type}";
 
     [Fact]
-    public void TheListedExpressionsGetTheSameTypeFromBothBinders()
+    public void EveryExpressionGetsTheTypeOrErrorTheEngineRecorded()
     {
-        var listed = File.ReadAllLines(ListPath()).Where(line => line.Length > 0).ToList();
-        Assert.NotEmpty(listed);
-        var broken = listed
-            .Where(sql => !Outcomes.Value.TryGetValue(sql, out var outcome) || outcome.Verdict != Verdict.Agree)
+        var recorded = Recorded();
+        Assert.Equal(recorded.Keys.Order(StringComparer.Ordinal), Answers.Value.Keys.Order(StringComparer.Ordinal));
+        var wrong = recorded
+            .Where(item => Answers.Value[item.Key] != item.Value)
+            .Select(item => $"{item.Key}: engine {item.Value}, derived {Answers.Value[item.Key]}")
             .ToList();
-        Assert.True(broken.Count == 0, $"{broken.Count} no longer agree: {string.Join("; ", broken.Take(10))}");
+        Assert.True(wrong.Count == 0, $"{wrong.Count} differ: {string.Join("; ", wrong.Take(10))}");
     }
 
-    [Fact]
-    public void EveryExpressionBinds() =>
-        Assert.DoesNotContain(Outcomes.Value.Values, outcome => outcome.Verdict == Verdict.Unbound);
+    private static Dictionary<string, string> Recorded([CallerFilePath] string path = "") =>
+        File.ReadLines(Path.Combine(Path.GetDirectoryName(path)!, RecordedName))
+            .Select(line => line.Split('\t'))
+            .SelectMany(parts => parts.Skip(1).Select(sql => (Sql: sql, Answer: parts[0])))
+            .ToDictionary(item => item.Sql, item => item.Answer, StringComparer.Ordinal);
 
-    private static string ListPath([CallerFilePath] string path = "") =>
-        Path.Combine(Path.GetDirectoryName(path)!, ListName);
-
-    private static Dictionary<string, Outcome> Run()
+    private static Dictionary<string, string> Run()
     {
         var columns = string.Join(", ", Types.Select((type, index) => $"{Column(index)} {type}{(type == "rowversion" ? string.Empty : " NULL")}"));
         var catalog = CatalogBuilder.Build([SqlScriptParser.ParseText("ddl.sql", $"CREATE TABLE dbo.T ({columns});")]);
@@ -107,12 +97,10 @@ public sealed class DerivedScalarTypeAgreementTests
         }
 
         cases.AddRange(Standalone.Select(sql => (sql, false)));
-        var outcomes = cases.Distinct().Select(item => Evaluate(item.Sql, item.Predicate, catalog)).ToList();
-        Report(outcomes);
-        return outcomes.ToDictionary(outcome => outcome.Sql, StringComparer.Ordinal);
+        return cases.Distinct().ToDictionary(item => item.Sql, item => Evaluate(item.Sql, item.Predicate, catalog), StringComparer.Ordinal);
     }
 
-    private static Outcome Evaluate(string expression, bool predicate, DatabaseCatalog catalog)
+    private static string Evaluate(string expression, bool predicate, DatabaseCatalog catalog)
     {
         var sql = predicate ? $"SELECT 1 AS one FROM dbo.T WHERE {expression};" : $"SELECT {expression} AS x FROM dbo.T;";
         var parsed = SqlScriptParser.ParseText("q.sql", sql);
@@ -122,19 +110,21 @@ public sealed class DerivedScalarTypeAgreementTests
         var op = finder.Find(bound.Root, bound.ColRefs);
         if (op is null)
         {
-            return new Outcome(expression, predicate, Verdict.Unbound, string.Empty, string.Empty);
+            return "unbound";
         }
 
-        var old = Describe(ScalarTypeBinder.InferType(op, bound.ColRefs, catalog));
         var derived = ScalarTypeBinder.DeriveType(op, bound.ColRefs, BindSession.For(catalog));
         if (derived.Unsupported is { } missing)
         {
-            return new Outcome(expression, predicate, Verdict.Unsupported, old, missing);
+            return $"unsupported {missing}";
         }
 
-        var next = derived.Refused ? $"refused {derived.ErrorNumber}" : Describe(derived.Type);
-        var same = old == next || (derived.Refused && old == Describe(null));
-        return new Outcome(expression, predicate, same ? Verdict.Agree : Verdict.Disagree, old, next);
+        if (derived.Refused)
+        {
+            return $"error {derived.ErrorNumber}";
+        }
+
+        return predicate && derived.Type?.Category == SqlTypeCategory.Bit ? PredicateAccepted : Describe(derived.Type);
     }
 
     private static string Describe(SqlType? type)
@@ -144,13 +134,17 @@ public sealed class DerivedScalarTypeAgreementTests
             return "unknown";
         }
 
-        var name = type.Category.ToString();
+        var name = type.Category switch
+        {
+            SqlTypeCategory.SqlVariant => "sql_variant",
+            _ => type.Category.ToString().ToLowerInvariant(),
+        };
+        var collation = type.Collation?.Name is { } own && own != Collation ? $" {own}" : string.Empty;
         return type.Category switch
         {
-            SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar =>
-                $"{name}({Size(type)}) {type.Collation?.Name ?? Collation}",
+            SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar => $"{name}({Size(type)}){collation}",
             SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => $"{name}({Size(type)})",
-            SqlTypeCategory.Text or SqlTypeCategory.NText => $"{name} {type.Collation?.Name ?? Collation}",
+            SqlTypeCategory.Text or SqlTypeCategory.NText => $"{name}{collation}",
             SqlTypeCategory.Decimal => $"{name}({type.Precision},{type.Scale ?? 0})",
             SqlTypeCategory.Time or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => $"{name}({type.Scale ?? 7})",
             _ => name,
@@ -159,22 +153,6 @@ public sealed class DerivedScalarTypeAgreementTests
 
     private static string Size(SqlType type) =>
         type.IsMax ? "max" : type.Length?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?";
-
-    private static void Report(List<Outcome> outcomes)
-    {
-        if (Environment.GetEnvironmentVariable(ReportVariable) is not { Length: > 0 } directory)
-        {
-            return;
-        }
-
-        static string Quote(string value) => "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
-        IEnumerable<string> Lines(Verdict verdict) => outcomes.Where(outcome => outcome.Verdict == verdict)
-            .Select(outcome => $"{Quote(outcome.Sql)},{Quote(outcome.Old)},{Quote(outcome.New)}");
-        File.WriteAllLines(Path.Combine(directory, "type_disagreements.csv"), Lines(Verdict.Disagree).Prepend("expression,old type,new type"));
-        File.WriteAllLines(Path.Combine(directory, "type_unsupported.csv"), Lines(Verdict.Unsupported).Prepend("expression,old type,missing"));
-        File.WriteAllLines(Path.Combine(directory, "type_unbound.csv"), Lines(Verdict.Unbound));
-        File.WriteAllLines(ListPath(), outcomes.Where(outcome => outcome.Verdict == Verdict.Agree).Select(outcome => outcome.Sql));
-    }
 
     private sealed class Finder(bool predicate)
     {

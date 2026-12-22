@@ -10,7 +10,7 @@ public static class BuiltinRuleTable
     {
         foreach (var entry in ByName[name])
         {
-            if (arguments >= entry.MinArguments && arguments <= entry.MaxArguments)
+            if (BuiltinFlags.IsCallableByName(entry.Id) && arguments >= entry.MinArguments && arguments <= entry.MaxArguments)
             {
                 return entry;
             }

@@ -8,6 +8,8 @@ public sealed partial class ScalarDerivation
 
     private const int LikeId = 0x1ad;
 
+    private const int DateAddNarrowTraceFlag = 0x3f59;
+
     private const byte UntypedCode = 0x1f;
 
     private const byte NotNullFlag = 1;
@@ -58,6 +60,11 @@ public sealed partial class ScalarDerivation
             return DeriveIsNull(node, raise);
         }
 
+        if (entry.Id is ConcatId or ConcatWithSeparatorId)
+        {
+            return LeaveUnknown(node) || DeriveConcat(node, raise);
+        }
+
         var (first, count) = IntrinsicRules(entry, node.Children.Length);
         if (count == 0)
         {
@@ -83,7 +90,9 @@ public sealed partial class ScalarDerivation
             0x23d => (entry.FirstRule + (arguments == 3 ? 2 : arguments == 1 ? 4 : 0), 2),
             0x91 or 0x8a when arguments == 1 => (entry.FirstRule + 2, 2),
             0x91 or 0x8a => throw new NotSupportedException("trim characters feature switch"),
-            0x9a => throw new NotSupportedException("date add feature switch"),
+            0x9a => (Settings.DateAddTakesBigInteger && !Settings.SessionTraceFlags.Contains(DateAddNarrowTraceFlag)
+                ? entry.FirstRule + 6
+                : entry.FirstRule, 6),
             LikeId => (entry.FirstRule, entry.RuleCount),
             _ => (entry.FirstRule, entry.RuleCount),
         };

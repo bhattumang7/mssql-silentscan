@@ -242,8 +242,6 @@ public sealed class BoundUnderivedOperator(object arena, int classNo, string mis
 
 public sealed class BoundCollate(object arena, string collationName) : BoundOperator(arena, EmptyType, 1, 0)
 {
-    private const byte ExplicitCoercibility = 4;
-
     public override int ClassNo => ScalarOp.UnknownClassNo;
 
     public string CollationName { get; } = collationName;
@@ -261,21 +259,7 @@ public sealed class BoundCollate(object arena, string collationName) : BoundOper
 
     public override bool DeriveType(BoundExpression node, ScalarDerivation derivation, bool raise)
     {
-        ArgumentNullException.ThrowIfNull(node);
-        var child = node.Children[0]!.Operator.Type;
-        if (!CollationWords.TryGet(CollationName, out var word))
-        {
-            throw new NotSupportedException($"collation word of {CollationName}");
-        }
-
-        if (!TypeInfoConstruction.IsCharacterOrEncryptedCharacter(child))
-        {
-            throw new NotSupportedException("COLLATE on a non-character operand");
-        }
-
-        SetType(child with { CollationWord = word });
-        Coercibility = ExplicitCoercibility;
-        TypeDerived = true;
-        return true;
+        ArgumentNullException.ThrowIfNull(derivation);
+        return derivation.DeriveCollate(node, this, raise);
     }
 }

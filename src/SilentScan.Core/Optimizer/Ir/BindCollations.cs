@@ -23,6 +23,14 @@ public sealed partial class BindCollations : ICollationHost, ICodePages
         init => _databaseDefault = value;
     }
 
+    private readonly int? _catalogDefault;
+
+    public int CatalogDefaultCollation
+    {
+        get => _catalogDefault ?? throw new NotSupportedException($"The setting {nameof(CatalogDefaultCollation)} is unknown.");
+        init => _catalogDefault = value;
+    }
+
     public int EngineMajorVersion { get; init; } = BindSettings.DefaultEngineMajorVersion;
 
     public bool OperatingSystemCodePagesInstalled { get; init; } = true;

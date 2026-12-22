@@ -1391,7 +1391,9 @@ public static class SqlAlgebrizer
             FunctionCall func when func.OverClause is null && AggregateFunctions.Names.Contains(func.FunctionName.Value) =>
                 new ScaAggFunc(
                     func.FunctionName.Value,
-                    func.Parameters.Count > 0 ? BindScalar(func.Parameters[0], ctx, scope) : null,
+                    func.Parameters.Count > 0 && func.Parameters[0] is not ColumnReferenceExpression { ColumnType: ColumnType.Wildcard }
+                        ? BindScalar(func.Parameters[0], ctx, scope)
+                        : null,
                     func.UniqueRowFilter == UniqueRowFilter.Distinct),
             FunctionCall func => new ScaIntrinsic(
                 func.CallTarget is MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers: [var schema] }

@@ -23,6 +23,14 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
 
     private const int BitwiseNotOperation = 10;
 
+    private const int DoublePipeOperation = 0xe;
+
+    private const int DatePartId = 0xe1;
+
+    private const string CurrentTimestampName = "CURRENTTIMESTAMP";
+
+    private const int InvalidDatePartName = 155;
+
     public BoundExpression Build(ScalarOp op)
     {
         ArgumentNullException.ThrowIfNull(op);
@@ -37,10 +45,11 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
             ScaLogical logical => Node(new BoundLogical(derivation.Arena, LogicalKind(logical.Operator)), [.. logical.Children]),
             ScaArithmetic { IsUnary: true } unary => BuildNegation(unary.Right),
             ScaUnsupported { ComplementOperand: { } operand } => BuildComplement(operand),
+            ScaArithmetic arithmetic when !session.Settings.DoublePipeConcatenation && arithmetic.Operator == "Concat" => throw new NotSupportedException("|| needs the string concatenation operator switch"),
             ScaArithmetic arithmetic => Node(new ArithmeticOperator(derivation.Arena, OperationOf(arithmetic.Operator), BoundOperator.EmptyType, 0), arithmetic.Left, arithmetic.Right),
             ScaIntrinsic function => BuildIntrinsic(function),
             ScaCase choice => BuildCase(choice),
-            ScaAggFunc aggregate => Underived(ScalarClassNo.Aggregate, $"rule selection of aggregate {aggregate.AggregateName.ToUpperInvariant()}", aggregate.Argument is null ? [] : [aggregate.Argument]),
+            ScaAggFunc aggregate => BuildAggregate(aggregate),
             ScaCollate collate => Node(new BoundCollate(derivation.Arena, collate.CollationName), collate.Child),
             ScaInList list => BuildInList(list),
             ScaLike like => BuildLike(like),
@@ -97,6 +106,7 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
         "BitwiseAnd" => 7,
         "BitwiseOr" => 8,
         "BitwiseXor" => 9,
+        "Concat" => DoublePipeOperation,
         _ => throw new NotSupportedException($"{nameof(ScaArithmetic)} operator {name}"),
     };
 
@@ -225,13 +235,49 @@ public sealed class BoundExpressionBuilder(ColRefTable colRefs, BindSession sess
             return Computed(type, ImplicitLabel);
         }
 
+        if (name == CurrentTimestampName)
+        {
+            name = "GETDATE";
+        }
+
         return BuiltinRuleTable.Find(name, arguments.Length) is { } entry
-            ? Node(new BoundIntrinsic(derivation.Arena, entry), arguments)
+            ? BuildBuiltin(entry, arguments)
             : throw new NotSupportedException($"{nameof(ScaIntrinsic)} {name}");
     }
 
     private BoundExpression Case(DominantOperator current, BoundExpression[] conditions, BoundExpression[] results) =>
         new(new BoundCase(derivation.Arena, current, conditions.Length), [.. conditions, .. results]);
+
+    private BoundExpression BuildBuiltin(BuiltinRuleEntry entry, ScalarOp[] arguments)
+    {
+        if (DatePartKeywords.DatePartOfShorthand(entry.Id) is { } part)
+        {
+            var datePart = BuiltinRuleTable.Find("datepart", 2) ?? throw new NotSupportedException($"builtin {DatePartId}");
+            return new BoundExpression(new BoundIntrinsic(derivation.Arena, datePart), BuiltinArguments.IntConstant(derivation.Arena, part), Build(arguments[0]));
+        }
+
+        BoundExpression[] written = [.. arguments.Select((argument, index) => index == 0 && DatePartKeywords.TakesKeyword(entry.Id) ? BuildKeyword(argument) : Build(argument))];
+        var completed = BuiltinArguments.Complete(derivation.Arena, entry, written, session.Settings.OmittedLogBaseAndRoundFunctionGetValues);
+        return new BoundExpression(new BoundIntrinsic(derivation.Arena, entry), completed);
+    }
+
+    private BoundExpression BuildKeyword(ScalarOp argument) =>
+        argument is ScaConst { Type: null, Value: string keyword } && DatePartKeywords.ValueOf(keyword) is { } value
+            ? BuiltinArguments.IntConstant(derivation.Arena, value)
+            : throw new NotSupportedException($"error {InvalidDatePartName}: the argument is not a date part name");
+
+    private BoundExpression BuildAggregate(ScaAggFunc aggregate)
+    {
+        var name = aggregate.AggregateName.ToUpperInvariant();
+        var kind = AggregateKinds.Of(name);
+        if (kind is null or AggregateKinds.StringAggregate)
+        {
+            throw new NotSupportedException($"arguments of aggregate {name} are not kept by {nameof(ScaAggFunc)}");
+        }
+
+        var argument = aggregate.Argument is null ? BuiltinArguments.IntConstant(derivation.Arena, 0) : Build(aggregate.Argument);
+        return new BoundExpression(new BoundAggregate(derivation.Arena, kind.Value, aggregate.IsDistinct), argument);
+    }
 
     private BoundExpression BuildCase(ScaCase choice)
     {
