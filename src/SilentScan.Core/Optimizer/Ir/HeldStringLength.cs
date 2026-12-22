@@ -74,7 +74,7 @@ public static class HeldStringLength
             return SafeConversion.MaxLength(source);
         }
 
-        if (xvt is TdsTypeCode.Image or TdsTypeCode.Text or TdsTypeCode.NText)
+        if (xvt is TdsTypeCode.Image or TdsTypeCode.Text or TdsTypeCode.NText || !HasTypeClass(xvt))
         {
             return LengthCap;
         }
@@ -117,6 +117,19 @@ public static class HeldStringLength
         TdsTypeCode.SqlChar => TdsTypeCode.VarChar,
         TdsTypeCode.NChar => TdsTypeCode.NVarChar,
         _ => xvt,
+    };
+
+    private static bool HasTypeClass(byte xvt) => xvt switch
+    {
+        0 or 1 or UntypedCode or 0xfa => true,
+        >= 0x22 and <= 0x24 or >= 0x28 and <= 0x2b => true,
+        TdsTypeCode.TinyInt or TdsTypeCode.SmallInt or TdsTypeCode.SqlInt or TdsTypeCode.SmallDateTime or TdsTypeCode.Real
+            or TdsTypeCode.Money or TdsTypeCode.DateTime or TdsTypeCode.SqlFloat or TdsTypeCode.SqlVariant or TdsTypeCode.NText
+            or TdsTypeCode.Bit or TdsTypeCode.SqlDecimal or TdsTypeCode.Numeric or TdsTypeCode.SmallMoney or TdsTypeCode.BigInt
+            or TdsTypeCode.VarBinary or TdsTypeCode.VarChar or TdsTypeCode.Binary or TdsTypeCode.SqlChar or TdsTypeCode.Timestamp
+            or TdsTypeCode.NVarChar or TdsTypeCode.NChar => true,
+        >= TdsTypeCode.UserDefined and <= TdsTypeCode.Json => true,
+        _ => false,
     };
 
     private static bool IsUnicode(byte xvt) => xvt is TdsTypeCode.NText or TdsTypeCode.NVarChar or TdsTypeCode.NChar;

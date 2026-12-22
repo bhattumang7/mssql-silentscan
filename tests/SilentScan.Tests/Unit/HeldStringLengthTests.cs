@@ -68,4 +68,14 @@ public sealed class HeldStringLengthTests
     {
         Assert.Equal(8000, LengthFor(TdsTypeCode.NVarChar, TdsTypeCode.VarChar, 7000));
     }
+
+    [Theory]
+    [InlineData(0x02)]
+    [InlineData(0x31)]
+    [InlineData(0x90)]
+    public void SourceWithoutATypeClassGetsTheCap(byte source)
+    {
+        Assert.Equal(8000, LengthFor(TdsTypeCode.VarChar, source));
+        Assert.Equal(8000, LengthFor(TdsTypeCode.NVarChar, source));
+    }
 }
