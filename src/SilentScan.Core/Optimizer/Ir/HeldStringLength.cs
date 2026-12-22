@@ -18,8 +18,11 @@ public static class HeldStringLength
     {
         var unicode = IsUnicode(destination.Xvt);
         var length = LengthToHold(source, unicode);
-        return Store(destination, length);
+        return SetLength(destination, length);
     }
+
+    public static bool IsUnlimitedStringOrBinary(TypeInfo type) =>
+        IsVariableLength(type.Xvt) && type.Length == TypeInfo.UnlimitedLength;
 
     private static int LengthToHold(TypeInfo source, bool unicode)
     {
@@ -87,7 +90,7 @@ public static class HeldStringLength
         return unicode ? DefaultLength * 2 : DefaultLength;
     }
 
-    private static TypeInfo Store(TypeInfo destination, int length)
+    public static TypeInfo SetLength(TypeInfo destination, int length)
     {
         if (length == TypeInfo.UnlimitedLength)
         {
@@ -107,9 +110,6 @@ public static class HeldStringLength
 
         return destination with { Length = (ushort)length };
     }
-
-    private static bool IsUnlimitedStringOrBinary(TypeInfo type) =>
-        IsVariableLength(type.Xvt) && type.Length == TypeInfo.UnlimitedLength;
 
     private static byte Unlimited(byte xvt) => xvt switch
     {

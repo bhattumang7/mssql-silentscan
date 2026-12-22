@@ -4,6 +4,8 @@ public static class TypeInfoConstruction
 {
     private const byte NotNullFlag = 1;
 
+    private const byte EncryptedFlag = 0x10;
+
     private const int PrecisionTableSize = 41;
 
     private const int MaxTimeScale = 7;
@@ -92,6 +94,9 @@ public static class TypeInfoConstruction
 
     private static TypeInfo WithNullability(TypeInfo type, bool nullable) =>
         nullable ? type : type with { Flags = (byte)(type.Flags | NotNullFlag) };
+
+    public static bool IsCharacterOrEncryptedCharacter(TypeInfo type) =>
+        IsCharacter(type) || ((type.Flags & EncryptedFlag) != 0 && type.Xvt != TdsTypeCode.UserDefined && IsCharacter(new TypeInfo(type.UnencryptedXvt, 0, 0, 0, 0, 0)));
 
     private static bool IsCharacter(TypeInfo type) =>
         type.Xvt is TdsTypeCode.VarChar or TdsTypeCode.SqlChar or TdsTypeCode.NVarChar or TdsTypeCode.NChar or TdsTypeCode.Text or TdsTypeCode.NText;
