@@ -56,12 +56,17 @@ public static class DerivedScalarTypeBinder
         foreach (var clause in clauses)
         {
             var before = derivation.Errors.Raised.Count;
-            if (!ScalarTreeTypeDerivation.Derive(clause.Expression, derivation, false, true) || derivation.Errors.Raised.Count > before)
+            if (!ScalarTreeTypeDerivation.Derive(clause.Expression, derivation, false, true, out var reduced) || derivation.Errors.Raised.Count > before)
             {
                 return false;
             }
 
-            if (ClauseExpressionCheck.Check(clause) is { } refused)
+            if (clause.RefusesConstant)
+            {
+                derivation.ConsumeValue(reduced);
+            }
+
+            if (ClauseExpressionCheck.Check(clause with { Expression = reduced }) is { } refused)
             {
                 derivation.Errors.Report(refused);
                 return false;

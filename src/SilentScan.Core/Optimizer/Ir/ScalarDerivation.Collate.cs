@@ -79,7 +79,7 @@ public sealed partial class ScalarDerivation
             }
         }
 
-        collate.SetType(target);
+        collate.SetType(TypeInfoEquality.IsEqualCollation(source, target) ? source : target);
         collate.Coercibility = ExplicitLabel;
         collate.TypeDerived = true;
         return true;

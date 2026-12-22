@@ -10,6 +10,16 @@ public static class SqlTypeInfo
 
     private const uint VectorMarker = 0xff;
 
+    private const byte ByteOrderedFlag = 8;
+
+    private const uint HierarchyIdTypeId = 0x80;
+
+    private const uint GeometryTypeId = 0x81;
+
+    private const uint GeographyTypeId = 0x82;
+
+    private const ushort HierarchyIdLength = 892;
+
     public static TypeInfo? From(SqlType type, string? collationName)
     {
         var collation = 0;
@@ -65,10 +75,16 @@ public static class SqlTypeInfo
             SqlTypeCategory.SqlVariant => TypeInfoConstruction.Init(TdsTypeCode.SqlVariant),
             SqlTypeCategory.Xml => TypeInfoConstruction.Init(TdsTypeCode.Xml),
             SqlTypeCategory.Json => TypeInfoConstruction.Init(TdsTypeCode.Json),
+            SqlTypeCategory.HierarchyId => SystemClr(HierarchyIdTypeId, HierarchyIdLength) with { Flags = ByteOrderedFlag },
+            SqlTypeCategory.Geometry => SystemClr(GeometryTypeId, MaxLength),
+            SqlTypeCategory.Geography => SystemClr(GeographyTypeId, MaxLength),
             _ => From(type, collationName) is { } facets ? Complete(facets) : (TypeInfo?)null,
         };
         return found is { } typed && !nullable ? typed with { Flags = (byte)(typed.Flags | NotNullFlag) } : found;
     }
+
+    private static TypeInfo SystemClr(uint typeId, ushort length) =>
+        TypeInfoConstruction.Init(TdsTypeCode.UserDefined) with { Dword4 = typeId, Length = length };
 
     private static TypeInfo Complete(TypeInfo facets)
     {
@@ -122,6 +138,13 @@ public static class SqlTypeInfo
             TdsTypeCode.SqlVariant => new SqlType(SqlTypeCategory.SqlVariant),
             TdsTypeCode.Xml => new SqlType(SqlTypeCategory.Xml),
             TdsTypeCode.Json => new SqlType(SqlTypeCategory.Json),
+            TdsTypeCode.UserDefined => type.Dword4 switch
+            {
+                HierarchyIdTypeId => new SqlType(SqlTypeCategory.HierarchyId),
+                GeometryTypeId => new SqlType(SqlTypeCategory.Geometry),
+                GeographyTypeId => new SqlType(SqlTypeCategory.Geography),
+                _ => null,
+            },
             _ => null,
         };
     }

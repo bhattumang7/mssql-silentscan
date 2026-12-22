@@ -127,6 +127,11 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
 
         var operand = SqlTypeInfo.ToOperandType(type, CollationNameOf(type), nullable)
             ?? throw new NotSupportedException($"not read: typing of a {type.Category} operand");
+        if (operand.Xvt == TdsTypeCode.UserDefined && !_admitsSystemClr)
+        {
+            throw new NotSupportedException($"not read: typing of a {type.Category} operand");
+        }
+
         return session.Settings.AnsiPaddingOn ? TrimFlagRules.SetNoTrimOn(operand) : operand;
     }
 
@@ -191,8 +196,9 @@ public sealed partial class BoundExpressionBuilder(ColRefTable colRefs, BindSess
         }
 
         var declared = convert.TargetType;
-        var target = SqlTypeInfo.ToOperandType(declared, CollationNameOf(declared), true)
-            ?? throw new NotSupportedException($"conversion target of category {declared.Category}");
+        var target = SqlTypeInfo.ToOperandType(declared, CollationNameOf(declared), true) is { Xvt: not TdsTypeCode.UserDefined } found
+            ? found
+            : throw new NotSupportedException($"conversion target of category {declared.Category}");
         return Node(new BoundConvert(derivation.Arena, target, 0, 0, 0), convert.Child);
     }
 

@@ -11,7 +11,7 @@ public sealed partial class ScalarDerivation
 
         private const int DoubleByteWidth = 2;
 
-        private const int Utf8Width = 4;
+        private const int Utf8Width = 8;
 
         protected override bool AnsiNullsOn => owner.Settings.AnsiNullsOn;
 

@@ -6,7 +6,9 @@ public sealed record WindowShape(
     bool HasFrame,
     bool HasName)
 {
-    public bool HasOrder => Order.Count > 0;
+    public NamedWindow? Named { get; init; }
+
+    public bool HasOrder => Named?.Written.Order ?? Order.Count > 0;
 }
 
 public sealed record AggregateCall(
@@ -15,4 +17,9 @@ public sealed record AggregateCall(
     EquatableList<ScalarOp>? WithinGroup,
     bool WithinGroupDescending,
     WindowShape? Window,
-    bool? IgnoresNulls);
+    bool? IgnoresNulls)
+{
+    public bool All { get; init; }
+
+    public bool ReturnsJson { get; init; }
+}

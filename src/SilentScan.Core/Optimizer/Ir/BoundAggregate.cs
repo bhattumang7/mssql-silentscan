@@ -8,9 +8,13 @@ public sealed class BoundAggregate(object arena, int kind, bool distinct) : Boun
 
     public bool Distinct { get; } = distinct;
 
+    public bool Grouped { get; init; }
+
+    public bool ReturnsJson { get; init; }
+
     public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
     {
-        var copy = new BoundAggregate(arena, Kind, Distinct);
+        var copy = new BoundAggregate(arena, Kind, Distinct) { Grouped = Grouped, ReturnsJson = ReturnsJson };
         copy.CopyHeaderFrom(this);
         return copy;
     }

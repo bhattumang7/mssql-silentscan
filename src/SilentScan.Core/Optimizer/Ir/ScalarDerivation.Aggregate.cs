@@ -85,7 +85,24 @@ public sealed partial class ScalarDerivation
         }
 
         var (first, count) = AggregateKinds.RulesOf(kind, expected);
-        return DeriveByRules(node, kind, first, count, raise);
+        var derived = DeriveByRules(node, kind, first, count, raise);
+        if (derived && aggregate.Grouped && ReturnsJsonValue(node, aggregate))
+        {
+            aggregate.SetType(TypeInfoConstruction.Init(TdsTypeCode.Json) with { Flags = aggregate.Type.Flags });
+        }
+
+        return derived;
+    }
+
+    private static bool ReturnsJsonValue(BoundExpression node, BoundAggregate aggregate)
+    {
+        var value = aggregate.Kind switch
+        {
+            AggregateKinds.JsonArrayAggregate => 0,
+            AggregateKinds.JsonObjectAggregate => 1,
+            _ => -1,
+        };
+        return value >= 0 && (aggregate.ReturnsJson || node.Children[value]!.Operator.Type.Xvt == TdsTypeCode.Json);
     }
 
     private bool? DeriveUserTypeAggregate(BoundAggregate aggregate, TypeInfo argument, byte label)

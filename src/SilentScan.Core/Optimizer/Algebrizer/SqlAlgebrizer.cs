@@ -501,7 +501,7 @@ public static partial class SqlAlgebrizer
             ctx.WindowOutputs[winCall] = winOutCol;
             if (AggregateCallCheck.IsSequenceFunction(winCall.FunctionName.Value) || AggregateKinds.Of(winCall.FunctionName.Value) is not null)
             {
-                ctx.ColRefs.SetWindowCall(winOutCol, BindAggregateCall(winCall, ctx, scope, window));
+                ctx.ColRefs.SetWindowCall(winOutCol, BindAggregateCall(winCall, ctx, scope, window, spec.WindowClause));
             }
 
             allocatedWinCols.Add(winOutCol);

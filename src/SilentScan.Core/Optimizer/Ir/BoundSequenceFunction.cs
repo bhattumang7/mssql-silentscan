@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace SilentScan.Core.Optimizer.Ir;
 
 public enum SequenceFunction
@@ -59,7 +61,22 @@ public sealed class BoundSequenceFunction(object arena, SequenceFunction functio
         return true;
     }
 
-    private static bool IsTileCount(BoundOperator count) =>
-        count.Type.Xvt is TdsTypeCode.TinyInt or TdsTypeCode.SmallInt or TdsTypeCode.SqlInt or TdsTypeCode.BigInt
-        && (count is not BoundConstant constant || constant.Value.Value > 0);
+    private static bool IsTileCount(BoundOperator count)
+    {
+        var integer = count.Type.Xvt is TdsTypeCode.TinyInt or TdsTypeCode.SmallInt or TdsTypeCode.SqlInt or TdsTypeCode.BigInt;
+        if (count is not BoundConstant constant)
+        {
+            return integer;
+        }
+
+        if (integer)
+        {
+            return constant.Value.Value > 0;
+        }
+
+        return count.Type.Xvt is TdsTypeCode.SqlDecimal or TdsTypeCode.Numeric
+            && count.Type.Scale == 0
+            && decimal.TryParse(constant.Value.Text, NumberStyles.Number, CultureInfo.InvariantCulture, out var number)
+            && number > 0;
+    }
 }

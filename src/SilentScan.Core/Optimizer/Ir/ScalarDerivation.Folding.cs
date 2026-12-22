@@ -34,12 +34,21 @@ public sealed partial class ScalarDerivation
         var skipped = node.Operator is BoundCase { Operator: DominantOperator.Choose } choose ? choose.ConditionCount : 0;
         foreach (var child in node.Children.Skip(skipped))
         {
-            if (child is not null && _pending.Contains(child))
+            if (child is not null)
             {
-                NotEvaluated ??= child.Operator is BoundCollate
-                    ? "not evaluated: the step that makes a collated literal constant is not found"
-                    : $"not evaluated: compiling and running a constant {child.Operator.GetType().Name} of type code {child.Operator.Type.Xvt} is not read";
+                ConsumeValue(child);
             }
+        }
+    }
+
+    public void ConsumeValue(BoundExpression node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (_pending.Contains(node))
+        {
+            NotEvaluated ??= node.Operator is BoundCollate
+                ? "not evaluated: the step that makes a collated literal constant is not found"
+                : $"not evaluated: compiling and running a constant {node.Operator.GetType().Name} of type code {node.Operator.Type.Xvt} is not read";
         }
     }
 
