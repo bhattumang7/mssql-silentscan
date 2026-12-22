@@ -20,15 +20,17 @@ public readonly record struct EncryptionMetadata(long Identity, int KeyId, ushor
 
     private const byte RandomizedWithOperations = 4;
 
-    public static EncryptionMetadata Plaintext { get; } = new(-1, 0, 0, PlaintextKind, 0, 0, 0, PlaintextKind);
+    public static EncryptionMetadata Plaintext { get; } = new(-1, 0, 0, PlaintextKind, 0, 0, FlaggedBit, PlaintextKind);
 
     public static EncryptionMetadata Randomized { get; } = Plaintext with { Kind = RandomizedKind, EffectiveKind = RandomizedKind };
 
     public static EncryptionMetadata Deterministic { get; } = Plaintext with { Kind = DeterministicKind, EffectiveKind = DeterministicKind };
 
-    public static EncryptionMetadata RandomizedForQueries { get; } = Randomized with { EffectiveKind = RandomizedWithOperations };
+    public static EncryptionMetadata RandomizedForQueries { get; } = Randomized with { Flags = FlaggedBit | RichBit, EffectiveKind = RandomizedWithOperations };
 
-    public static EncryptionMetadata RandomizedForRichComparison { get; } = Randomized with { EffectiveKind = 5 };
+    public static EncryptionMetadata RandomizedForRichComparison { get; } = Randomized with { Flags = FlaggedBit | RichBit, EffectiveKind = 5 };
+
+    public static EncryptionMetadata Variable { get; } = Randomized;
 
     public bool IsFlagged => (Flags & FlaggedBit) != 0;
 
@@ -115,7 +117,7 @@ public readonly record struct EncryptionMeet(int Code, EncryptionMetadata Result
         }
 
         var weakest = Math.Min(a.Kind, b.Kind);
-        return new EncryptionMeet(Success, EncryptionMetadata.Plaintext with { Flags = EncryptionMetadata.FlaggedBit, Kind = (byte)weakest, EffectiveKind = (byte)weakest });
+        return new EncryptionMeet(Success, EncryptionMetadata.Plaintext with { Kind = (byte)weakest, EffectiveKind = (byte)weakest });
     }
 
     private static int Mismatch(EncryptionMetadata a, EncryptionMetadata b) =>
@@ -152,5 +154,18 @@ public static class EncryptionDeduction
             1 or 3 or 4 or 6 or 0x100 or 0x200 or 0x400 => !optionsRestrict && richEnabled ? EncryptionMetadata.RandomizedForQueries : EncryptionMetadata.Plaintext,
             _ => EncryptionMetadata.Plaintext,
         };
+    }
+
+    public const int UnificationError = 33277;
+
+    public static int CompareOperands(EncryptionMetadata column, EncryptionMetadata variable, EncryptionMetadata strongest)
+    {
+        var unified = EncryptionMeet.Of(column, variable, false);
+        if (!unified.Succeeded)
+        {
+            return UnificationError;
+        }
+
+        return EncryptionMeet.Of(unified.Result, strongest with { Flags = EncryptionMetadata.FlaggedBit }, false).Succeeded ? 0 : UnificationError;
     }
 }

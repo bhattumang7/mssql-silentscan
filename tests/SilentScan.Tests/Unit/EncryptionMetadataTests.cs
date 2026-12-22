@@ -43,7 +43,7 @@ public sealed class EncryptionMetadataTests
     [Fact]
     public void Meet_RefusesAPlaintextTypeAgainstAnEncryptedOneWhenNeitherIsFlagged()
     {
-        var result = EncryptionMeet.Of(EncryptionMetadata.Plaintext, Column(1), false);
+        var result = EncryptionMeet.Of(EncryptionMetadata.Plaintext with { Flags = 0 }, Column(1), false);
         Assert.False(result.Succeeded);
         Assert.Equal(4 | 8 | 0x20 | 0x40 | 0x80, result.Code & ~0x10);
     }
@@ -98,5 +98,35 @@ public sealed class EncryptionMetadataTests
         var result = EncryptionDeduction.ForCompare(kind, leftNull, rightNull, restrict, rich);
         Assert.Equal(expectedKind, result.Kind);
         Assert.Equal(expectedEffective, result.EffectiveKind);
+    }
+}
+
+public sealed class EncryptionDeductionScenarioTests
+{
+    private static EncryptionMetadata Column(byte kind) =>
+        new(7, 3, 0x1234, kind, 2, 1, 0, kind);
+
+    private static int Compare(int kind, byte columnKind, bool nullOperand = false) =>
+        EncryptionDeduction.CompareOperands(Column(columnKind), EncryptionMetadata.Variable, EncryptionDeduction.ForCompare(kind, false, nullOperand, true, false));
+
+    [Fact]
+    public void ADeterministicColumnCanBeComparedForEqualityWithAVariable() => Assert.Equal(0, Compare(EncryptionDeduction.Equal, EncryptionMetadata.DeterministicKind));
+
+    [Fact]
+    public void ARandomizedColumnCannotBeComparedForEquality() => Assert.Equal(33277, Compare(EncryptionDeduction.Equal, EncryptionMetadata.RandomizedKind));
+
+    [Fact]
+    public void AnOrderingOrPatternComparisonOfAnEncryptedColumnFails()
+    {
+        Assert.Equal(33277, Compare(4, EncryptionMetadata.DeterministicKind));
+        Assert.Equal(33277, Compare(1, EncryptionMetadata.DeterministicKind));
+        Assert.Equal(33277, Compare(4, EncryptionMetadata.RandomizedKind));
+    }
+
+    [Fact]
+    public void NullTestsAcceptEitherKindOfColumn()
+    {
+        Assert.Equal(0, Compare(EncryptionDeduction.IsNull, EncryptionMetadata.DeterministicKind, true));
+        Assert.Equal(0, Compare(EncryptionDeduction.IsNull, EncryptionMetadata.RandomizedKind, true));
     }
 }

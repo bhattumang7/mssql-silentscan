@@ -59,7 +59,7 @@ public sealed class EncryptedComparisonOracleTests : IAsyncLifetime
         {
             $"CREATE COLUMN MASTER KEY cmk WITH (KEY_STORE_PROVIDER_NAME = 'MSSQL_CERTIFICATE_STORE', KEY_PATH = '{path}')",
             $"CREATE COLUMN ENCRYPTION KEY cek WITH VALUES (COLUMN_MASTER_KEY = cmk, ALGORITHM = 'RSA_OAEP', ENCRYPTED_VALUE = 0x{hex})",
-            $"CREATE TABLE t (Id int PRIMARY KEY, cv varchar(20) COLLATE Latin1_General_BIN2 ENCRYPTED WITH ({algorithm}), ci int ENCRYPTED WITH ({algorithm}), cn nvarchar(20) COLLATE Latin1_General_BIN2 ENCRYPTED WITH ({algorithm}))",
+            $"CREATE TABLE t (Id int PRIMARY KEY, cv varchar(20) COLLATE Latin1_General_BIN2 ENCRYPTED WITH ({algorithm}), ci int ENCRYPTED WITH ({algorithm}), cn nvarchar(20) COLLATE Latin1_General_BIN2 ENCRYPTED WITH ({algorithm}), rv varchar(20) COLLATE Latin1_General_BIN2 ENCRYPTED WITH ({algorithm.Replace("DETERMINISTIC", "RANDOMIZED", StringComparison.Ordinal)}))",
         })
         {
             await using var command = new SqlCommand(statement, connection);
@@ -126,6 +126,41 @@ public sealed class EncryptedComparisonOracleTests : IAsyncLifetime
                 if (toolClash != (engine == OperandClash))
                 {
                     mismatches.Add($"{column.Declaration} column vs {variable.Declaration}: engine {engine}, tool {tool.Outcome}");
+                }
+            }
+        }
+
+        Assert.True(mismatches.Count == 0, string.Join(System.Environment.NewLine, mismatches));
+    }
+
+    [Fact]
+    public async Task CompareOperands_AgreesWithTheEngineForEveryOperatorOnADeterministicAndARandomizedColumn()
+    {
+        var operators = new (string Sql, int Kind, bool NullOperand)[]
+        {
+            ("= @v", EncryptionDeduction.Equal, false),
+            ("<> @v", EncryptionDeduction.NotEqual, false),
+            ("< @v", 4, false),
+            (">= @v", 3, false),
+            ("IS NULL", EncryptionDeduction.IsNull, true),
+            ("IS NOT NULL", EncryptionDeduction.IsNotNull, true),
+        };
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+        var mismatches = new List<string>();
+        foreach (var (column, kind) in new[] { ("cv", EncryptionMetadata.DeterministicKind), ("rv", EncryptionMetadata.RandomizedKind) })
+        {
+            foreach (var (sql, comparison, nullOperand) in operators)
+            {
+                var statement = $"BEGIN TRY EXEC sp_executesql N'DECLARE @v varchar(20); SELECT Id FROM t WHERE {column} {sql};'; SELECT 0; END TRY BEGIN CATCH SELECT ERROR_NUMBER(); END CATCH";
+                await using var command = new SqlCommand(statement, connection);
+                var engine = Convert.ToInt32(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+                var metadata = new EncryptionMetadata(7, 3, 0x1234, kind, 2, 1, 0, kind);
+                var strongest = EncryptionDeduction.ForCompare(comparison, false, nullOperand, true, false);
+                var tool = EncryptionDeduction.CompareOperands(metadata, EncryptionMetadata.Variable, strongest);
+                if (tool != engine)
+                {
+                    mismatches.Add($"{column} {sql}: engine {engine}, tool {tool}");
                 }
             }
         }
