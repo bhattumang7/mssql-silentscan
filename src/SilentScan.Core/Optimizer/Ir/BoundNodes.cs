@@ -75,6 +75,8 @@ public abstract class ConvertOperator : BoundOperator
 
     public bool Option46 { get; }
 
+    public bool Option4C { get; set; } = true;
+
     public int SourceDatabaseId { get; set; }
 
     public int SourceObjectId { get; set; }
