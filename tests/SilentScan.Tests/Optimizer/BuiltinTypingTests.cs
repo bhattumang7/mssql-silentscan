@@ -125,6 +125,19 @@ public sealed class BuiltinTypingTests
         Assert.Equal(text, added.Value.Text);
     }
 
+    [Fact]
+    public void AnOmittedArgumentIsAnUntypedValueThatIsNotNull()
+    {
+        var entry = BuiltinRuleTable.Find("round", 2)!.Value;
+        var written = Enumerable.Range(0, 2).Select(value => BuiltinArguments.IntConstant(new object(), value)).ToList();
+        var omitted = (BoundConstant)BuiltinArguments.Complete(new object(), entry, written, false)[^1].Operator;
+        Assert.Equal(0x1f, omitted.Type.Xvt);
+        Assert.True(IntrinsicTypeShapes.IsNotNull(omitted.Type));
+        Assert.False(omitted.Value.IsNull);
+        Assert.Equal(0xff, omitted.Value.Tag);
+        Assert.Equal(0, omitted.Coercibility);
+    }
+
     [Theory]
     [InlineData("concat", 483)]
     [InlineData("month", 80)]

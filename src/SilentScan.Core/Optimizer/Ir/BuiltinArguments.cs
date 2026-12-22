@@ -8,7 +8,9 @@ public static class BuiltinArguments
 
     private const byte UntypedCode = 0x1f;
 
-    private const byte NullTag = 0xff;
+    private const byte OmittedTag = 0xff;
+
+    private const byte NotNullFlag = 1;
 
     private const byte CoercibleLabel = 1;
 
@@ -32,7 +34,7 @@ public static class BuiltinArguments
 
         while (arguments.Count < entry.MaxArguments)
         {
-            arguments.Add(Constant(arena, TypeInfoConstruction.Init(UntypedCode), new RuleConstant(false, true, 0, NullTag)));
+            arguments.Add(Omitted(arena));
         }
 
         return [.. arguments];
@@ -40,6 +42,9 @@ public static class BuiltinArguments
 
     public static BoundExpression IntConstant(object arena, int value) =>
         Constant(arena, TypeInfoConstruction.Create(TdsTypeCode.SqlInt, false), new RuleConstant(false, false, value, 0, value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    private static BoundExpression Omitted(object arena) =>
+        new(new BoundConstant(arena, TypeInfoConstruction.Init(UntypedCode) with { Flags = NotNullFlag }, new RuleConstant(false, false, 0, OmittedTag), 0));
 
     private static BoundExpression Constant(object arena, TypeInfo type, RuleConstant value) =>
         new(new BoundConstant(arena, type, value, CoercibleLabel));
