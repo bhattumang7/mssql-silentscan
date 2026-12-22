@@ -14,24 +14,28 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
     private const int MultipleRangeSeekKind = 5;
     private const int DisjunctionKind = 8;
     private const int BothBoundsKind = 9;
+    private const int RangeTraceFlag = 4119;
     private const byte HiddenIndexBit = 0x80;
     private const ulong ForceScanFlag = 1UL << 28;
     private const ulong FilteredStrategyHintMask = 0x8000;
     private const double CheapSeeks = 64.0;
     private static readonly double MaximumCardinality = BitConverter.Int64BitsToDouble(0x5FEFFFFFFECD1186);
 
+    private IndexStrategyIndexBuildCallees Callees =>
+        input.Callees ?? throw new InvalidOperationException("Building an index path needs the engine facts.");
+
     public IndexStrategyIndexBuildResult Build(IndexStrategyIndexBuildRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         var table = input.Table;
-        var callees = input.Callees;
+        var callees = Callees;
         var index = table.Indexes[request.Position];
         var columns = request.Forced
             ? index.CoveredColumns.Intersect(state.ReferencedColumns)
             : index.CoveredColumns;
         if (columns.Overlaps(table.UnavailableColumns)
-            || index.HasFilter && !callees.FilteredIndexSetOptionsOk()
+            || index.HasFilter && !callees.SetOptions.AllowsFilteredIndex
             || (index.SecondTypeBits & HiddenIndexBit) != 0 && !request.Forced)
         {
             return new IndexStrategyIndexBuildResult((IndexStrategyCoveringCandidate?)null);
@@ -54,6 +58,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             state.Sets,
             state.Predicates,
             state.SelectivityOrder,
+            state.Conjuncts,
             callees));
 
         var seek = prefix.SeekConjuncts;
@@ -69,7 +74,11 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         var stops = false;
         if (index.HasFilter)
         {
-            var match = callees.MatchFilteredIndex(request.Position, covered, residual);
+            var match = IndexStrategyFilteredIndexMatching.Process(
+                callees.FilteredIndex(request.Position),
+                state.Conjuncts,
+                covered,
+                residual);
             stops = match.StopsStrategy;
             if (!match.Matched)
             {
@@ -112,14 +121,22 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             IndexStrategySeekPrefix.ForcesIndexSeek(input.Get.Hints),
             residual,
             state.Predicates,
-            callees.HasMultipleDisjointIntervals,
+            predicate => IndexStrategyDisjointIntervals.OutsidePartitionColumn(
+                state.Conjuncts[predicate],
+                table.Columns,
+                index.PartitionIdColumn),
             callees.ColumnReferenceClass,
             unconstrained,
             () =>
             {
-                var found = callees.FindInequalitySeeks(new IndexStrategyInequalityRequest(
+                var found = IndexStrategyInequalitySeekSearch.Find(new IndexStrategyInequalityQuery(
+                    input.Context,
+                    state.Predicates,
+                    state.SelectivityOrder,
                     partitionColumnId,
                     input.Requirements.SeekMarksRequired,
+                    state.Sets.OtherColumns,
+                    true,
                     residual,
                     state.Sets.RedundantNotNullConjuncts));
                 specification |= found.ReferencesSeekSpecification;
@@ -139,7 +156,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
 
         CoverConjuncts(seek, provides, covered);
         RemoveDerivedConjuncts(seek, covered);
-        IndexStrategyPredicateSets.ConstructRedundantPredicateSet(covered, callees.RedundancyGroups, seek, residual);
+        IndexStrategyPredicateSets.ConstructRedundantPredicateSet(covered, state.RewriteGroups, seek, residual);
         if (impliedOnly && state.ResidualConjuncts is { } explicitResidual && !covered.Overlaps(explicitResidual))
         {
             kind = NoSeekKind;
@@ -184,14 +201,15 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             }
 
             var length = unconstrained && prefixLength == 1 ? 0 : prefixLength;
-            if (input.Callees.CheckMultipleDisjointInterval(position, length, conjunct) is not { } found)
+            var interval = new IndexStrategyIntervalRequest(state.Conjuncts[conjunct], position, length);
+            if (IndexStrategyDisjointIntervals.Check(interval, input.Table.Indexes[position], Callees.Intervals) is not { } found)
             {
                 continue;
             }
 
             kind = DisjunctSeekKind;
             seek.Add(conjunct);
-            if (found.PartitionColumnPosition == 0)
+            if (found.KeyPosition == 0)
             {
                 unconstrained = false;
             }
@@ -242,8 +260,8 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
                 || filtering && (info.Marks & IndexStrategyPredicateInfo.SkipsOtherColumnSet) != 0
                 || info.Column != prefix.NextColumn
                 || state.Sets.RedundantNotNullConjuncts.Contains(conjunct)
-                || SkipsOtherColumn(info)
-                || SkipsBound(info, lower, upper))
+                || SkipsOtherColumn(input.Context, state.Sets.OtherColumns, info)
+                || SkipsBound(input.Requirements.SeekMarksRequired, info, lower, upper))
             {
                 continue;
             }
@@ -261,22 +279,29 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         }
     }
 
-    private bool SkipsOtherColumn(IndexStrategyPredicateInfo info)
+    internal static bool SkipsOtherColumn(
+        IndexStrategyContext context,
+        ColRefSet otherColumns,
+        IndexStrategyPredicateInfo info)
     {
-        if (!state.Sets.OtherColumns.Contains(new ColRefId(info.Column)))
+        if (!otherColumns.Contains(new ColRefId(info.Column)))
         {
             return false;
         }
 
         return (info.Marks & IndexStrategyPredicateInfo.MultipleKindMark) != 0
-            || !input.Context.ConfigurationByte202High
-                && !input.Context.TraceFlag(4119)
+            || !context.ConfigurationByte202High
+                && !context.TraceFlag(RangeTraceFlag)
                 && (info.Marks & IndexStrategyPredicateInfo.RangeKindMark) != 0;
     }
 
-    private bool SkipsBound(IndexStrategyPredicateInfo info, bool lower, bool upper)
+    internal static bool SkipsBound(
+        bool seekMarksRequired,
+        IndexStrategyPredicateInfo info,
+        bool lower,
+        bool upper)
     {
-        if (input.Requirements.SeekMarksRequired
+        if (seekMarksRequired
             && ((info.Marks & IndexStrategyPredicateInfo.MultipleKindMark) != 0
                 || (lower || upper) && (info.Marks & IndexStrategyPredicateInfo.RangeKindMark) != 0))
         {
@@ -287,7 +312,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             || upper && info.Kind is UpperBoundKind or BothBoundsKind;
     }
 
-    private static int NextRangeKind(int current, byte marks, bool bounded)
+    internal static int NextRangeKind(int current, byte marks, bool bounded)
     {
         if (current == MultipleRangeSeekKind)
         {
@@ -400,7 +425,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         bool specification)
     {
         var table = input.Table;
-        var callees = input.Callees;
+        var callees = Callees;
         var pages = IndexStrategyAccessPaths.StrategyPages(index);
         double tableRows;
         double seekCardinality;
@@ -412,7 +437,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         }
         else
         {
-            var estimate = callees.Cardinality(new IndexStrategyCardinalityRequest(position, seek, index.HasFilter));
+            var estimate = Estimate(position, seek, index.HasFilter);
             seekCardinality = estimate.Cardinality;
             tableRows = estimate.TableRows;
             var divisor = index.HasFilter ? index.FilteredRows : table.CardinalityObjectRows ?? 0.0;
@@ -426,7 +451,17 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             pages = Math.Min(pages, seekPages);
         }
 
-        var sorted = callees.SortProvided(new IndexStrategySortRequest(position, kind, unconstrained, tableRows));
+        var sorted = IndexStrategySortProvided.Provided(
+            new IndexStrategySortQuery(
+                input.Context,
+                index,
+                position,
+                input.Requirements.RequiredOrderCount,
+                tableRows,
+                unconstrained,
+                kind,
+                state.Sets.EqualityColumns),
+            callees.Sort);
         var specificationFlag = input.SeekSpecificationColumns is null || specification;
         var multipleCardinality = MaximumCardinality;
         var ratio = 1.0;
@@ -434,9 +469,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         {
             if (other.Count > 0)
             {
-                multipleCardinality = callees
-                    .Cardinality(new IndexStrategyCardinalityRequest(position, other, index.HasFilter))
-                    .Cardinality;
+                multipleCardinality = Estimate(position, other, index.HasFilter).Cardinality;
             }
 
             if (input.SeekSpecificationColumns is not null
@@ -449,11 +482,16 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         }
 
         var partitions = index.HasPartitionScheme && seek.Count > 0
-            ? callees.PartitionsUsed(new IndexStrategyPartitionsRequest(
-                position,
-                index.KeyColumns[0],
-                index.PartitionSchemeArgument,
-                seek))
+            ? IndexStrategyPartitionCosting.Compute(
+                new IndexStrategyPartitionQuery(
+                    table,
+                    state.Conjuncts,
+                    state.Predicates,
+                    callees.ConvertedColumns,
+                    index.KeyColumns[0],
+                    index.PartitionSchemeArgument,
+                    seek),
+                callees.Partitions)
             : new IndexStrategyPartitionsUsed(-1, 0, 0.0);
         var flags = (byte)((sorted ? 1 : 0) | (unconstrained ? 2 : 0) | (specificationFlag ? 4 : 0));
         return new IndexStrategyCoveringCandidate(flags, Math.Max(pages, 1), provides)
@@ -474,4 +512,13 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             SelectivityFraction = fraction,
         };
     }
+
+    private IndexStrategyCardinalityEstimate Estimate(int position, SortedSet<int> conjuncts, bool hasFilter) =>
+        IndexStrategyCardinality.Estimate(
+            new IndexStrategyCardinalityQuery(
+                input.Table,
+                state,
+                state.RewriteGroups,
+                new IndexStrategyDerivationRequest(conjuncts, position, hasFilter)),
+            Callees.Cardinality);
 }

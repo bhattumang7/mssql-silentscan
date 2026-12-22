@@ -28,29 +28,13 @@ public sealed partial class BindSession
 
     public object? CurrentScope => throw Unsupported(nameof(CurrentScope));
 
-    public bool AllowsExternalEvaluation(BoundExpression expr) => throw Unsupported(nameof(AllowsExternalEvaluation));
-
-    public CompiledFold CompileFold(BoundExpression expr) => throw Unsupported(nameof(CompileFold));
-
-    public bool EvaluatesWhenNotEvaluable(BoundExpression expr) => throw Unsupported(nameof(EvaluatesWhenNotEvaluable));
-
-    public EvaluatedFold EvaluateFold(BoundExpression expr, bool alternateLargeValueStore) => throw Unsupported(nameof(EvaluateFold));
-
-    public BoundExpression GenerateConstant(object? value, TypeInfo type) => throw Unsupported(nameof(GenerateConstant));
-
     public NativeTargetFacts NativeTargetOf(QueryBindState query) => throw Unsupported(nameof(NativeTargetOf));
-
-    public BoundExpression FoldOtherOperator(BoundExpression expr, QueryBindState query) => throw Unsupported(nameof(FoldOtherOperator));
-
-    public BoundExpression TransformPlainConvert(BoundExpression expr) => throw Unsupported(nameof(TransformPlainConvert));
 
     public int XmlSourceKind(BoundExpression expr) => throw Unsupported(nameof(XmlSourceKind));
 
     public BoundExpression FinalizeXmlExpression(BoundExpression expr) => throw Unsupported(nameof(FinalizeXmlExpression));
 
     public BoundExpression WrapAsXmlSource(TypeInfo target, BoundExpression source) => throw Unsupported(nameof(WrapAsXmlSource));
-
-    public bool IsEqualForConversion(TypeInfo child, TypeInfo target) => throw Unsupported(nameof(IsEqualForConversion));
 
     public bool CharacterCollationsDiffer(TypeInfo first, TypeInfo second) => throw Unsupported(nameof(CharacterCollationsDiffer));
 

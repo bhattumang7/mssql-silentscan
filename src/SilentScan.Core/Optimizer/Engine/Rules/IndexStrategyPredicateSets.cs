@@ -10,6 +10,12 @@ public sealed record IndexStrategyPredicateInfo(int Kind, int Column)
 
     public const byte Implied = 0x04;
 
+    public const byte UnknownValueMark = 0x40;
+
+    public const byte EqualitySecondMark = 0x01;
+
+    public const byte ConvertedSecondMark = 0x02;
+
     public const byte SkipsOtherColumnSet = 0x30;
 
     public const byte RangeKindMark = 0x10;
@@ -21,6 +27,8 @@ public sealed record IndexStrategyPredicateInfo(int Kind, int Column)
     public bool HasIndexResidual { get; init; }
 
     public byte Marks { get; init; }
+
+    public byte SecondMarks { get; init; }
 
     public ColRefSet Columns { get; init; }
 

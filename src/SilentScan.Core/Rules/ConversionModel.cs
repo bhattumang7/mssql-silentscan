@@ -243,7 +243,7 @@ internal static class ConversionModel
         0x3d, 0x3a, 0x7a, 0xbd, 0x23, 0x23, 0x23, 0xfa, 0x62, 0xf0, 0x01, 0xf1, 0xf2, 0x28, 0x29, 0x2a, 0x2b, 0xf3, 0xf4,
     ];
 
-    private static bool AreMismatchedTypes(ConversionType left, ConversionType right) =>
+    internal static bool AreMismatchedTypes(ConversionType left, ConversionType right) =>
         EquivalentType[left.Ordinal] != EquivalentType[right.Ordinal]
         || left.IsLargeObject != right.IsLargeObject
         || (ConversionTables.IsExactDecimal(right.Ordinal) && (left.Precision != right.Precision || left.Scale != right.Scale))
@@ -293,7 +293,7 @@ internal static class ConversionModel
     private static bool HoldsUnlimitedLength(int ordinal) =>
         ConversionTables.IsString(ordinal) || ConversionTables.IsWideString(ordinal) || ConversionTables.IsBinary(ordinal);
 
-    private static ConvertSeekDecision WithMismatchedTypes(ConversionType column, ConversionType other)
+    internal static ConvertSeekDecision WithMismatchedTypes(ConversionType column, ConversionType other)
     {
         if (column.IsLargeObject)
         {
@@ -303,7 +303,7 @@ internal static class ConversionModel
         return other.IsLargeObject ? ConvertSeekDecision.Dynamic(true) : ConvertSeekDecision.Kept;
     }
 
-    private static bool IsSelfComparableCategory(SqlTypeCategory category) =>
+    internal static bool IsSelfComparableCategory(SqlTypeCategory category) =>
         category is not (SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image
             or SqlTypeCategory.Xml or SqlTypeCategory.Json or SqlTypeCategory.Vector
             or SqlTypeCategory.Geometry or SqlTypeCategory.Geography or SqlTypeCategory.UserDefined);

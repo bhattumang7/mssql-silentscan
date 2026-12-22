@@ -1,4 +1,5 @@
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -19,6 +20,33 @@ public sealed record IndexStrategyColumnRef(ColRefId Column, byte ValueClass)
 
 public sealed record IndexStrategyConvertingArgument(bool PreventsSeek, int ColumnKey, string ExpressionText);
 
+public sealed record IndexStrategyOperand(int OperatorId)
+{
+    public IndexStrategyColumnRef? Column { get; init; }
+
+    public SqlType? Type { get; init; }
+
+    public IndexStrategyOperand? Source { get; init; }
+
+    public ColRefSet UsedColumns { get; init; }
+
+    public bool IsNullConstant { get; init; }
+
+    public bool IsParameterOrVariable { get; init; }
+
+    public bool StyledConvert { get; init; }
+
+    public bool EnclaveCompareRequired { get; init; }
+
+    public int? IntrinsicId { get; init; }
+
+    public int ConstantNumber { get; init; }
+
+    public int MemberKind { get; init; }
+}
+
+public sealed record IndexStrategyComputedMapEntry(ColRefSet UsedColumns, ColRefId Column);
+
 public sealed record IndexStrategyConjunct
 {
     public IReadOnlyList<IndexStrategyColumnRef> UsedColumns { get; init; } = [];
@@ -27,7 +55,15 @@ public sealed record IndexStrategyConjunct
 
     public int? ComparisonType { get; init; }
 
-    public IReadOnlyList<int> DisjunctComparisonTypes { get; init; } = [];
+    public int? LogicalKind { get; init; }
+
+    public int? IntrinsicId { get; init; }
+
+    public IReadOnlyList<IndexStrategyOperand> Values { get; init; } = [];
+
+    public IReadOnlyList<IndexStrategyConjunct> Operands { get; init; } = [];
+
+    public IndexStrategyConjunct? RegexpBounds { get; init; }
 
     public uint Arity { get; init; } = 2;
 
@@ -133,6 +169,20 @@ public sealed record IndexStrategyTableFacts
 {
     public ColRefSet UnavailableColumns { get; init; }
 
+    public ColRefSet Columns { get; init; }
+
+    public long Pages { get; init; }
+
+    public bool HasForceSeekHint { get; init; }
+
+    public bool HasSeekColumnsHint { get; init; }
+
+    public ColRefSet IndexedColumns { get; init; }
+
+    public ColRefSet SecondIndexedColumns { get; init; }
+
+    public IReadOnlyList<IndexStrategyComputedMapEntry> ComputedColumnMap { get; init; } = [];
+
     public IReadOnlyList<IndexStrategyComputedInput> ComputedInputs { get; init; } = [];
 
     public double StatisticsRows { get; init; }
@@ -175,6 +225,8 @@ public sealed record IndexStrategyTableHints
     public ulong Flags { get; init; }
 
     public float SampleValue { get; init; } = 100f;
+
+    public uint Value1C { get; init; }
 
     public uint Value30 { get; init; }
 
@@ -280,6 +332,10 @@ public sealed record IndexStrategyContext
     public byte FlagsB3 { get; init; }
 
     public byte FlagsB6 { get; init; }
+
+    public bool CorrectConversionSemantics { get; init; }
+
+    public bool KeepsLongDisjunctions { get; init; }
 
     public bool ConfigurationByte202High { get; init; }
 

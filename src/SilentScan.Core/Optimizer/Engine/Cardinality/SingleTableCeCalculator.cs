@@ -1598,12 +1598,6 @@ public static class SingleTableCeCalculator
         return false;
     }
 
-    private static double DefaultSelectivityForOperator(ComparisonOperator op) => op switch
-    {
-        ComparisonOperator.Equal => CardinalityConstants.SelectivityEqual,
-        ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
-        ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual
-            or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterThan,
-        _ => CardinalityConstants.SelectivityUnknown,
-    };
+    private static double DefaultSelectivityForOperator(ComparisonOperator op) =>
+        CardUtilSql12.ProbGuessFromCmp(EngineHistogramJoinWalk.CmpCode(op) ?? 0);
 }

@@ -8,7 +8,9 @@ namespace SilentScan.Tests.Optimizer;
 
 public sealed class DdlPipelineTests
 {
-    private const string ColumnStep = "ColumnCompilation is not ported.";
+    private const string CreationStep = "TableCreationExecution is not ported.";
+
+    private const string IndexConstraintStep = "IndexConstraintCompilation is not ported.";
 
     private const string ExecutionStep = "IndexCreationExecution is not ported.";
 
@@ -16,7 +18,9 @@ public sealed class DdlPipelineTests
     {
         var parsed = new[] { SqlScriptParser.ParseText("ddl.sql", sql) };
         var shadow = new BoundPipelineShadow();
-        shadow.Run(parsed, CatalogBuilder.Build(parsed));
+        var catalog = CatalogBuilder.Build(parsed);
+        catalog.IsLedgerOn = false;
+        shadow.Run(parsed, catalog);
         return Assert.Single(shadow.Records);
     }
 
@@ -60,10 +64,79 @@ public sealed class DdlPipelineTests
     [Theory]
     [InlineData("CREATE TABLE t(a int NOT NULL PRIMARY KEY, b int NULL UNIQUE, c int IDENTITY NOT NULL);")]
     [InlineData("CREATE TABLE t(a int PRIMARY KEY NONCLUSTERED, b int UNIQUE CLUSTERED, CHECK (a > 0), CHECK (a < 9));")]
-    [InlineData("CREATE TABLE t(a int REFERENCES r (x), b int, c int, FOREIGN KEY (b, c) REFERENCES r (x, y));")]
     [InlineData("CREATE TABLE #t(a int CONSTRAINT c DEFAULT 1, b int CONSTRAINT d DEFAULT 2, INDEX i (a));")]
-    [InlineData("CREATE TABLE t(a varchar(max), b decimal(38, 38), c time(7), d char(8000));")]
-    public void CreateTableWithoutAnErrorStopsAtColumnCompilation(string sql) => StopsAt(sql, ColumnStep);
+    public void KeyedCreateTableStopsAtIndexConstraintCompilation(string sql) => StopsAt(sql, IndexConstraintStep);
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a int REFERENCES r (x), b int, c int, FOREIGN KEY (b, c) REFERENCES r (x, y));")]
+    [InlineData("CREATE TABLE t(a varchar(max), b decimal(38, 38), c time(7), d char(8000), e nvarchar(4000), f float(53), g sql_variant, h text);")]
+    [InlineData("CREATE TABLE t(a int IDENTITY(1, 1), b uniqueidentifier ROWGUIDCOL, c rowversion);")]
+    [InlineData("CREATE TABLE t(a tinyint IDENTITY(255, 1));")]
+    [InlineData("CREATE TABLE t(a smallint IDENTITY(-32768, -1));")]
+    [InlineData("CREATE TABLE t(a decimal(3, 0) IDENTITY(-999, 999));")]
+    public void CreateTableWithoutAnErrorStopsAtExecution(string sql) => StopsAt(sql, CreationStep);
+
+    [Fact]
+    public void ForeignKeyOnATemporaryTableIsPrintedAndSkipped() =>
+        StopsAt("CREATE TABLE #t(a int REFERENCES r (x), b int CHECK (b > 0));", $"{CreationStep} (after errors 1756)");
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a int, A int);", "2705")]
+    [InlineData("CREATE TABLE t(a varchar(10) IDENTITY);", "2749")]
+    [InlineData("CREATE TABLE t(a decimal(5, 2) IDENTITY);", "2749")]
+    [InlineData("CREATE TABLE t(a int IDENTITY, b int IDENTITY);", "2744")]
+    [InlineData("CREATE TABLE t(a int IDENTITY(1, 0));", "2753")]
+    [InlineData("CREATE TABLE t(a tinyint IDENTITY(256, 1));", "2752")]
+    [InlineData("CREATE TABLE t(a tinyint IDENTITY(1, -1));", "2753")]
+    [InlineData("CREATE TABLE t(a decimal(3, 0) IDENTITY(1000, 1));", "2752")]
+    [InlineData("CREATE TABLE t(a int ROWGUIDCOL);", "2761")]
+    [InlineData("CREATE TABLE t(a rowversion, b timestamp);", "2738")]
+    public void ColumnCompilationRaisesTheEngineError(string sql, string number) => Raises(sql, number);
+
+    [Theory]
+    [InlineData(1024, null)]
+    [InlineData(1025, "1702")]
+    public void CreateTableColumnCountIsLimited(int count, string? number)
+    {
+        var sql = $"CREATE TABLE t({string.Join(", ", Enumerable.Range(0, count).Select(i => $"c{i} int"))});";
+        if (number is null)
+        {
+            StopsAt(sql, CreationStep);
+            return;
+        }
+
+        Raises(sql, number);
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a dbo.alias);", "ColumnTypeResolution is not ported.")]
+    [InlineData("CREATE TABLE t(a nvarchar(4001));", "ColumnTypeResolution is not ported.")]
+    [InlineData("CREATE TABLE t(a AS 1);", "ComputedColumnCompilation is not ported.")]
+    [InlineData("CREATE TABLE t(a int, a AS 1);", "ComputedColumnCompilation is not ported.")]
+    [InlineData("CREATE TABLE t(a int) TEXTIMAGE_ON [PRIMARY];", "TextImageOnClause is not ported.")]
+    [InlineData("CREATE TABLE t(a int) FILESTREAM_ON [PRIMARY];", "TableOptionParse is not ported.")]
+    [InlineData("CREATE TABLE t(a int) ON scheme (a);", "TableOptionParse is not ported.")]
+    [InlineData("CREATE TABLE t(a bigint IDENTITY(3000000000, 1));", "IdentityValueLoad is not ported.")]
+    public void UnportedColumnFormsNameTheirStep(string sql, string step) => StopsAt(sql, step);
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a int);", "LedgerTableDefaults is not ported.")]
+    [InlineData("CREATE TABLE #t(a int);", "TableCreationExecution is not ported.")]
+    public void LedgerDatabaseStopsPermanentTables(string sql, string step) => StopsWithLedger(sql, true, step);
+
+    [Theory]
+    [InlineData("CREATE TABLE t(a int);", "The setting LedgerDatabase has no known value.")]
+    [InlineData("CREATE TABLE #t(a int);", "TableCreationExecution is not ported.")]
+    public void UnknownLedgerStateStopsPermanentTables(string sql, string step) => StopsWithLedger(sql, null, step);
+
+    private static void StopsWithLedger(string sql, bool? ledger, string step)
+    {
+        var session = new BindSession { Settings = new BindSettings { LedgerDatabase = ledger } };
+        var binder = new DdlStatementBinder(session, StringComparer.OrdinalIgnoreCase);
+        var script = (TSqlScript)SqlScriptParser.ParseText("ddl.sql", sql).Fragment!;
+        var error = Assert.Throws<NotSupportedException>(() => binder.Bind(script.Batches[0].Statements[0]));
+        Assert.Equal(step, error.Message);
+    }
 
     [Theory]
     [InlineData(ConstraintKind.PrimaryKey, false, 8135)]

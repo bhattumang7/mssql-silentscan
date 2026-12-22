@@ -30,6 +30,7 @@ public sealed class BoundPipelineShadow
         ArgumentNullException.ThrowIfNull(scanned);
         var catalog = CatalogBuilder.Build(parseResults);
         catalog.DefaultCollation = scanned.DefaultCollation;
+        catalog.IsLedgerOn = scanned.IsLedgerOn;
         var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction)>();
         foreach (var parsed in parseResults)
         {

@@ -14,6 +14,8 @@ public readonly record struct CorrelatedRewindsAndRebinds(
     double Rewinds,
     double RewindsPerOutputRow);
 
+public readonly record struct RewindBucket(double Distinct, double Frequency);
+
 public static class CorrelatedExecutionModel
 {
     private const double Max = double.MaxValue;
@@ -193,6 +195,31 @@ public static class CorrelatedExecutionModel
         }
 
         return (totalRewinds, totalRebinds);
+    }
+
+    public static double CardRewinds(IReadOnlyList<RewindBucket> buckets, double totalRows, double card)
+    {
+        ArgumentNullException.ThrowIfNull(buckets);
+        if (!(totalRows > 0.0) || !(card > 0.0))
+        {
+            return 0.0;
+        }
+
+        var scale = Handle(card / totalRows);
+        var sum = 0.0;
+        foreach (var bucket in buckets)
+        {
+            var frequency = Handle(bucket.Frequency * scale);
+            var repeats = Handle(frequency - 1.0);
+            if (repeats < 0.0)
+            {
+                repeats = 0.0;
+            }
+
+            sum = Handle(sum + Handle(Handle(frequency * bucket.Distinct) * repeats));
+        }
+
+        return Handle(sum / card);
     }
 
     public static CorrelatedRewindsAndRebinds EstimateRebindsAndRewinds(

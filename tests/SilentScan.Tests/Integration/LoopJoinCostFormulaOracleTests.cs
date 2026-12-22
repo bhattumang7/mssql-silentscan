@@ -436,7 +436,7 @@ public sealed class LoopJoinCostFormulaOracleTests(LoopJoinCostDatabase database
         await AssertJoinPlanMatchesAsync(cs, $"seek rows {rows} index pages {indexPages}", $"{query} {Hints}");
     }
 
-    [Theory(Skip = "The rewinds of a seek whose outer side is itself a join need the engine's estimate over a joined histogram, and the server puts a lazy spool over an inner side that is a join; neither is modelled yet")]
+    [Theory]
     [InlineData("correlated join after a join", "SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN dbo.P p JOIN dbo.D d ON p.K = d.Id")]
     [InlineData("correlated join inside an uncorrelated inner", "SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id)")]
     [InlineData("correlated join inside a joined inner", "SELECT a.Id, d.Id FROM dbo.A a JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id) ON a.K = p.Id")]
@@ -444,6 +444,26 @@ public sealed class LoopJoinCostFormulaOracleTests(LoopJoinCostDatabase database
     {
         var cs = Options.BuildConnectionString(_databaseName);
         await AssertJoinPlanMatchesAsync(cs, label, $"{query} {Hints}");
+    }
+
+    [Theory]
+    [InlineData(10, 200000, "SELECT a.Id, b.Id FROM dbo.A a CROSS JOIN dbo.B b")]
+    [InlineData(1000, 200000, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K")]
+    [InlineData(1000, 30, "SELECT c.Id, b.Id FROM dbo.C c JOIN dbo.B b ON c.K = b.K")]
+    public async Task LoopJoinWithoutPerformanceSpool_MatchesShowplan(int rows, int pages, string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await ExecuteAsync(cs, $"UPDATE STATISTICS dbo.B WITH ROWCOUNT = {rows}, PAGECOUNT = {pages};");
+        await AssertJoinPlanMatchesAsync(cs, $"no spool rows {rows} pages {pages}", $"{query} OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1, NO_PERFORMANCE_SPOOL)");
+    }
+
+    [Theory(Skip = "Without a spool the join on the inner side runs once per outer row, and its own children are costed for those repeats; the tool does not pass the executions of the outer join down to an inner join yet")]
+    [InlineData("SELECT a.Id, d.Id FROM dbo.A a CROSS JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id)")]
+    [InlineData("SELECT a.Id, d.Id FROM dbo.A a JOIN (dbo.P p JOIN dbo.D d ON p.K = d.Id) ON a.K = p.Id")]
+    public async Task LoopJoinRepeatedInnerJoinWithoutSpool_MatchesShowplan(string query)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        await AssertJoinPlanMatchesAsync(cs, "repeated inner join", $"{query} OPTION (LOOP JOIN, FORCE ORDER, MAXDOP 1, NO_PERFORMANCE_SPOOL)");
     }
 
     [Theory]

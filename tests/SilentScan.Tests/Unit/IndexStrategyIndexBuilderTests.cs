@@ -21,8 +21,70 @@ public sealed class IndexStrategyIndexBuilderTests
     private static IndexStrategyIndexFacts Index() =>
         new(1) { KeyColumns = [Id(1), Id(2)], CoveredColumns = Columns(1, 2), Pages = 100 };
 
+    private static IndexStrategyPredicateInfo Interval(
+        IndexStrategyConjunct conjunct,
+        IndexStrategyColumnRef column,
+        IndexStrategyPredicateInfo info) =>
+        conjunct.OperatorId == 0x64
+            ? info with { Kind = 2, Column = column.Column.Value }
+            : info with
+            {
+                Kind = conjunct.OperatorId / 1000,
+                Column = column.Column.Value,
+                Marks = (byte)(info.Marks | (conjunct.OperatorId % 1000)),
+            };
+
+    private static IndexStrategyFilteredIndexFacts Filter(bool implied = false, bool residual = false) =>
+        new()
+        {
+            FilterColumns = Columns(1),
+            FilterLeavesResidualPredicate = residual,
+            QueryImpliesFilter = implied,
+            NormalizesToTrue = _ => implied,
+            UnmatchedStopsStrategy = true,
+        };
+
+    private static IndexStrategyCardinalityFacts Card(double rows) =>
+        new()
+        {
+            FullCardinality = rows,
+            DeterminingColumns = null,
+            Derive = _ => new IndexStrategyDerivation(rows, 1000),
+            Join = null,
+        };
+
     private static IndexStrategyIndexBuildCallees Callees() =>
-        new() { Cardinality = _ => new IndexStrategyCardinalityEstimate(50, 1000) };
+        new()
+        {
+            SetOptions = new IndexStrategySetOptions(true, true, true, true, true, false),
+            FilteredIndex = _ => Filter(residual: true),
+            StorageAcceptsSeek = (_, _) => true,
+            ColumnReferenceClass = _ => 0,
+            ConvertedColumns = new IndexStrategyConvertedColumns(_ => null, _ => null),
+            Intervals = new IndexStrategyIntervalFacts
+            {
+                Probe = _ => null,
+                Extracts = _ => true,
+                SortsAfterPrevious = (_, _) => true,
+            },
+            PagesTouchedRatio = _ => null,
+            Sort = new IndexStrategySortFacts
+            {
+                OrderPreservingPremap = new Dictionary<int, int>(),
+                MatchRequiredOrder = (_, _) => new IndexStrategyOrderMatch(true, false),
+                SupportsReverseScan = _ => true,
+            },
+            Cardinality = Card(50),
+            Partitions = new IndexStrategyPartitionFacts
+            {
+                SimplePartitionCount = _ => 3,
+                EvaluatedPartitionCount = _ => 0,
+                HasOuterInput = false,
+                PartitionFunctionArgument = _ => null,
+                OuterValueRange = _ => null,
+                CoveredByOuterReference = (_, _) => new IndexStrategyCoveredPartitions(0, 0),
+            },
+        };
 
     private static IndexStrategyConstructorInput Input(
         IndexStrategyIndexFacts index,
@@ -36,12 +98,12 @@ public sealed class IndexStrategyIndexBuilderTests
                 StatisticsRows = 700,
                 CardinalityObjectRows = 500,
             },
-            new IndexStrategyRequirements { RequiredColumns = [Column(2)] },
-            new KindAnalyser())
+            new IndexStrategyRequirements { RequiredColumns = [Column(2)] })
         {
+            IntervalPredicate = Interval,
             PredicateConjuncts = conjuncts,
             Callees = Callees(),
-            Selectivity = 100,
+            Selectivity = 1000,
         };
 
     private static IndexStrategyCoveringCandidate? Candidate(IndexStrategyConstructorInput input) =>
@@ -96,10 +158,7 @@ public sealed class IndexStrategyIndexBuilderTests
         input = input with
         {
             Table = input.Table with { CardinalityObjectRows = total },
-            Callees = new IndexStrategyIndexBuildCallees
-            {
-                Cardinality = _ => new IndexStrategyCardinalityEstimate(card, 1),
-            },
+            Callees = Callees() with { Cardinality = Card(card) },
         };
 
         Assert.Equal(expected, Candidate(input)!.Cost);
@@ -241,21 +300,9 @@ public sealed class IndexStrategyIndexBuilderTests
     {
         var index = Index() with { HasFilter = true, FilteredRows = 200 };
         var input = Input(index, On(1, 2));
-        var matched = input with
-        {
-            Callees = Callees() with
-            {
-                MatchFilteredIndex = (_, _, residual) =>
-                {
-                    residual.Add(0);
-                    return new IndexStrategyFilterMatch(true, false);
-                },
-            },
-        };
-        var stopping = input with
-        {
-            Callees = Callees() with { MatchFilteredIndex = (_, _, _) => new IndexStrategyFilterMatch(false, true) },
-        };
+        var matched = input with { Callees = Callees() with { FilteredIndex = _ => Filter(implied: true) } };
+        var parameter = On(1, 2) with { UsedColumns = [Column(1), new IndexStrategyColumnRef(Id(9), 0x3f)] };
+        var stopping = Input(index, parameter) with { Callees = Callees() with { FilteredIndex = _ => Filter() } };
 
         var candidate = Candidate(matched)!;
 
@@ -264,10 +311,17 @@ public sealed class IndexStrategyIndexBuilderTests
         Assert.Equal(0.25, candidate.SelectivityFraction, 12);
         Assert.Null(Candidate(matched with
         {
-            Callees = matched.Callees with { FilteredIndexSetOptionsOk = () => false },
+            Callees = matched.Callees! with
+            {
+                SetOptions = new IndexStrategySetOptions(true, true, true, true, true, true),
+            },
         }));
         Assert.Equal(4, IndexStrategyConstructor.Construct(stopping).State);
     }
+
+    [Fact]
+    public void BuildingWithoutTheEngineFactsFails() =>
+        Assert.Throws<InvalidOperationException>(() => Candidate(Input(Index(), On(1, 2)) with { Callees = null }));
 
     [Theory]
     [InlineData(false, 1000.0, true)]
@@ -337,25 +391,20 @@ public sealed class IndexStrategyIndexBuilderTests
     [Fact]
     public void AnUnfixedPartitionColumnIsSkippedAndAsksForPartitions()
     {
-        var input = Input(Index() with { HasPartitionScheme = true, PartitionSchemeArgument = 7 }, On(2, 2)) with
-        {
-            Callees = Callees() with
-            {
-                PartitionsUsed = request => new IndexStrategyPartitionsUsed(
-                    request.PartitionColumn!.Value.Value,
-                    request.PartitionSchemeArgument,
-                    0.5),
-            },
-        };
+        var input = Input(
+            Index() with { HasPartitionScheme = true, PartitionSchemeArgument = 7 },
+            On(2, 2),
+            On(1, 3, 0x80));
 
         var candidate = Candidate(input)!;
 
         Assert.Equal(7, candidate.Flags);
         Assert.Equal(2, candidate.PrefixLength);
-        Assert.Equal([0], Numbers(candidate.SeekConjuncts));
+        Assert.Equal([0, 1], Numbers(candidate.SeekConjuncts));
+        Assert.Equal(1, candidate.Kind);
         Assert.Equal(1, candidate.FirstPartitionValue);
-        Assert.Equal(7, candidate.SecondPartitionValue);
-        Assert.Equal(0.5, candidate.PartitionFraction);
+        Assert.Equal(3, candidate.SecondPartitionValue);
+        Assert.Equal(3.0, candidate.PartitionFraction);
     }
 
     [Fact]
@@ -363,10 +412,7 @@ public sealed class IndexStrategyIndexBuilderTests
     {
         var input = Input(Index(), On(1, 2, 0x02)) with
         {
-            Callees = new IndexStrategyIndexBuildCallees
-            {
-                Cardinality = request => new IndexStrategyCardinalityEstimate(10 * request.Conjuncts.Count, 1),
-            },
+            Callees = Callees() with { Cardinality = Card(10) },
         };
 
         Assert.Equal(10, Candidate(input)!.MultipleSeekCardinality);
@@ -383,13 +429,28 @@ public sealed class IndexStrategyIndexBuilderTests
     [Fact]
     public void ASeekSpecificationAsksForThePagesTouchedRatio()
     {
-        var input = Input(Index(), On(1, 2)) with
+        var comparison = new IndexStrategyConjunct
+        {
+            UsedColumns = [Column(1)],
+            OperatorId = 0x64,
+            ComparisonType = 2,
+            Values =
+            [
+                new IndexStrategyOperand(0x63) { Column = Column(1), UsedColumns = Columns(1) },
+                new IndexStrategyOperand(0x63) { Column = Column(8) with { OwnedByTable = false } },
+            ],
+        };
+        var requested = new List<ColRefId>();
+        var input = Input(Index(), comparison) with
         {
             SeekSpecificationColumns = ColRefSet.Empty,
             Callees = Callees() with
             {
-                SimpleCompareOperand = _ => "operand",
-                PagesTouchedRatio = _ => 0.5,
+                PagesTouchedRatio = request =>
+                {
+                    requested.Add(request.CompareOperand);
+                    return 0.5;
+                },
             },
         };
 
@@ -397,12 +458,21 @@ public sealed class IndexStrategyIndexBuilderTests
 
         Assert.Equal(1, candidate.Flags);
         Assert.Equal(0.5, candidate.PagesTouchedRatio);
+        Assert.Equal([Id(8)], requested);
     }
 
     [Fact]
     public void AnUnsortedResultClearsTheUsableBit()
     {
-        var input = Input(Index(), On(1, 2)) with { Callees = Callees() with { SortProvided = _ => false } };
+        var callees = Callees();
+        var input = Input(Index(), On(1, 2)) with
+        {
+            Requirements = new IndexStrategyRequirements { RequiredColumns = [Column(2)], RequiredOrderCount = 1 },
+            Callees = callees with
+            {
+                Sort = callees.Sort with { MatchRequiredOrder = (_, _) => new IndexStrategyOrderMatch(false, false) },
+            },
+        };
 
         Assert.False(Candidate(input)!.IsUsable);
     }
@@ -456,39 +526,29 @@ public sealed class IndexStrategyIndexBuilderTests
     [Fact]
     public void ADisjunctionThatSeeksTakesKindTwo()
     {
-        var disjunction = new IndexStrategyConjunct { UsedColumns = [Column(1), Column(2)] };
+        var disjunction = new IndexStrategyConjunct
+        {
+            UsedColumns = [Column(1), Column(2)],
+            OperatorId = 0x59,
+            LogicalKind = 2,
+            Operands = [new IndexStrategyConjunct { OperatorId = 0x64 }, new IndexStrategyConjunct { OperatorId = 0x64 }],
+        };
         var input = Input(Index(), disjunction) with
         {
-            Callees = Callees() with { CheckMultipleDisjointInterval = (_, _, _) => new IndexStrategyDisjunctSeek(-1, 1) },
+            Callees = Callees() with
+            {
+                Intervals = new IndexStrategyIntervalFacts
+                {
+                    Probe = _ => new IndexStrategyIntervalProbe(0, 1),
+                    Extracts = _ => true,
+                    SortsAfterPrevious = (_, _) => true,
+                },
+            },
         };
 
         var candidate = Candidate(input)!;
 
         Assert.Equal(2, candidate.Kind);
         Assert.Equal([0], Numbers(candidate.SeekConjuncts));
-    }
-
-    private sealed class KindAnalyser : IIndexStrategyConjunctAnalyser
-    {
-        public IndexStrategyPredicateInfo GenerateRewritePredicates(
-            IndexStrategyConjunct conjunct,
-            int position,
-            IndexStrategyPredicateInfo info) => info;
-
-        public IndexStrategyPredicateInfo AnalyzeMultipleIntervals(
-            IndexStrategyConjunct conjunct,
-            int columnCount,
-            IndexStrategyPredicateInfo info) => info with { Kind = 8 };
-
-        public IndexStrategyPredicateInfo AnalyzeIntervalPredicate(
-            IndexStrategyConjunct conjunct,
-            IndexStrategyColumnRef column,
-            IndexStrategyPredicateInfo info) =>
-            info with
-            {
-                Kind = conjunct.OperatorId / 1000,
-                Column = column.Column.Value,
-                Marks = (byte)(info.Marks | (conjunct.OperatorId % 1000)),
-            };
     }
 }

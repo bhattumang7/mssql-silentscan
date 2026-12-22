@@ -207,8 +207,8 @@ public sealed class WindowTypingTests
     }
 
     [Fact]
-    public void AnUnfoldedOrderingConstantIsNotDecided() =>
-        Assert.StartsWith("not evaluated", Derive("STRING_AGG(v, ',') WITHIN GROUP (ORDER BY 1 + 1)").Unsupported, StringComparison.Ordinal);
+    public void AFoldedOrderingConstantIsRefused() =>
+        Assert.Equal(5308, Derive("STRING_AGG(v, ',') WITHIN GROUP (ORDER BY 1 + 1)").ErrorNumber);
 
     [Fact]
     public void ANamedWindowStandsInForTheOrder()

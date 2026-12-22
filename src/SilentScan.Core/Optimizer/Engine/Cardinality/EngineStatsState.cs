@@ -269,7 +269,7 @@ public sealed class EngineStatsState
                 }
 
                 var nextNull = adjustLeftNull
-                    ? Math.Clamp(info.NullFraction + (1.0 - info.NullFraction) * leftNullExtendedFraction, 0.0, 1.0)
+                    ? Math.Clamp(CardUtilSql12.ProbOr(info.NullFraction, leftNullExtendedFraction), 0.0, 1.0)
                     : info.NullFraction;
                 mergedCols[colId] = info with
                 {
@@ -290,7 +290,7 @@ public sealed class EngineStatsState
                 }
 
                 var nextNull = adjustRightNull
-                    ? Math.Clamp(info.NullFraction + (1.0 - info.NullFraction) * rightNullExtendedFraction, 0.0, 1.0)
+                    ? Math.Clamp(CardUtilSql12.ProbOr(info.NullFraction, rightNullExtendedFraction), 0.0, 1.0)
                     : info.NullFraction;
                 mergedCols[colId] = info with
                 {

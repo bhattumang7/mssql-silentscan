@@ -21,9 +21,9 @@ public sealed class IndexStrategyConstructorTests
             new IndexStrategyGetExpression(),
             new IndexStrategyTableFacts { Indexes = [index], BaseIndex = index, BookmarkColumn = Id(1), Rows = 8192 },
             new IndexStrategyRequirements { RequiredColumns = [Column(2)] },
-            new StubAnalyser(),
             _ => new IndexStrategyIndexBuildResult(new IndexStrategyCoveringCandidate(5, 10, Columns(1, 2))))
         {
+            IntervalPredicate = static (_, column, info) => info with { Kind = 2, Column = column.Column.Value },
             PredicateConjuncts = [Equality(1)],
         };
     }
@@ -254,23 +254,5 @@ public sealed class IndexStrategyConstructorTests
 
         Assert.Equal([0], state.SelectivityOrder);
         Assert.Equal(8192, Assert.Single(warnings).TableRows);
-    }
-
-    private sealed class StubAnalyser : IIndexStrategyConjunctAnalyser
-    {
-        public IndexStrategyPredicateInfo GenerateRewritePredicates(
-            IndexStrategyConjunct conjunct,
-            int position,
-            IndexStrategyPredicateInfo info) => info;
-
-        public IndexStrategyPredicateInfo AnalyzeMultipleIntervals(
-            IndexStrategyConjunct conjunct,
-            int columnCount,
-            IndexStrategyPredicateInfo info) => info with { Kind = 8 };
-
-        public IndexStrategyPredicateInfo AnalyzeIntervalPredicate(
-            IndexStrategyConjunct conjunct,
-            IndexStrategyColumnRef column,
-            IndexStrategyPredicateInfo info) => info with { Kind = 2, Column = column.Column.Value };
     }
 }

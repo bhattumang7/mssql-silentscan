@@ -42,13 +42,7 @@ public static class JoinCeCalculator
 
         if (comparison.Operator != ComparisonOperator.Equal)
         {
-            selectivity = comparison.Operator switch
-            {
-                ComparisonOperator.NotEqual => CardinalityConstants.SelectivityNotEqual,
-                ComparisonOperator.GreaterThanOrEqual or ComparisonOperator.LessThanOrEqual => CardinalityConstants.SelectivityGreaterOrEqual,
-                ComparisonOperator.GreaterThan or ComparisonOperator.LessThan => CardinalityConstants.SelectivityGreaterThan,
-                _ => CardinalityConstants.SelectivityUnknown,
-            };
+            selectivity = CardUtilSql12.ProbGuessFromCmp(EngineHistogramJoinWalk.CmpCode(comparison.Operator) ?? 0);
             return true;
         }
 

@@ -181,7 +181,7 @@ public static class ConstantFold
             environment.Report(new EngineError(NativeFoldError, null, null, NativeExecutionFirstMessage, NativeExecutionSecondMessage));
         }
 
-        if (CreatesOrAltersTable(environment.ExecutionLevelStatement) && query is not null && TargetsNativeTable(environment.NativeTargetOf(query)))
+        if (query is not null && CreatesOrAltersTable(environment.ExecutionLevelStatement) && TargetsNativeTable(environment.NativeTargetOf(query)))
         {
             environment.Report(new EngineError(NativeFoldError, null, null, NativeTableFirstMessage, NativeTableSecondMessage));
         }

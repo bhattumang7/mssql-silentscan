@@ -4,12 +4,7 @@ public readonly record struct ComparisonDeductionSettings(bool StatementRestrict
 
 public readonly record struct ComparisonDeductionFacts(int Kind, TypeInfo ResultType, EnclaveOperand Left, EnclaveOperand Right, ComparisonDeductionSettings Settings);
 
-public interface IEnclaveQueryMarks<in TExpr>
-{
-    void RequireEnclaveQuery();
-
-    void RegisterForEnclave(TExpr expression);
-}
+public sealed record EnclaveQueryMarks<TExpr>(Action RequireEnclaveQuery, Action<TExpr> RegisterForEnclave);
 
 public static class ComparisonEncryptionDeduction
 {
@@ -19,7 +14,7 @@ public static class ComparisonEncryptionDeduction
         TExpr left,
         TExpr right,
         ComparisonDeductionFacts facts,
-        IEnclaveQueryMarks<TExpr> marks,
+        EnclaveQueryMarks<TExpr> marks,
         Func<int, int> codePageOfCollation)
         where TExpr : class
         where TReference : class

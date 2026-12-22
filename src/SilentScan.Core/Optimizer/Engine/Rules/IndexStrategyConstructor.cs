@@ -27,10 +27,21 @@ public sealed record IndexStrategyConstructorInput(
     IndexStrategyGetExpression Get,
     IndexStrategyTableFacts Table,
     IndexStrategyRequirements Requirements,
-    IIndexStrategyConjunctAnalyser Analyser,
     Func<IndexStrategyIndexBuildRequest, IndexStrategyIndexBuildResult>? BuildIndex = null)
 {
-    public IndexStrategyIndexBuildCallees Callees { get; init; } = new();
+    public IndexStrategyIndexBuildCallees? Callees { get; init; }
+
+    public Func<IndexStrategyConjunct, IndexStrategyColumnRef, IndexStrategyPredicateInfo, IndexStrategyPredicateInfo>? IntervalPredicate
+    {
+        get;
+        init;
+    }
+
+    public Func<IndexStrategyRewriteRequest, IReadOnlyList<IndexStrategyRewrite>> ImplicationRules { get; init; } =
+        static _ => [];
+
+    public Func<IndexStrategyConjunct, IndexStrategyConjunct, bool> ConjunctsMatch { get; init; } =
+        static (left, right) => ReferenceEquals(left, right);
 
     public IndexStrategyExpression? Parent { get; init; }
 
@@ -96,6 +107,8 @@ public sealed class IndexStrategyState
     public IReadOnlyList<IndexStrategyConjunct> Conjuncts { get; internal set; } = [];
 
     public IReadOnlyList<int> ConjunctSources { get; internal set; } = [];
+
+    public IReadOnlyList<IReadOnlyList<IReadOnlySet<int>?>?> RewriteGroups { get; internal set; } = [];
 
     public IReadOnlySet<int> ImpliedFromOrder { get; internal set; } = new SortedSet<int>();
 
@@ -304,17 +317,25 @@ public static class IndexStrategyConstructor
             impliedFromOrder.Add(position);
         }
 
+        var intervalPredicate = input.IntervalPredicate
+            ?? ((conjunct, column, info) => IndexStrategyIntervalAnalysis.IntervalPredicate(input.Context, input.Table, conjunct, column, info));
+        var rewrites = new IndexStrategyRewriteSink(conjuncts, sources);
         var predicates = new List<IndexStrategyPredicateInfo>(conjuncts.Count);
         for (var i = 0; i < conjuncts.Count; i++)
         {
             conjuncts[i] = IndexStrategyConjunctAnalysis.RewriteNotEqual(conjuncts[i], hasSeekSpecification);
+            if (i < originalCount)
+            {
+                IndexStrategyRewritePredicates.Generate(input, rewrites, i);
+            }
+
             predicates.Add(IndexStrategyConjunctAnalysis.Analyze(
                 conjuncts[i],
                 i,
                 originalCount,
                 input.SeekSpecificationColumns ?? ColRefSet.Empty,
                 state.AnalyzesMultipleIntervals,
-                input.Analyser));
+                intervalPredicate));
         }
 
         var baseIndex = input.Table.BaseIndex;
@@ -328,6 +349,7 @@ public static class IndexStrategyConstructor
 
         state.Conjuncts = conjuncts;
         state.ConjunctSources = sources;
+        state.RewriteGroups = rewrites.Groups;
         state.ImpliedFromOrder = impliedFromOrder;
         state.ResidualConjuncts = residual;
         state.Predicates = predicates;

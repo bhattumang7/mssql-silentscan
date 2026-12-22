@@ -6,6 +6,8 @@ public enum TableDefinitionFacts
     None = 0,
     ClusteredKey = 0x1,
     NonclusteredKey = 0x2,
+    Timestamp = 0x10,
+    Identity = 0x20,
     PrimaryKey = 0x100,
     Unique = 0x200,
     ForeignKey = 0x400,
@@ -129,17 +131,12 @@ public sealed class TableDefineState
     private static bool Bit(uint value, int position) => ((value >> position) & 1) != 0;
 }
 
-public interface ITableDefineErrorHost
-{
-    bool DelaysError(int number);
-}
-
-public sealed class TableDefineErrors(DdlStatementBinder binder, ITableDefineErrorHost host, TableDefineState state)
+public sealed class TableDefineErrors(DdlStatementBinder binder, Func<int, bool> delaysError, TableDefineState state)
 {
     public void Raise(bool mayDelay, int number, int errorState, params object?[] arguments)
     {
         state.ObjectId = 0;
-        if (state.IsAlter && mayDelay && host.DelaysError(number))
+        if (state.IsAlter && mayDelay && delaysError(number))
         {
             return;
         }

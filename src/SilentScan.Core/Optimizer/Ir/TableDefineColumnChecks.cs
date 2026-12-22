@@ -7,20 +7,6 @@ public sealed record DefinedColumnEncryption(
     ushort ColumnKeyId,
     long ColumnKeyMetadataVersion);
 
-public interface IColumnKeyVersionHost
-{
-    bool MetadataVersioningEnabled(ushort databaseId);
-
-    long? ColumnKeyCreateVersion(ushort databaseId, ushort columnKeyId);
-}
-
-public interface ITableImedHost
-{
-    object? TableDescriptor(ushort databaseId, uint objectId);
-
-    object InitializeRelation(object? descriptor, ushort databaseId, ushort secondaryDatabaseId, int columnSetId);
-}
-
 public readonly record struct SuserGeneratedColumns(bool SidStart, bool SidEnd, bool NameStart, bool NameEnd);
 
 public static class TableDefineColumnChecks
@@ -84,11 +70,13 @@ public static class TableDefineColumnChecks
 
     public static bool CheckColumnEncryptionKeys(
         TableDefineState state,
-        IColumnKeyVersionHost host,
+        Func<ushort, bool> metadataVersioningEnabled,
+        Func<ushort, ushort, long?> columnKeyCreateVersion,
         IReadOnlyList<DefinedColumnEncryption> columns)
     {
         ArgumentNullException.ThrowIfNull(state);
-        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(metadataVersioningEnabled);
+        ArgumentNullException.ThrowIfNull(columnKeyCreateVersion);
         ArgumentNullException.ThrowIfNull(columns);
         var databaseId = (state.Operation & TableOperations.UsesSecondaryDatabase) != 0
             ? state.SecondaryDatabaseId
@@ -96,7 +84,7 @@ public static class TableDefineColumnChecks
         foreach (var column in columns)
         {
             if (column.KeyCheckExempt
-                || !host.MetadataVersioningEnabled(databaseId)
+                || !metadataVersioningEnabled(databaseId)
                 || (state.Operation & TableOperations.ChecksColumnKeyVersions) == 0
                 || !column.Encrypted
                 || column.SystemType == ClrTypeCode)
@@ -104,7 +92,7 @@ public static class TableDefineColumnChecks
                 continue;
             }
 
-            if (host.ColumnKeyCreateVersion(databaseId, column.ColumnKeyId) != column.ColumnKeyMetadataVersion)
+            if (columnKeyCreateVersion(databaseId, column.ColumnKeyId) != column.ColumnKeyMetadataVersion)
             {
                 return false;
             }
@@ -126,7 +114,7 @@ public static class TableDefineColumnChecks
         TableDefineState state,
         DdlStatementBinder binder,
         SuserGeneratedColumns added,
-        Func<IDefinedRelation> existingRelation)
+        Func<DefinedRelation> existingRelation)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(binder);
@@ -158,23 +146,27 @@ public static class TableDefineColumnChecks
         CheckNotRepeated(binder, relation, added.NameEnd, 6, "SUSER_SNAME END");
     }
 
-    public static object? GetTableImedObject(TableDefineState state, ITableImedHost host)
+    public static object? GetTableImedObject(
+        TableDefineState state,
+        Func<ushort, uint, object?> tableDescriptor,
+        Func<object?, ushort, ushort, int, object> initializeRelation)
     {
         ArgumentNullException.ThrowIfNull(state);
-        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(tableDescriptor);
+        ArgumentNullException.ThrowIfNull(initializeRelation);
         if (state.IsAlter && state.ObjectId == 0)
         {
             return null;
         }
 
-        var descriptor = host.TableDescriptor(state.DatabaseId, state.ObjectId);
+        var descriptor = tableDescriptor(state.DatabaseId, state.ObjectId);
         var secondary = (state.Operation & TableOperations.UsesSecondaryDatabase) != 0
             ? state.SecondaryDatabaseId
             : (ushort)0;
-        return host.InitializeRelation(descriptor, state.DatabaseId, secondary, state.ColumnSetId);
+        return initializeRelation(descriptor, state.DatabaseId, secondary, state.ColumnSetId);
     }
 
-    private static void CheckNotRepeated(DdlStatementBinder binder, IDefinedRelation relation, bool added, int kind, string keyword)
+    private static void CheckNotRepeated(DdlStatementBinder binder, DefinedRelation relation, bool added, int kind, string keyword)
     {
         if (added && relation.GeneratedAlwaysColumnId(kind) != -1)
         {

@@ -61,7 +61,7 @@ public sealed class ComparisonEncryptionDeductionTests
         protected override void Raise(int errorNumber) => Errors.Add(errorNumber);
     }
 
-    private sealed class Marks : IEnclaveQueryMarks<Node>
+    private sealed class Marks
     {
         public int Required { get; private set; }
 
@@ -98,7 +98,8 @@ public sealed class ComparisonEncryptionDeductionTests
             new EnclaveOperand(leftType ?? Plain, false),
             new EnclaveOperand(rightType ?? Plain, rightIsNull),
             settings);
-        ComparisonEncryptionDeduction.Deduce(registry, comparison, first, second, facts, marks, _ => 1252);
+        var observed = new EnclaveQueryMarks<Node>(marks.RequireEnclaveQuery, marks.RegisterForEnclave);
+        ComparisonEncryptionDeduction.Deduce(registry, comparison, first, second, facts, observed, _ => 1252);
         return (registry, comparison, first, second, marks);
     }
 

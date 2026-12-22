@@ -68,7 +68,10 @@ public sealed class IndexStrategyConjunctAnalysisTests
 
         var rewritten = IndexStrategyConjunctAnalysis.RewriteNotEqual(conjunct, false);
 
-        Assert.Equal([1, 4], rewritten.DisjunctComparisonTypes);
+        Assert.Equal(0x59, rewritten.OperatorId);
+        Assert.Equal(2, rewritten.LogicalKind);
+        Assert.Equal([1, 4], rewritten.Operands.Select(operand => operand.ComparisonType!.Value).ToList());
+        Assert.All(rewritten.Operands, operand => Assert.Equal(0x64, operand.OperatorId));
         Assert.Null(rewritten.ComparisonType);
         Assert.Same(conjunct, IndexStrategyConjunctAnalysis.RewriteNotEqual(conjunct, true));
         var equal = conjunct with { ComparisonType = 0 };
@@ -78,35 +81,29 @@ public sealed class IndexStrategyConjunctAnalysisTests
     [Fact]
     public void AnOriginalConjunctOnOneColumnGetsIntervalAnalysis()
     {
-        var analyser = new StubAnalyser(2);
-
-        var info = IndexStrategyConjunctAnalysis.Analyze(Uses(Column(4), Column(4)), 0, 1, ColRefSet.Empty, true, analyser);
+        var info = IndexStrategyConjunctAnalysis.Analyze(Uses(Column(4), Column(4)), 0, 1, ColRefSet.Empty, true, Kind(2));
 
         Assert.Equal(2, info.Kind);
         Assert.Equal(4, info.Column);
         Assert.Equal(Columns(4), info.Columns);
         Assert.Equal(0, info.Marks);
-        Assert.Equal(1, analyser.Rewrites);
     }
 
     [Fact]
-    public void AnImpliedConjunctIsMarkedAndNotRewritten()
+    public void AnImpliedConjunctIsMarked()
     {
-        var analyser = new StubAnalyser(2);
-
-        var info = IndexStrategyConjunctAnalysis.Analyze(Uses(Column(4)), 1, 1, ColRefSet.Empty, true, analyser);
+        var info = IndexStrategyConjunctAnalysis.Analyze(Uses(Column(4)), 1, 1, ColRefSet.Empty, true, Kind(2));
 
         Assert.Equal(IndexStrategyPredicateInfo.Implied, info.Marks);
-        Assert.Equal(0, analyser.Rewrites);
     }
 
     [Fact]
     public void TwoColumnsAnalyseMultipleIntervalsOnlyWhenEnabled()
     {
-        var conjunct = Uses(Column(1), Column(2));
+        var conjunct = Either(Compare(), Compare()) with { UsedColumns = [Column(1), Column(2)] };
 
-        var enabled = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, ColRefSet.Empty, true, new StubAnalyser(2));
-        var disabled = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, ColRefSet.Empty, false, new StubAnalyser(2));
+        var enabled = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, ColRefSet.Empty, true, Kind(2));
+        var disabled = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, ColRefSet.Empty, false, Kind(2));
 
         Assert.Equal(8, enabled.Kind);
         Assert.Equal(1, disabled.Kind);
@@ -119,8 +116,8 @@ public sealed class IndexStrategyConjunctAnalysisTests
     {
         var conjunct = Uses(Column(1) with { IsComparableType = false }, Column(9) with { OwnedByTable = false });
 
-        var hit = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, Columns(9), true, new StubAnalyser(2));
-        var miss = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, Columns(7), true, new StubAnalyser(2));
+        var hit = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, Columns(9), true, Kind(2));
+        var miss = IndexStrategyConjunctAnalysis.Analyze(conjunct, 0, 1, Columns(7), true, Kind(2));
 
         Assert.Equal(1, hit.Kind);
         Assert.Equal(Columns(1), hit.Columns);
@@ -233,27 +230,33 @@ public sealed class IndexStrategyConjunctAnalysisTests
         Assert.Equal(100, warning.TableRows);
     }
 
-    private sealed class StubAnalyser(int kind) : IIndexStrategyConjunctAnalyser
+    private static Func<IndexStrategyConjunct, IndexStrategyColumnRef, IndexStrategyPredicateInfo, IndexStrategyPredicateInfo> Kind(
+        int kind) =>
+        (_, column, info) => info with { Kind = kind, Column = column.Column.Value };
+
+    private static IndexStrategyConjunct Compare() => new() { OperatorId = 0x64, ComparisonType = 2 };
+
+    private static IndexStrategyConjunct Both(params IndexStrategyConjunct[] operands) =>
+        new() { OperatorId = 0x59, LogicalKind = 0, Operands = operands };
+
+    private static IndexStrategyConjunct Either(params IndexStrategyConjunct[] operands) =>
+        new() { OperatorId = 0x59, LogicalKind = 2, Operands = operands };
+
+    [Fact]
+    public void MultipleIntervalsNeedADisjunctionOfComparisonsOrShortConjunctions()
     {
-        public int Rewrites { get; private set; }
+        var seed = new IndexStrategyPredicateInfo(1, 0);
+        var intrinsic = new IndexStrategyConjunct { OperatorId = 0x58 };
+        int Analysed(IndexStrategyConjunct conjunct) =>
+            IndexStrategyConjunctAnalysis.AnalyzeMultipleIntervals(conjunct, 2, seed).Kind;
 
-        public IndexStrategyPredicateInfo GenerateRewritePredicates(
-            IndexStrategyConjunct conjunct,
-            int position,
-            IndexStrategyPredicateInfo info)
-        {
-            Rewrites++;
-            return info;
-        }
-
-        public IndexStrategyPredicateInfo AnalyzeMultipleIntervals(
-            IndexStrategyConjunct conjunct,
-            int columnCount,
-            IndexStrategyPredicateInfo info) => info with { Kind = 8 };
-
-        public IndexStrategyPredicateInfo AnalyzeIntervalPredicate(
-            IndexStrategyConjunct conjunct,
-            IndexStrategyColumnRef column,
-            IndexStrategyPredicateInfo info) => info with { Kind = kind, Column = column.Column.Value };
+        Assert.Equal(8, Analysed(Either(Compare(), Both(Compare(), Compare()))));
+        Assert.Equal(8, Analysed(Either(Both(intrinsic), Compare())));
+        Assert.Equal(1, Analysed(Both(Compare(), Compare())));
+        Assert.Equal(1, Analysed(Compare()));
+        Assert.Equal(1, Analysed(Either(Compare(), intrinsic)));
+        Assert.Equal(1, Analysed(Either(Either(Compare()), Compare())));
+        Assert.Equal(1, Analysed(Either(Both(Compare(), Compare(), Compare()))));
+        Assert.Equal(1, Analysed(Either(Both(Compare(), intrinsic))));
     }
 }

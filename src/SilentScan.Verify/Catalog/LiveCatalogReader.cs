@@ -50,6 +50,7 @@ public sealed partial class LiveCatalogReader
         catalog.IsAnsiNullDefaultOn = dbSettings.IsAnsiNullDefaultOn;
         catalog.IsLocalCursorDefault = dbSettings.IsLocalCursorDefault;
         catalog.IsReadCommittedSnapshotOn = dbSettings.IsReadCommittedSnapshotOn;
+        catalog.IsLedgerOn = await ReadIsLedgerOnAsync(connection, cancellationToken);
         catalog.ServerOptimizerConfig = await ReadServerOptimizerConfigAsync(connection, cancellationToken);
 
         foreach (var (qualifiedName, underlyingType) in await ReadTypeAliasesAsync(connection, cancellationToken))
@@ -1022,6 +1023,14 @@ public sealed partial class LiveCatalogReader
             "SELECT TOP (1) collation_name FROM sys.all_columns WHERE object_id = OBJECT_ID('sys.objects') AND name = 'name';");
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is string name ? new Collation(name, CollationSource.DatabaseDefaultFromDdl) : null;
+    }
+
+    private static async Task<bool?> ReadIsLedgerOnAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateReadOnlyCommand(
+            "SELECT ISNULL(database_row.facts.value('(/d/is_ledger_on)[1]', 'bit'), 0) FROM (SELECT (SELECT d.* FROM sys.databases AS d WHERE d.database_id = DB_ID() FOR XML PATH('d'), TYPE) AS facts) AS database_row;");
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is bool isLedgerOn ? isLedgerOn : null;
     }
 
     private static async Task<Collation?> ReadTempdbCollationAsync(SqlConnection connection, CancellationToken cancellationToken)

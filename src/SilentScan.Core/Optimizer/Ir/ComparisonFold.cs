@@ -42,26 +42,15 @@ public sealed record ComparisonFoldContext
     public uint DatabaseWord10 { get; init; }
 }
 
-public interface IComparisonFoldEnvironment
-{
-    ComparisonFoldContext Context { get; }
-
-    ColRefId ColumnOf(IdentifierOperator identifier);
-
-    bool NeedsConversion(TypeInfo source, TypeInfo target, bool ansiPadding);
-
-    bool IsSafeConversion(TypeInfo source, TypeInfo target);
-
-    bool ConvertsWithoutPrecisionLoss(BoundConstant constant, TypeInfo target);
-
-    BoundConstant ConvertConstant(BoundConstant constant, TypeInfo target);
-
-    bool IsNullable(BoundExpression expression, ColRefSet notNullColumns);
-
-    bool IsListedColumn(ValueReference reference);
-
-    BoundExpression FoldScalar(BoundExpression expression);
-}
+public sealed record ComparisonFoldSteps(
+    Func<IdentifierOperator, ColRefId> ColumnOf,
+    Func<TypeInfo, TypeInfo, bool, bool> NeedsConversion,
+    Func<TypeInfo, TypeInfo, bool> IsSafeConversion,
+    Func<BoundConstant, TypeInfo, bool> ConvertsWithoutPrecisionLoss,
+    Func<BoundConstant, TypeInfo, BoundConstant> ConvertConstant,
+    Func<BoundExpression, ColRefSet, bool> IsNullable,
+    Func<ValueReference, bool> IsListedColumn,
+    Func<BoundExpression, BoundExpression> FoldScalar);
 
 public static class ComparisonFold
 {
@@ -93,16 +82,16 @@ public static class ComparisonFold
 
     private readonly record struct Operand(ColRefId? Column, BoundConstant? Constant, bool MayBeNull);
 
-    public static BoundExpression Fold(BoundExpression expression, FoldInputs inputs, IComparisonFoldEnvironment environment)
+    public static BoundExpression Fold(BoundExpression expression, FoldInputs inputs, ComparisonFoldContext context, ComparisonFoldSteps steps)
     {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(inputs);
-        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(steps);
         var comparison = expression.Operator as BoundComparison
             ?? throw new ArgumentException("The expression is not a comparison.", nameof(expression));
-        var context = environment.Context;
         var nullSafe = ComparisonTraits.IsNullSafe(comparison.Kind);
-        if (context.RecompileBit && expression.Children.Length == 2 && Classify(expression, inputs, environment) is { } operands)
+        if (context.RecompileBit && expression.Children.Length == 2 && Classify(expression, inputs, steps) is { } operands)
         {
             if (FoldKnownNullability(comparison, operands, nullSafe) is { } truth)
             {
@@ -110,26 +99,26 @@ public static class ComparisonFold
             }
 
             if ((context.CompatibilityLevel >= ConversionCompatibilityLevel || (context.Byte64 & ConversionByte64Bit) != 0)
-                && ConvertConstantSide(expression, comparison, operands, environment) is { } converted)
+                && ConvertConstantSide(expression, comparison, operands, steps) is { } converted)
             {
                 return converted;
             }
         }
 
-        if (expression.Children.Length == 2 && nullSafe && NullFoldAllowed(context) && FoldNullTest(expression, comparison, inputs, environment) is { } tested)
+        if (expression.Children.Length == 2 && nullSafe && NullFoldAllowed(context) && FoldNullTest(expression, comparison, inputs, steps) is { } tested)
         {
             return tested;
         }
 
-        if (FoldListedColumn(expression, comparison, context, environment) is { } listed)
+        if (FoldListedColumn(expression, comparison, context, steps) is { } listed)
         {
             return listed;
         }
 
-        return environment.FoldScalar(expression);
+        return steps.FoldScalar(expression);
     }
 
-    private static Operand[]? Classify(BoundExpression expression, FoldInputs inputs, IComparisonFoldEnvironment environment)
+    private static Operand[]? Classify(BoundExpression expression, FoldInputs inputs, ComparisonFoldSteps steps)
     {
         var operands = new Operand[2];
         for (var index = 0; index < operands.Length; index++)
@@ -140,7 +129,7 @@ public static class ComparisonFold
                     operands[index] = new Operand(null, constant, constant.Value.IsNull);
                     break;
                 case IdentifierOperator identifier:
-                    var column = environment.ColumnOf(identifier);
+                    var column = steps.ColumnOf(identifier);
                     operands[index] = new Operand(column, null, !inputs.IsNotNull(column));
                     break;
                 default:
@@ -182,7 +171,7 @@ public static class ComparisonFold
         BoundExpression expression,
         BoundComparison comparison,
         Operand[] operands,
-        IComparisonFoldEnvironment environment)
+        ComparisonFoldSteps steps)
     {
         int constantIndex;
         if (operands[0].Column is not null && operands[1].Constant is not null)
@@ -200,15 +189,15 @@ public static class ComparisonFold
 
         var constant = operands[constantIndex].Constant!;
         var target = expression.Children[1 - constantIndex]!.Operator.Type;
-        if (!environment.NeedsConversion(constant.Type, target, true)
-            || environment.IsSafeConversion(constant.Type, target)
-            || !environment.ConvertsWithoutPrecisionLoss(constant, target))
+        if (!steps.NeedsConversion(constant.Type, target, true)
+            || steps.IsSafeConversion(constant.Type, target)
+            || !steps.ConvertsWithoutPrecisionLoss(constant, target))
         {
             return null;
         }
 
         var children = new BoundExpression?[] { expression.Children[0], expression.Children[1] };
-        children[constantIndex] = new BoundExpression(environment.ConvertConstant(constant, target));
+        children[constantIndex] = new BoundExpression(steps.ConvertConstant(constant, target));
         return new BoundExpression(comparison, children);
     }
 
@@ -230,7 +219,7 @@ public static class ComparisonFold
         BoundExpression expression,
         BoundComparison comparison,
         FoldInputs inputs,
-        IComparisonFoldEnvironment environment)
+        ComparisonFoldSteps steps)
     {
         for (var index = 0; index < 2; index++)
         {
@@ -248,26 +237,26 @@ public static class ComparisonFold
             }
 
             var referenced = new List<ColRefId>();
-            CollectColumns(expression, environment, referenced);
+            CollectColumns(expression, steps, referenced);
             var notNull = ColRefSet.From(referenced.Where(inputs.IsNotNull));
-            return environment.IsNullable(other, notNull) ? null : Truth(comparison, comparison.Kind == OperatorTypeCallbacks.IsNotKind);
+            return steps.IsNullable(other, notNull) ? null : Truth(comparison, comparison.Kind == OperatorTypeCallbacks.IsNotKind);
         }
 
         return null;
     }
 
-    private static void CollectColumns(BoundExpression node, IComparisonFoldEnvironment environment, List<ColRefId> columns)
+    private static void CollectColumns(BoundExpression node, ComparisonFoldSteps steps, List<ColRefId> columns)
     {
         if (node.Operator is IdentifierOperator identifier)
         {
-            columns.Add(environment.ColumnOf(identifier));
+            columns.Add(steps.ColumnOf(identifier));
         }
 
         foreach (var child in node.Children)
         {
             if (child is not null)
             {
-                CollectColumns(child, environment, columns);
+                CollectColumns(child, steps, columns);
             }
         }
     }
@@ -276,7 +265,7 @@ public static class ComparisonFold
         BoundExpression expression,
         BoundComparison comparison,
         ComparisonFoldContext context,
-        IComparisonFoldEnvironment environment)
+        ComparisonFoldSteps steps)
     {
         if ((context.ByteAd & ColumnListByteBit) == 0
             || !context.HasColumnList
@@ -292,7 +281,7 @@ public static class ComparisonFold
         {
             if (child!.Operator is IdentifierOperator { Value: { Kind: ListedColumnKind } reference })
             {
-                sawListed |= environment.IsListedColumn(reference);
+                sawListed |= steps.IsListedColumn(reference);
             }
             else if (child.Operator is BoundConstant { Value.IsNull: true })
             {

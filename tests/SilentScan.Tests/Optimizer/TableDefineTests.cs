@@ -10,7 +10,7 @@ public sealed class TableDefineTests
 
     private DdlStatementBinder Binder => new(session, StringComparer.OrdinalIgnoreCase);
 
-    private TableDefineErrors Errors(TableDefineState state) => new(Binder, host, state);
+    private TableDefineErrors Errors(TableDefineState state) => new(Binder, host.DelaysError, state);
 
     private static TableDefineState State(TableOperations operation = TableOperations.None) =>
         new() { Operation = operation, TableName = "t", ObjectId = 7 };
@@ -125,7 +125,7 @@ public sealed class TableDefineTests
 
         var column = new DefinedColumnEncryption(type, encrypted, !notExempt, 1, 5);
 
-        Assert.Equal(passes, TableDefineColumnChecks.CheckColumnEncryptionKeys(state, host, [column]));
+        Assert.Equal(passes, TableDefineColumnChecks.CheckColumnEncryptionKeys(state, _ => host.Versioning, (_, _) => host.KeyVersion, [column]));
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class TableDefineTests
         var state = State(altering ? TableOperations.Alter : TableOperations.None);
         state.HasSystemTimePeriod = period;
         var added = new SuserGeneratedColumns(sid, false, name, false);
-        var relation = new FakeRelation();
+        var relation = Relation();
         void Run() => TableDefineColumnChecks.ValidateTemporalGeneratedColumns(state, Binder, added, () => relation);
 
         if (number == 0)
@@ -169,7 +169,12 @@ public sealed class TableDefineTests
     public void AlterRejectsASecondGeneratedColumn(int kind, string keyword)
     {
         var state = State(TableOperations.Alter);
-        var relation = new FakeRelation { Period = true, ExistingKind = kind };
+        var relation = new DefinedRelation
+        {
+            FullName = "dbo.t",
+            HasTemporalSystemTimePeriod = true,
+            GeneratedAlwaysColumns = new Dictionary<int, int> { [kind] = 1 },
+        };
         var added = new SuserGeneratedColumns(true, true, true, true);
 
         Raises(13733, 1, () => TableDefineColumnChecks.ValidateTemporalGeneratedColumns(state, Binder, added, () => relation));
@@ -182,13 +187,16 @@ public sealed class TableDefineTests
         var state = State(TableOperations.Alter);
         state.ObjectId = 0;
 
-        Assert.Null(TableDefineColumnChecks.GetTableImedObject(state, host));
+        Assert.Null(Lookup(state));
         state.ObjectId = 4;
         state.SecondaryDatabaseId = 9;
-        Assert.Equal((ushort)0, TableDefineColumnChecks.GetTableImedObject(state, host));
+        Assert.Equal((ushort)0, Lookup(state));
         state.Operation |= TableOperations.UsesSecondaryDatabase;
-        Assert.Equal((ushort)9, TableDefineColumnChecks.GetTableImedObject(state, host));
+        Assert.Equal((ushort)9, Lookup(state));
     }
+
+    private static object? Lookup(TableDefineState state) =>
+        TableDefineColumnChecks.GetTableImedObject(state, (_, _) => null, (_, _, secondary, _) => secondary);
 
     [Theory]
     [InlineData(true, false, false, 0u, true, 40, 47314)]
@@ -199,12 +207,18 @@ public sealed class TableDefineTests
     [InlineData(false, false, false, 0u, true, 41, 47307)]
     public void DataDeletionFilterErrors(bool system, bool history, bool ledger, uint ledgerTable, bool changes, int type, int number)
     {
-        host.SystemDatabase = system;
-        var relation = new FakeRelation { History = history, Ledger = ledger, LedgerTable = ledgerTable, ColumnType = type };
+        var relation = new DefinedRelation
+        {
+            FullName = "dbo.t",
+            IsTemporalHistory = history,
+            IsLedger = ledger,
+            LedgerCurrentTableId = ledgerTable,
+            Columns = [new DefinedTableColumn(2, "c", type)],
+        };
         var flag = changes;
 
         var thrown = Assert.Throws<EngineErrorException>(() => TableDefineStorageChecks.CheckDataDeletionValidity(
-            State(), Binder, host, new DatabaseReference("d", 5), relation, "c", ref flag));
+            State(), Binder, system, relation, "c", ref flag));
 
         Assert.Equal(number, thrown.Number);
     }
@@ -217,60 +231,66 @@ public sealed class TableDefineTests
         var changes = true;
 
         Raises(47313, 1, () => TableDefineStorageChecks.CheckDataDeletionValidity(
-            state, Binder, host, new DatabaseReference("d", 5), new FakeRelation(), "c", ref changes));
+            state, Binder, false, Relation(), "c", ref changes));
     }
 
     [Fact]
     public void DataDeletionFilterChangesTheOldColumn()
     {
-        var relation = new FakeRelation { ColumnType = 42, FilterColumn = 1, NamedColumn = 2 };
+        var relation = Relation(42);
+        relation.UseRetentionFilterColumn(1);
         var changes = true;
 
-        TableDefineStorageChecks.CheckDataDeletionValidity(State(), Binder, host, new DatabaseReference("d", 5), relation, "c", ref changes);
+        TableDefineStorageChecks.CheckDataDeletionValidity(State(), Binder, false, relation, "c2", ref changes);
 
         Assert.True(changes);
-        Assert.Equal(["remove", "set 1 False"], relation.Writes);
+        Assert.Equal(-1, relation.RetentionFilterColumnId);
+        Assert.Empty(relation.RetentionFilterColumns);
 
-        relation.NamedColumn = 1;
-        TableDefineStorageChecks.CheckDataDeletionValidity(State(), Binder, host, new DatabaseReference("d", 5), relation, "c", ref changes);
+        relation.UseRetentionFilterColumn(1);
+        TableDefineStorageChecks.CheckDataDeletionValidity(State(), Binder, false, relation, "c1", ref changes);
         Assert.False(changes);
 
-        relation.NamedColumn = -1;
         changes = true;
         Raises(47308, 2, () => TableDefineStorageChecks.CheckDataDeletionValidity(
-            State(), Binder, host, new DatabaseReference("d", 5), relation, "c", ref changes));
+            State(), Binder, false, relation, "missing", ref changes));
     }
 
     [Fact]
     public void ReadOnlyFilegroupClassification()
     {
-        var writable = new FakeSpace();
-        var readOnly = new FakeSpace { FilegroupReadOnly = true };
-        var lobScheme = new FakeSpace { FilegroupReadOnly = true, PartitionScheme = new FakeScheme(writable) };
-        var spaces = new FakeSpaces { [1] = writable, [2] = readOnly, [3] = lobScheme, [4] = new FakeSpace { PartitionScheme = new FakeScheme(writable, readOnly) } };
+        var writable = new DestinationDataSpace(false);
+        var readOnly = new DestinationDataSpace(true);
+        var spaces = new Dictionary<uint, DestinationDataSpace>
+        {
+            [1] = writable,
+            [2] = readOnly,
+            [3] = new DestinationDataSpace(true, [writable]),
+            [4] = new DestinationDataSpace(false, [writable, readOnly]),
+        };
 
-        ReadOnlyFilegroupKind Run(FakeIndex index, int partition = 0) =>
+        ReadOnlyFilegroupKind Run(IndexRowsetEntry index, int partition = 0) =>
             TableDefineStorageChecks.CheckReadOnlyFilegroup([index], spaces, partition, out _);
 
-        Assert.Equal(ReadOnlyFilegroupKind.Index, Run(new FakeIndex(1, 2)));
-        Assert.Equal(ReadOnlyFilegroupKind.Partition, Run(new FakeIndex(1, 4)));
-        Assert.Equal(ReadOnlyFilegroupKind.None, Run(new FakeIndex(1, 4), 1));
-        Assert.Equal(ReadOnlyFilegroupKind.PartitionedLargeObject, Run(new FakeIndex(1, 1, lob: 3)));
-        Assert.Equal(ReadOnlyFilegroupKind.LargeObject, Run(new FakeIndex(0, 1, lob: 2)));
-        Assert.Equal(ReadOnlyFilegroupKind.None, Run(new FakeIndex(2, 1, lob: 2)));
-        Assert.Equal(ReadOnlyFilegroupKind.None, Run(new FakeIndex(1, 2, skipped: true)));
+        Assert.Equal(ReadOnlyFilegroupKind.Index, Run(new IndexRowsetEntry(1, 2)));
+        Assert.Equal(ReadOnlyFilegroupKind.Partition, Run(new IndexRowsetEntry(1, 4)));
+        Assert.Equal(ReadOnlyFilegroupKind.None, Run(new IndexRowsetEntry(1, 4), 1));
+        Assert.Equal(ReadOnlyFilegroupKind.PartitionedLargeObject, Run(new IndexRowsetEntry(1, 1, 3)));
+        Assert.Equal(ReadOnlyFilegroupKind.LargeObject, Run(new IndexRowsetEntry(0, 1, 2)));
+        Assert.Equal(ReadOnlyFilegroupKind.None, Run(new IndexRowsetEntry(2, 1, 2)));
+        Assert.Equal(ReadOnlyFilegroupKind.None, Run(new IndexRowsetEntry(1, 2, SkippedBySlot78: true)));
         Assert.Equal(
             ReadOnlyFilegroupKind.None,
-            TableDefineStorageChecks.CheckReadOnlyFilegroup([new FakeIndex(1, 1), new FakeIndex(1, 2)], spaces, 0, out var reported));
+            TableDefineStorageChecks.CheckReadOnlyFilegroup([new IndexRowsetEntry(1, 1), new IndexRowsetEntry(1, 2) with { SkippedBySlot58 = true }], spaces, 0, out var reported));
         Assert.Same(writable, reported);
     }
 
     [Fact]
     public void HekatonCheckIgnoresDiskTables()
     {
-        var layout = new FakeLayout { Size = 9000 };
+        var layout = new HekatonRowLayout(() => 9000);
         TableDefineHekatonColumnCheck.Check(State(TableOperations.Alter), Binder, null, layout, Input());
-        Assert.Empty(layout.Calls);
+        Assert.Empty(layout.CheckedColumns);
     }
 
     [Theory]
@@ -281,9 +301,9 @@ public sealed class TableDefineTests
         var state = State(TableOperations.Alter);
         state.MemoryOptimized = true;
         state.Facts = clustered ? TableDefinitionFacts.ClusteredKey : TableDefinitionFacts.None;
-        var layout = new FakeLayout { Size = 8061 };
+        var layout = new HekatonRowLayout(() => 8061);
 
-        Raises(number, 1, () => TableDefineHekatonColumnCheck.Check(state, Binder, new FakeRelation(), layout, Input()));
+        Raises(number, 1, () => TableDefineHekatonColumnCheck.Check(state, Binder, Relation(), layout, Input()));
         Reported(number, 16, 1, "pk", "t", 8060, 8060);
     }
 
@@ -292,11 +312,13 @@ public sealed class TableDefineTests
     {
         var state = State(TableOperations.Alter);
         state.MemoryOptimized = true;
-        var layout = new FakeLayout();
+        var layout = new HekatonRowLayout(() => 0);
 
-        TableDefineHekatonColumnCheck.Check(state, Binder, new FakeRelation(), layout, Input() with { AlteredColumnId = 2 });
+        TableDefineHekatonColumnCheck.Check(state, Binder, Relation(), layout, Input() with { AlteredColumnId = 2 });
 
-        Assert.Equal(["key c1", "column 1", "check n"], layout.Calls);
+        Assert.Equal(["c1"], layout.KeyColumnNames);
+        Assert.Equal([1], layout.ExistingColumns.Select(column => column.ColumnId));
+        Assert.Equal(["n"], layout.CheckedColumns.Select(column => column.Name));
     }
 
     [Fact]
@@ -305,23 +327,30 @@ public sealed class TableDefineTests
         var state = State(TableOperations.Alter);
         state.MemoryOptimized = true;
         Raises(12349, 1, () => TableDefineHekatonColumnCheck.Check(
-            state, Binder, new FakeRelation { Clustered = true }, new FakeLayout(), Input()));
+            state, Binder, new DefinedRelation { FullName = "dbo.t", HasClusteredIndex = true }, new HekatonRowLayout(() => 0), Input()));
 
         var created = State();
         created.MemoryOptimized = true;
         created.Facts = TableDefinitionFacts.ClusteredKey;
         Raises(41844, 2, () => TableDefineHekatonColumnCheck.Check(
-            created, Binder, null, new FakeLayout(), Input() with { Columns = [new HekatonNewColumn("n", true)] }));
+            created, Binder, null, new HekatonRowLayout(() => 0), Input() with { Columns = [new HekatonNewColumn("n", true)] }));
 
         created.ReservesBigintRowSpace = true;
-        Raises(13740, 1, () => TableDefineHekatonColumnCheck.Check(created, Binder, null, new FakeLayout { Size = 8053 }, Input()));
+        Raises(13740, 1, () => TableDefineHekatonColumnCheck.Check(created, Binder, null, new HekatonRowLayout(() => 8053), Input()));
         Reported(13740, 16, 1, 8052);
     }
 
     private static HekatonColumnInput Input() =>
         new([new HekatonNewColumn("n", false)], null, null, new CompiledConstraintName("pk"));
 
-    private TableConstraintResult Compile(TableDefineState state, FakeRelation? existing, params PendingConstraint[] constraints) =>
+    private static DefinedRelation Relation(int columnType = 40) => new()
+    {
+        FullName = "dbo.t",
+        Columns = [new DefinedTableColumn(1, "c1", columnType), new DefinedTableColumn(2, "c2", columnType)],
+        Indexes = [new DefinedRelationIndex([1, 2])],
+    };
+
+    private TableConstraintResult Compile(TableDefineState state, DefinedRelation? existing, params PendingConstraint[] constraints) =>
         new TableDefineConstraintCompilation(state, Errors(state), Binder, host)
             .Compile(constraints, existing, hasRowLayout: true, name => host.Calls.Add($"key {name}"));
 
@@ -366,7 +395,7 @@ public sealed class TableDefineTests
     {
         var state = State(TableOperations.Alter);
         state.Facts = hasPrimary ? TableDefinitionFacts.PrimaryKey : TableDefinitionFacts.None;
-        var relation = new FakeRelation { History = history, LedgerTable = ledgerTable };
+        var relation = new DefinedRelation { FullName = "dbo.t", IsTemporalHistory = history, LedgerCurrentTableId = ledgerTable };
 
         var thrown = Assert.Throws<EngineErrorException>(() => Compile(state, relation, Constraint(kind)));
 
@@ -381,7 +410,7 @@ public sealed class TableDefineTests
         state.Facts = TableDefinitionFacts.PrimaryKey;
         host.Delays = true;
 
-        Compile(state, new FakeRelation(), Constraint(1));
+        Compile(state, Relation(), Constraint(1));
 
         Assert.DoesNotContain("index", host.Calls);
     }
@@ -476,8 +505,11 @@ public sealed class TableDefineTests
 
         Assert.Null(first.PendingDataCompression);
         Assert.Null(second.PendingXmlCompression);
-        Assert.Equal(2, host.Calls.Count(call => call == "join data"));
-        Assert.Equal(2, host.Calls.Count(call => call == "join xml"));
+        foreach (var result in new[] { first, second })
+        {
+            Assert.Single(result.Clustered!.JoinedDataCompression);
+            Assert.Single(result.Clustered.JoinedXmlCompression);
+        }
     }
 
     [Fact]
@@ -520,7 +552,7 @@ public sealed class TableDefineTests
     public void LedgerKindIsRemembered()
     {
         var state = State();
-        Compile(state, new FakeRelation { Ledger = true }, Constraint(14));
+        Compile(state, new DefinedRelation { FullName = "dbo.t", IsLedger = true }, Constraint(14));
         Assert.True(state.LedgerConstraintSeen);
     }
 
@@ -530,7 +562,7 @@ public sealed class TableDefineTests
     [InlineData(false, false, 8747)]
     public void ClusteredIndexObjectErrors(bool waits, bool incompatible, int number)
     {
-        host.Index = new FakeCompiled(host)
+        host.Index = new CompiledIndexConstraint
         {
             RejectsLowPriorityWait = waits,
             Columnstore = !waits,
@@ -595,7 +627,7 @@ public sealed class TableDefineTests
         Assert.Equal(creates, host.Calls.Contains("graph"));
     }
 
-    private sealed class FakeHost : ITableDefineErrorHost, IColumnKeyVersionHost, ITableImedHost, IDataDeletionHost, ITableConstraintHost
+    private sealed class FakeHost : ITableConstraintHost
     {
         public List<string> Calls { get; } = [];
 
@@ -607,31 +639,18 @@ public sealed class TableDefineTests
 
         public long? KeyVersion { get; set; }
 
-        public bool SystemDatabase { get; set; }
-
         public bool BindFails { get; set; }
 
         public bool Compatible { get; set; } = true;
 
-        public FakeCompiled? Index { get; set; }
+        public CompiledIndexConstraint? Index { get; set; }
 
         public bool DelaysError(int number) => Delays;
 
-        public bool MetadataVersioningEnabled(ushort databaseId) => Versioning;
-
-        public long? ColumnKeyCreateVersion(ushort databaseId, ushort columnKeyId) => KeyVersion;
-
-        public object? TableDescriptor(ushort databaseId, uint objectId) => null;
-
-        public object InitializeRelation(object? descriptor, ushort databaseId, ushort secondaryDatabaseId, int columnSetId) =>
-            secondaryDatabaseId;
-
-        public bool IsSystemDatabase(DatabaseReference database) => SystemDatabase;
-
-        public ICompiledIndexConstraint CompileIndexConstraint(PendingConstraint constraint)
+        public CompiledIndexConstraint CompileIndexConstraint(PendingConstraint constraint)
         {
             Calls.Add("index");
-            return Index ?? new FakeCompiled(this);
+            return Index ?? new CompiledIndexConstraint();
         }
 
         public void Append(PendingConstraintAction action, PendingConstraint constraint) => Calls.Add(action.ToString());
@@ -659,132 +678,5 @@ public sealed class TableDefineTests
         public void CreateUniqueGraphIndex() => Calls.Add("graph");
 
         public bool CompressionCompatible(object dataCompression) => Compatible;
-    }
-
-    private sealed class FakeCompiled(FakeHost host) : ICompiledIndexConstraint
-    {
-        public bool RejectsLowPriorityWait { get; init; }
-
-        public bool Columnstore { get; init; }
-
-        public object? DataCompression { get; init; }
-
-        public object? XmlCompression { get; init; }
-
-        public void JoinDataCompression(object options) => host.Calls.Add("join data");
-
-        public void JoinXmlCompression(object options) => host.Calls.Add("join xml");
-    }
-
-    private sealed class FakeRelation : IDefinedRelation, IDefinedRelationIndex
-    {
-        public List<string> Writes { get; } = [];
-
-        public bool History { get; init; }
-
-        public bool Period { get; init; }
-
-        public bool Ledger { get; init; }
-
-        public uint LedgerTable { get; init; }
-
-        public bool Clustered { get; init; }
-
-        public int ExistingKind { get; init; }
-
-        public int ColumnType { get; init; } = 40;
-
-        public int FilterColumn { get; init; } = -1;
-
-        public int NamedColumn { get; set; } = 2;
-
-        public string FullName => "dbo.t";
-
-        public bool IsTemporalHistory => History;
-
-        public bool HasTemporalSystemTimePeriod => Period;
-
-        public bool IsLedger => Ledger;
-
-        public uint LedgerCurrentTableId => LedgerTable;
-
-        public bool HasClusteredIndex => Clustered;
-
-        public IReadOnlyList<IDefinedRelationIndex> Indexes => [this];
-
-        public int KeyCount => 2;
-
-        public int ColumnCount => 2;
-
-        public int RetentionFilterColumnId => FilterColumn;
-
-        public int KeyColumnId(int ordinal) => ordinal;
-
-        public DefinedTableColumn NthColumn(int ordinal) => Column(ordinal);
-
-        public DefinedTableColumn Column(int columnId) => new(columnId, $"c{columnId}");
-
-        public int ColumnSystemType(int columnId) => ColumnType;
-
-        public int ColumnIdFromName(string name) => NamedColumn;
-
-        public int GeneratedAlwaysColumnId(int kind) => kind == ExistingKind ? 1 : -1;
-
-        public void RemoveRetentionFilterColumnId() => Writes.Add("remove");
-
-        public void SetRetentionFilterColumn(int columnId, bool value) => Writes.Add($"set {columnId} {value}");
-    }
-
-    private sealed class FakeLayout : IHekatonRowLayout
-    {
-        public List<string> Calls { get; } = [];
-
-        public int Size { get; init; }
-
-        public bool HasRowIdColumn { get; set; }
-
-        public void AddRowIdColumn() => Calls.Add("row id");
-
-        public void AddKeyColumnName(string name) => Calls.Add($"key {name}");
-
-        public void AddExistingColumn(DefinedTableColumn column) => Calls.Add($"column {column.ColumnId}");
-
-        public void CheckColumn(HekatonNewColumn column) => Calls.Add($"check {column.Name}");
-
-        public int MinimumPossibleSize() => Size;
-    }
-
-    private sealed class FakeSpace : IDestinationDataSpace
-    {
-        public bool FilegroupReadOnly { get; init; }
-
-        public IPartitionDestinations? PartitionScheme { get; init; }
-    }
-
-    private sealed class FakeScheme(params IDestinationDataSpace[] destinations) : IPartitionDestinations
-    {
-        public int DestinationCount => destinations.Length;
-
-        public IDestinationDataSpace Destination(int ordinal) => destinations[ordinal - 1];
-    }
-
-    private sealed class FakeSpaces : Dictionary<uint, IDestinationDataSpace>, IDataSpaceLookup
-    {
-        public IDestinationDataSpace? DataSpace(uint dataSpaceId) => this.GetValueOrDefault(dataSpaceId);
-    }
-
-    private sealed class FakeIndex(int indexId, uint dataSpace, uint? lob = null, bool skipped = false) : IIndexRowsetEntry
-    {
-        public int IndexId => indexId;
-
-        public uint DataSpaceId => dataSpace;
-
-        public uint? LobDataSpaceId => lob;
-
-        public bool SkippedBySlot58 => false;
-
-        public bool SkippedBySlot78 => skipped;
-
-        public bool SkippedBySlot80 => false;
     }
 }

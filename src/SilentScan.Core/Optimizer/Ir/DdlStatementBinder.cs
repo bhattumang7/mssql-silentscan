@@ -24,7 +24,7 @@ public sealed class DdlStatementBinder
         switch (statement)
         {
             case CreateTableStatement table:
-                new CreateTableCompilation(this, names).Compile(table);
+                new CreateTableCompilation(this, session.Settings, names).Compile(table);
                 break;
             case CreateIndexStatement index:
                 new CreateIndexCompilation(this, session.Settings, names).Compile(index);
@@ -45,6 +45,8 @@ public sealed class DdlStatementBinder
         session.Report(new EngineError(number, null, state, arguments));
         return new EngineErrorException(number);
     }
+
+    internal void Report(EngineError message) => session.Report(message);
 
     internal static NotSupportedException NotPorted(string step) => new($"{step} is not ported.");
 }

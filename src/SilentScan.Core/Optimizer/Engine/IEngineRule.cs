@@ -6,7 +6,7 @@ namespace SilentScan.Core.Optimizer.Engine;
 
 public readonly record struct SearchSettings(CardinalityModelOptions CeOptions, CostModelContext CostContext);
 
-public readonly record struct SearchSwitches(bool AllowJoinCommute, bool AllowBushy, bool AllowMergeJoin, bool ForceHash, bool ForceMerge, bool ForceLoop, bool DisableRowGoal = false, bool ForceOrderGroup = false, bool ForceHashGroup = false);
+public readonly record struct SearchSwitches(bool AllowJoinCommute, bool AllowBushy, bool AllowMergeJoin, bool ForceHash, bool ForceMerge, bool ForceLoop, bool DisableRowGoal = false, bool ForceOrderGroup = false, bool ForceHashGroup = false, bool NoPerformanceSpool = false);
 
 public sealed class EngineRuleContext
 {
@@ -22,7 +22,7 @@ public sealed class EngineRuleContext
         Func<int, RequiredProperties, DeliveredPlan?> optimizeChild)
     {
         var (ceOptions, costContext) = settings;
-        var (allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup) = switches;
+        var (allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool) = switches;
 
         Memo = memo;
         GroupId = groupId;
@@ -39,6 +39,7 @@ public sealed class EngineRuleContext
         DisableRowGoal = disableRowGoal;
         ForceOrderGroup = forceOrderGroup;
         ForceHashGroup = forceHashGroup;
+        NoPerformanceSpool = noPerformanceSpool;
         _optimizeChild = optimizeChild;
     }
 
@@ -71,6 +72,8 @@ public sealed class EngineRuleContext
     public bool ForceOrderGroup { get; }
 
     public bool ForceHashGroup { get; }
+
+    public bool NoPerformanceSpool { get; }
 
     public EngineGroup Group => Memo.GetGroup(GroupId);
 

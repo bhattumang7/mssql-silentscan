@@ -1,4 +1,3 @@
-using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
@@ -189,7 +188,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 yield break;
             }
 
-            foreach (var lazyOnTop in new[] { false, true })
+            foreach (var lazyOnTop in context.NoPerformanceSpool ? Array.Empty<bool>() : [false, true])
             {
                 if (TryCostWithIndexSpool(join, leftId, leftGroup, rightGroup, outerPlan, innerPlan, group.EstimatedRows, rowGoal, parallel, lazyOnTop, ctx, context) is not { } spooled)
                 {
@@ -265,7 +264,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var outerRows = leftGroup.EstimatedRows < 1.0 ? 1.0 : leftGroup.EstimatedRows;
-        var correlated = CorrelatedExecutions(join.Predicates[0].LeftCol, leftGroup, outerRows, outputRows, context);
+        var correlated = CorrelatedExecutions(ReboundColumns(join, leftGroup), leftGroup, outerRows, outputRows, context);
         if (correlated is not { } executions)
         {
             return null;
@@ -273,7 +272,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         if (!JoinCeCalculator.TryColumnOverlapRatio(
                 join.Predicates[0].LeftCol,
-                leftGroup.Stats,
+                OuterRewindHistogram.SourceStats(context.Memo, leftGroup, join.Predicates[0].LeftCol),
                 join.Predicates[0].RightCol,
                 rightGroup.Stats,
                 context.CeOptions.EffectiveCompatibilityLevel,
@@ -307,16 +306,31 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
     private readonly record struct OuterCorrelation(double Distinct, CorrelatedRewindsAndRebinds Counts);
 
+    private static List<ColRefId> ReboundColumns(RelJoin join, EngineGroup leftGroup)
+    {
+        var references = new List<int>();
+        LoopJoinReferences.FindReboundHere(
+            ColRefSet.From(join.Predicates.Select(p => p.LeftCol)),
+            leftGroup.Properties.OutputCols,
+            references);
+        return references.ConvertAll(value => new ColRefId(value));
+    }
+
     private static OuterCorrelation? CorrelatedExecutions(
-        ColRefId outerColumn,
+        List<ColRefId> references,
         EngineGroup leftGroup,
         double outerRows,
         double outputRows,
         EngineRuleContext context,
         bool ordered = false)
     {
+        if (references.Count == 0)
+        {
+            return null;
+        }
+
         var distinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
-            leftGroup.Stats, [outerColumn], false, context.CeOptions).EstimatedRows;
+            leftGroup.Stats, references, false, context.CeOptions).EstimatedRows;
         if (outerRows <= distinct && distinct != outerRows)
         {
             distinct = outerRows;
@@ -329,65 +343,19 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         double? histogramRewinds = null;
         var uniqueOuter = !ordered && context.CeOptions.EffectiveCompatibilityLevel >= 130
-            && leftGroup.Properties.HasUniqueKey(ColRefSet.Singleton(outerColumn));
+            && leftGroup.Properties.HasUniqueKey(ColRefSet.From(references));
         if (uniqueOuter)
         {
             histogramRewinds = 0.0;
         }
-        else if (!ordered && leftGroup.Stats.ColumnStats.TryGetValue(outerColumn, out var columnStats)
-            && columnStats.LeadingStats is { HistogramSteps.Count: > 0 } statistics)
-        {
-            histogramRewinds = HistogramRewinds(statistics, leftGroup.Stats, columnStats, outerRows);
-            if (histogramRewinds is null)
-            {
-                return null;
-            }
-        }
-
-        var counts = CorrelatedExecutionModel.EstimateRebindsAndRewinds(outputRows, outerRows, distinct, ordered, histogramRewinds);
-        return new OuterCorrelation(distinct, counts);
-    }
-
-    private static double? HistogramRewinds(
-        CatalogStatisticsInfo statistics,
-        EngineStatsState stats,
-        ColRefStatInfo column,
-        double outerRows)
-    {
-        if (column.NullFraction > 0.0 || stats.RowCount != stats.BaseRowCount)
+        else if (!ordered && references.Count == 1
+            && !OuterRewindHistogram.TryEstimate(context.Memo, leftGroup, references[0], out histogramRewinds))
         {
             return null;
         }
 
-        var total = 0.0;
-        foreach (var step in statistics.HistogramSteps)
-        {
-            total += step.EqualRows + step.RangeRows;
-        }
-
-        if (total <= 0.0 || outerRows <= 0.0)
-        {
-            return 0.0;
-        }
-
-        var scale = CorrelatedExecutionModel.Handle(outerRows / total);
-        var sum = 0.0;
-        foreach (var step in statistics.HistogramSteps)
-        {
-            sum += RewindTerm(1.0, step.EqualRows * scale);
-            if (step.DistinctRangeRows > 0.0)
-            {
-                sum += RewindTerm(step.DistinctRangeRows, step.RangeRows / step.DistinctRangeRows * scale);
-            }
-        }
-
-        return CorrelatedExecutionModel.Handle(sum / outerRows);
-    }
-
-    private static double RewindTerm(double values, double frequency)
-    {
-        var repeats = CorrelatedExecutionModel.Handle(frequency - 1.0);
-        return repeats < 0.0 ? 0.0 : CorrelatedExecutionModel.Handle(CorrelatedExecutionModel.Handle(values * frequency) * repeats);
+        var counts = CorrelatedExecutionModel.EstimateRebindsAndRewinds(outputRows, outerRows, distinct, ordered, histogramRewinds);
+        return new OuterCorrelation(distinct, counts);
     }
 
     private static long? SpoolRecordBytes(EngineGroup group, ColRefTable colRefs, ColRefId? extraColumn = null)
@@ -441,8 +409,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         var spoolModelled = join.Kind is JoinKind.Inner or JoinKind.LeftOuter
             && join.Predicates.All(p => p.Operator == ComparisonOperator.Equal)
-            && spoolRecordBytes is not null;
-        if (innerLines.Pages >= cachedPages && !spoolModelled)
+            && spoolRecordBytes is not null
+            && !context.NoPerformanceSpool;
+        if (innerLines.Pages >= cachedPages && !spoolModelled && !context.NoPerformanceSpool)
         {
             return null;
         }
@@ -473,7 +442,9 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var extraPages = LazyTableSpoolCostModel.ExtraPages(innerPlan.Node.EstimatedRows, spoolRecordBytes!.Value, segmentMemoryBytes);
-        var spoolCost = LazyTableSpoolCostModel.Cost(childLines, child.Cost, innerPlan.Node.EstimatedRows, innerColumns, unbound: false, extraPages);
+        var spoolOnly = SpoolsInnerOnly(join.IsApply, rightGroup.TableCount, leftGroup.EstimatedRows, spoolRecordBytes.Value);
+        var spoolChildLines = spoolOnly ? WithChildTotals(childLines) : childLines;
+        var spoolCost = LazyTableSpoolCostModel.Cost(spoolChildLines, child.Cost, innerPlan.Node.EstimatedRows, innerColumns, unbound: false, extraPages);
         if (spoolCost is null)
         {
             return plain;
@@ -489,8 +460,27 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             new PhysicalPlanMetadata());
         var spooled = CostWithInner(join, outerPlan, spoolNode, outputRows, conjuncts, info, null, rowGoal);
 
-        return spooled is not null && spooled.Value.Cost.SubtreeCost < plain.Value.Cost.SubtreeCost ? spooled : plain;
+        return spooled is not null && (spoolOnly || spooled.Value.Cost.SubtreeCost < plain.Value.Cost.SubtreeCost) ? spooled : plain;
     }
+
+    private const long LargestSpoolRowBytes = 8060;
+
+    public static bool SpoolsInnerOnly(bool isApply, int innerTables, double outerRows, long recordBytes) =>
+        !isApply && innerTables > 1 && outerRows > 1.0 && recordBytes <= LargestSpoolRowBytes;
+
+    private static OptCostLines WithChildTotals(OptCostLines lines) =>
+        lines.Vectors is not null
+            ? lines
+            : lines with
+            {
+                Vectors = new ScanCostVectors(
+                    new CpuIo(lines.Initial(1.0), 0.0),
+                    new CpuIo(lines.InitialAtGoal(0.0), 0.0),
+                    new CpuIo(lines.Rewind(1.0), 0.0),
+                    new CpuIo(lines.RewindAtGoal(0.0), 0.0),
+                    new CpuIo(lines.Rebind(1.0), 0.0),
+                    new CpuIo(lines.RebindAtGoal(0.0), 0.0)),
+            };
 
     private const double UnknownInequalitySelectivity = 0.3;
 
@@ -541,7 +531,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var outerRows = leftGroup.EstimatedRows < 1.0 ? 1.0 : leftGroup.EstimatedRows;
-        if (CorrelatedExecutions(join.Predicates[0].LeftCol, leftGroup, outerRows, outputRows, context, ordered: lazyOnTop) is not { } executions)
+        if (CorrelatedExecutions(ReboundColumns(join, leftGroup), leftGroup, outerRows, outputRows, context, ordered: lazyOnTop) is not { } executions)
         {
             return null;
         }
@@ -556,7 +546,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var indexRecordBytes = SpoolRecordBytes(rightGroup, context.Memo.ColRefs, join.Predicates[0].RightCol) ?? recordBytes;
         if (!JoinCeCalculator.TryColumnOverlapRatio(
                 join.Predicates[0].LeftCol,
-                leftGroup.Stats,
+                OuterRewindHistogram.SourceStats(context.Memo, leftGroup, join.Predicates[0].LeftCol),
                 join.Predicates[0].RightCol,
                 rightGroup.Stats,
                 context.CeOptions.EffectiveCompatibilityLevel,
@@ -635,7 +625,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var outerRows = leftGroup.EstimatedRows < 1.0 ? 1.0 : leftGroup.EstimatedRows;
-        if (CorrelatedExecutions(join.Predicates[0].LeftCol, leftGroup, outerRows, outputRows, context) is not { } executions)
+        if (CorrelatedExecutions(ReboundColumns(join, leftGroup), leftGroup, outerRows, outputRows, context) is not { } executions)
         {
             return null;
         }

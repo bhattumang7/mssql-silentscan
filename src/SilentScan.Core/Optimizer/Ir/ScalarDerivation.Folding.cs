@@ -92,11 +92,20 @@ public sealed partial class ScalarDerivation
         if (node.Children.Length > 0 && node.Children.All(child => child!.Operator is BoundConstant || _pending.Contains(child))
             && op is not (BoundAggregate or BoundUnderivedOperator or IdentifierOperator or BoundCase))
         {
+            if (op is ArithmeticOperator or ConvertOperator or BoundComparison && ConstantEvaluator.Evaluate(node) is not null)
+            {
+                return op is ConvertOperator convert
+                    ? ConvertNodeFold.Fold(convert, node, null, _session)
+                    : ConstantFold.Fold(op, node, null, _session);
+            }
+
             _pending.Add(node);
         }
 
         return node;
     }
+
+    internal BoundExpression FoldScalar(BoundExpression node) => Fold(node);
 
     private static bool ComparesToNull(BoundExpression node, BoundComparison comparison) =>
         comparison.Kind is OperatorTypeCallbacks.EqualKind or OperatorTypeCallbacks.NotEqualKind or BoundComparison.LessKind

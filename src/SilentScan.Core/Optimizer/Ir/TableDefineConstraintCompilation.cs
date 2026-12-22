@@ -42,24 +42,32 @@ public enum PendingConstraintAction
     Edge,
 }
 
-public interface ICompiledIndexConstraint
+public sealed class CompiledIndexConstraint
 {
-    bool RejectsLowPriorityWait { get; }
+    private readonly List<object> joinedDataCompression = [];
 
-    bool Columnstore { get; }
+    private readonly List<object> joinedXmlCompression = [];
 
-    object? DataCompression { get; }
+    public bool RejectsLowPriorityWait { get; init; }
 
-    object? XmlCompression { get; }
+    public bool Columnstore { get; init; }
 
-    void JoinDataCompression(object options);
+    public object? DataCompression { get; init; }
 
-    void JoinXmlCompression(object options);
+    public object? XmlCompression { get; init; }
+
+    public IReadOnlyList<object> JoinedDataCompression => joinedDataCompression;
+
+    public IReadOnlyList<object> JoinedXmlCompression => joinedXmlCompression;
+
+    public void JoinDataCompression(object options) => joinedDataCompression.Add(options);
+
+    public void JoinXmlCompression(object options) => joinedXmlCompression.Add(options);
 }
 
 public interface ITableConstraintHost
 {
-    ICompiledIndexConstraint CompileIndexConstraint(PendingConstraint constraint);
+    CompiledIndexConstraint CompileIndexConstraint(PendingConstraint constraint);
 
     void Append(PendingConstraintAction action, PendingConstraint constraint);
 
@@ -96,7 +104,7 @@ public sealed class TableConstraintResult
 
     public int? TableOptionValue { get; set; }
 
-    public ICompiledIndexConstraint? Clustered { get; set; }
+    public CompiledIndexConstraint? Clustered { get; set; }
 }
 
 public sealed class TableDefineConstraintCompilation(
@@ -191,7 +199,7 @@ public sealed class TableDefineConstraintCompilation(
 
     public TableConstraintResult Compile(
         IReadOnlyList<PendingConstraint> constraints,
-        IDefinedRelation? existing,
+        DefinedRelation? existing,
         bool hasRowLayout,
         Action<string> addKeyColumnName)
     {
@@ -218,7 +226,7 @@ public sealed class TableDefineConstraintCompilation(
 
     private bool Dispatch(
         PendingConstraint constraint,
-        IDefinedRelation? existing,
+        DefinedRelation? existing,
         bool hasRowLayout,
         Action<string> addKeyColumnName)
     {
@@ -281,7 +289,7 @@ public sealed class TableDefineConstraintCompilation(
 
     private bool CompilePrimaryKey(
         PendingConstraint constraint,
-        IDefinedRelation? existing,
+        DefinedRelation? existing,
         bool hasRowLayout,
         Action<string> addKeyColumnName)
     {
@@ -317,7 +325,7 @@ public sealed class TableDefineConstraintCompilation(
 
     private void CompileKey(
         PendingConstraint constraint,
-        IDefinedRelation? existing,
+        DefinedRelation? existing,
         bool hasRowLayout,
         Action<string> addKeyColumnName)
     {
@@ -517,7 +525,7 @@ public sealed class TableDefineConstraintCompilation(
         state.EligibilityFlag = false;
     }
 
-    private void Finish(PendingConstraint constraint, IDefinedRelation? existing)
+    private void Finish(PendingConstraint constraint, DefinedRelation? existing)
     {
         if (state.MemoryOptimized)
         {

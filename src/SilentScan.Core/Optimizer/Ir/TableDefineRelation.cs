@@ -1,45 +1,71 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public sealed record DefinedTableColumn(int ColumnId, string Name);
+public sealed record DefinedTableColumn(int ColumnId, string Name, int SystemType = 0);
 
-public interface IDefinedRelationIndex
+public sealed record DefinedRelationIndex(IReadOnlyList<int> KeyColumnIds)
 {
-    int KeyCount { get; }
+    public int KeyCount => KeyColumnIds.Count;
 
-    int KeyColumnId(int ordinal);
+    public int KeyColumnId(int ordinal) => KeyColumnIds[ordinal - 1];
 }
 
-public interface IDefinedRelation
+public sealed class DefinedRelation
 {
-    string FullName { get; }
+    private readonly HashSet<int> retentionFilterColumns = [];
 
-    bool IsTemporalHistory { get; }
+    public required string FullName { get; init; }
 
-    bool HasTemporalSystemTimePeriod { get; }
+    public StringComparer Names { get; init; } = StringComparer.OrdinalIgnoreCase;
 
-    bool IsLedger { get; }
+    public bool IsTemporalHistory { get; init; }
 
-    uint LedgerCurrentTableId { get; }
+    public bool HasTemporalSystemTimePeriod { get; init; }
 
-    bool HasClusteredIndex { get; }
+    public bool IsLedger { get; init; }
 
-    IReadOnlyList<IDefinedRelationIndex> Indexes { get; }
+    public uint LedgerCurrentTableId { get; init; }
 
-    int ColumnCount { get; }
+    public bool HasClusteredIndex { get; init; }
 
-    DefinedTableColumn NthColumn(int ordinal);
+    public IReadOnlyList<DefinedRelationIndex> Indexes { get; init; } = [];
 
-    DefinedTableColumn Column(int columnId);
+    public IReadOnlyList<DefinedTableColumn> Columns { get; init; } = [];
 
-    int ColumnSystemType(int columnId);
+    public IReadOnlyDictionary<int, int> GeneratedAlwaysColumns { get; init; } = new Dictionary<int, int>();
 
-    int ColumnIdFromName(string name);
+    public int RetentionFilterColumnId { get; private set; } = -1;
 
-    int GeneratedAlwaysColumnId(int kind);
+    public IReadOnlyCollection<int> RetentionFilterColumns => retentionFilterColumns;
 
-    int RetentionFilterColumnId { get; }
+    public int ColumnCount => Columns.Count;
 
-    void RemoveRetentionFilterColumnId();
+    public DefinedTableColumn NthColumn(int ordinal) => Columns[ordinal - 1];
 
-    void SetRetentionFilterColumn(int columnId, bool value);
+    public DefinedTableColumn Column(int columnId) => Columns.First(column => column.ColumnId == columnId);
+
+    public int ColumnSystemType(int columnId) => Column(columnId).SystemType;
+
+    public int ColumnIdFromName(string name) => Columns.FirstOrDefault(column => Names.Equals(column.Name, name))?.ColumnId ?? -1;
+
+    public int GeneratedAlwaysColumnId(int kind) => GeneratedAlwaysColumns.TryGetValue(kind, out var column) ? column : -1;
+
+    public void UseRetentionFilterColumn(int columnId)
+    {
+        RetentionFilterColumnId = columnId;
+        retentionFilterColumns.Add(columnId);
+    }
+
+    public void RemoveRetentionFilterColumnId() => RetentionFilterColumnId = -1;
+
+    public void SetRetentionFilterColumn(int columnId, bool value)
+    {
+        if (value)
+        {
+            retentionFilterColumns.Add(columnId);
+        }
+        else
+        {
+            retentionFilterColumns.Remove(columnId);
+        }
+    }
 }

@@ -1,45 +1,14 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public sealed record DatabaseReference(string Name, uint DatabaseId);
+public sealed record IndexRowsetEntry(
+    int IndexId,
+    uint DataSpaceId,
+    uint? LobDataSpaceId = null,
+    bool SkippedBySlot58 = false,
+    bool SkippedBySlot78 = false,
+    bool SkippedBySlot80 = false);
 
-public interface IDataDeletionHost
-{
-    bool IsSystemDatabase(DatabaseReference database);
-}
-
-public interface IIndexRowsetEntry
-{
-    int IndexId { get; }
-
-    uint DataSpaceId { get; }
-
-    uint? LobDataSpaceId { get; }
-
-    bool SkippedBySlot58 { get; }
-
-    bool SkippedBySlot78 { get; }
-
-    bool SkippedBySlot80 { get; }
-}
-
-public interface IDestinationDataSpace
-{
-    bool FilegroupReadOnly { get; }
-
-    IPartitionDestinations? PartitionScheme { get; }
-}
-
-public interface IPartitionDestinations
-{
-    int DestinationCount { get; }
-
-    IDestinationDataSpace Destination(int ordinal);
-}
-
-public interface IDataSpaceLookup
-{
-    IDestinationDataSpace? DataSpace(uint dataSpaceId);
-}
+public sealed record DestinationDataSpace(bool FilegroupReadOnly, IReadOnlyList<DestinationDataSpace>? PartitionScheme = null);
 
 public enum ReadOnlyFilegroupKind
 {
@@ -71,17 +40,15 @@ public static class TableDefineStorageChecks
     public static void CheckDataDeletionValidity(
         TableDefineState state,
         DdlStatementBinder binder,
-        IDataDeletionHost host,
-        DatabaseReference database,
-        IDefinedRelation relation,
+        bool systemDatabase,
+        DefinedRelation relation,
         string filterColumn,
         ref bool changesFilter)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(binder);
-        ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(relation);
-        if (host.IsSystemDatabase(database))
+        if (systemDatabase)
         {
             throw binder.Raise(SystemDatabaseDataDeletion, 2);
         }
@@ -127,13 +94,13 @@ public static class TableDefineStorageChecks
     }
 
     public static ReadOnlyFilegroupKind CheckReadOnlyFilegroup(
-        IEnumerable<IIndexRowsetEntry> indexes,
-        IDataSpaceLookup lookup,
+        IEnumerable<IndexRowsetEntry> indexes,
+        IReadOnlyDictionary<uint, DestinationDataSpace> dataSpaces,
         int partitionNumber,
-        out IDestinationDataSpace? reported)
+        out DestinationDataSpace? reported)
     {
         ArgumentNullException.ThrowIfNull(indexes);
-        ArgumentNullException.ThrowIfNull(lookup);
+        ArgumentNullException.ThrowIfNull(dataSpaces);
         reported = null;
         foreach (var index in indexes)
         {
@@ -142,25 +109,24 @@ public static class TableDefineStorageChecks
                 continue;
             }
 
-            var space = lookup.DataSpace(index.DataSpaceId)
+            var space = dataSpaces.GetValueOrDefault(index.DataSpaceId)
                 ?? throw DdlStatementBinder.NotPorted("MissingIndexDataSpace");
             if (space.PartitionScheme is not { } scheme)
             {
                 reported = space;
-                return Classify(lookup, index, space, partitioned: false);
+                return Classify(dataSpaces, index, space, partitioned: false);
             }
 
             if (partitionNumber != 0)
             {
-                var chosen = scheme.Destination(partitionNumber);
+                var chosen = scheme[partitionNumber - 1];
                 reported = chosen;
-                return Classify(lookup, index, chosen, partitioned: true);
+                return Classify(dataSpaces, index, chosen, partitioned: true);
             }
 
-            for (var ordinal = 1; (uint)ordinal <= (uint)scheme.DestinationCount; ordinal++)
+            foreach (var destination in scheme)
             {
-                var destination = scheme.Destination(ordinal);
-                var kind = Classify(lookup, index, destination, partitioned: true);
+                var kind = Classify(dataSpaces, index, destination, partitioned: true);
                 if (kind != ReadOnlyFilegroupKind.None)
                 {
                     reported = destination;
@@ -173,9 +139,9 @@ public static class TableDefineStorageChecks
     }
 
     private static ReadOnlyFilegroupKind Classify(
-        IDataSpaceLookup lookup,
-        IIndexRowsetEntry index,
-        IDestinationDataSpace space,
+        IReadOnlyDictionary<uint, DestinationDataSpace> dataSpaces,
+        IndexRowsetEntry index,
+        DestinationDataSpace space,
         bool partitioned)
     {
         if (space.FilegroupReadOnly)
@@ -183,7 +149,7 @@ public static class TableDefineStorageChecks
             return partitioned ? ReadOnlyFilegroupKind.Partition : ReadOnlyFilegroupKind.Index;
         }
 
-        if ((uint)index.IndexId > 1 || index.LobDataSpaceId is not { } lobId || lookup.DataSpace(lobId) is not { } lob)
+        if ((uint)index.IndexId > 1 || index.LobDataSpaceId is not { } lobId || dataSpaces.GetValueOrDefault(lobId) is not { } lob)
         {
             return ReadOnlyFilegroupKind.None;
         }

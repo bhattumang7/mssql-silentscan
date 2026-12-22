@@ -31,8 +31,8 @@ public static class ConvertNodeFold
 
         if (expr.Children.Length == 1
             && target.Xvt != TdsTypeCode.SqlVariant
-            && environment.ContextKeepsVariantConstants
-            && expr.Children[0]!.Operator is ConstantOperator { ConstantTypeByte: TdsTypeCode.SqlVariant })
+            && expr.Children[0]!.Operator is ConstantOperator { ConstantTypeByte: TdsTypeCode.SqlVariant }
+            && environment.ContextKeepsVariantConstants)
         {
             return expr;
         }

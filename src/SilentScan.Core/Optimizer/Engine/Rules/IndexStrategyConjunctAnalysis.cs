@@ -2,15 +2,6 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
-public interface IIndexStrategyConjunctAnalyser
-{
-    IndexStrategyPredicateInfo GenerateRewritePredicates(IndexStrategyConjunct conjunct, int position, IndexStrategyPredicateInfo info);
-
-    IndexStrategyPredicateInfo AnalyzeMultipleIntervals(IndexStrategyConjunct conjunct, int columnCount, IndexStrategyPredicateInfo info);
-
-    IndexStrategyPredicateInfo AnalyzeIntervalPredicate(IndexStrategyConjunct conjunct, IndexStrategyColumnRef column, IndexStrategyPredicateInfo info);
-}
-
 public sealed class IndexStrategyConjunctSets
 {
     public ColRefSet ReferencedColumns { get; internal set; }
@@ -46,6 +37,9 @@ public static class IndexStrategyConjunctAnalysis
 {
     private const int ComparisonOperator = 0x64;
     private const int ConstantOperator = 0x62;
+    private const int LogicalOperator = 0x59;
+    private const int AndKind = 0;
+    private const int OrKind = 2;
     private const int NotEqualComparison = 5;
     private const int IsNotComparison = 0x25;
     private const int FirstRangeComparison = 1;
@@ -83,12 +77,18 @@ public static class IndexStrategyConjunctAnalysis
 
         return conjunct with
         {
-            OperatorId = 0,
+            OperatorId = LogicalOperator,
             ComparisonType = null,
+            LogicalKind = OrKind,
             Arity = 2,
             FirstOperandIsNullConstant = false,
             SecondOperandIsNullConstant = false,
-            DisjunctComparisonTypes = [FirstRangeComparison, SecondRangeComparison],
+            Values = [],
+            Operands =
+            [
+                conjunct with { ComparisonType = FirstRangeComparison },
+                conjunct with { ComparisonType = SecondRangeComparison },
+            ],
         };
     }
 
@@ -98,19 +98,15 @@ public static class IndexStrategyConjunctAnalysis
         int originalCount,
         ColRefSet seekSpecificationColumns,
         bool analyzeMultipleIntervals,
-        IIndexStrategyConjunctAnalyser analyser)
+        Func<IndexStrategyConjunct, IndexStrategyColumnRef, IndexStrategyPredicateInfo, IndexStrategyPredicateInfo> intervalPredicate)
     {
         ArgumentNullException.ThrowIfNull(conjunct);
-        ArgumentNullException.ThrowIfNull(analyser);
+        ArgumentNullException.ThrowIfNull(intervalPredicate);
 
         var info = new IndexStrategyPredicateInfo(DefaultKind, 0);
         if (position >= originalCount)
         {
             info = info with { Marks = IndexStrategyPredicateInfo.Implied };
-        }
-        else
-        {
-            info = analyser.GenerateRewritePredicates(conjunct, position, info);
         }
 
         var columns = ColRefSet.Empty;
@@ -144,12 +140,44 @@ public static class IndexStrategyConjunctAnalysis
 
         if (count > 1)
         {
-            return analyzeMultipleIntervals ? analyser.AnalyzeMultipleIntervals(conjunct, count, info) : info;
+            return analyzeMultipleIntervals ? AnalyzeMultipleIntervals(conjunct, count, info) : info;
         }
 
         return count == 1 && single is { IsComparableType: true }
-            ? analyser.AnalyzeIntervalPredicate(conjunct, single, info)
+            ? intervalPredicate(conjunct, single, info)
             : info;
+    }
+
+    public static IndexStrategyPredicateInfo AnalyzeMultipleIntervals(
+        IndexStrategyConjunct conjunct,
+        int columnCount,
+        IndexStrategyPredicateInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(conjunct);
+        ArgumentNullException.ThrowIfNull(info);
+
+        if (conjunct.OperatorId != LogicalOperator || conjunct.LogicalKind != OrKind)
+        {
+            return info;
+        }
+
+        foreach (var disjunct in conjunct.Operands)
+        {
+            if (disjunct.OperatorId == ComparisonOperator)
+            {
+                continue;
+            }
+
+            if (disjunct.OperatorId != LogicalOperator
+                || disjunct.LogicalKind != AndKind
+                || disjunct.Operands.Count > columnCount
+                || disjunct.Operands.Count > 1 && disjunct.Operands.Any(static item => item.OperatorId != ComparisonOperator))
+            {
+                return info;
+            }
+        }
+
+        return info with { Kind = DisjunctionKind };
     }
 
     public static IndexStrategyConjunctSets BuildColumnSets(IndexStrategyConjunctSetInput input)

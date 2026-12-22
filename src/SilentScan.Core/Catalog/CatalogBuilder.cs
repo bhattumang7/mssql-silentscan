@@ -1791,7 +1791,7 @@ public static partial class CatalogBuilder
 
         foreach (var name in computedExpressions.Keys)
         {
-            if (columns.Single(c => c.Name == name).Type is not null)
+            if (columns.Where(c => c.Name == name).All(c => c.Type is not null))
             {
                 continue;
             }

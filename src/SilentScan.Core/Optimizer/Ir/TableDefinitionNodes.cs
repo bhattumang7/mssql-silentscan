@@ -36,6 +36,8 @@ public sealed class ConstraintDefinitionNode(ConstraintKind kind) : TableDefinit
 
     public bool Clustered { get; init; }
 
+    public bool Nonclustered { get; init; }
+
     public bool NotNull { get; init; }
 
     public List<string>? KeyColumns { get; set; }

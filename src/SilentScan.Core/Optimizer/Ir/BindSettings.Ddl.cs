@@ -8,6 +8,8 @@ public sealed partial class BindSettings
 
     public bool IndexElevationConfigured { get; init; }
 
+    public bool? LedgerDatabase { get; init; }
+
     public bool LargeIndexKeys => EngineMajorVersion >= FirstMajorWithLargeIndexKeys
         && !GlobalTraceFlags.Contains(SmallIndexKeyTraceFlag);
 }

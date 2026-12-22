@@ -17,7 +17,7 @@ public sealed class ComparisonFoldTests
         public override byte Kind => 0x30;
     }
 
-    private sealed class Environment : IComparisonFoldEnvironment
+    private sealed class Environment
     {
         private readonly Dictionary<ValueReference, ColRefId> _columns = new(ReferenceEqualityComparer.Instance);
 
@@ -36,6 +36,16 @@ public sealed class ComparisonFoldTests
         public ColRefSet SeenNotNull { get; private set; }
 
         public BoundExpression? Scalar { get; private set; }
+
+        public ComparisonFoldSteps Steps => new(
+            ColumnOf,
+            NeedsConversion,
+            IsSafeConversion,
+            ConvertsWithoutPrecisionLoss,
+            ConvertConstant,
+            IsNullable,
+            IsListedColumn,
+            FoldScalar);
 
         public void Map(ValueReference reference, ColRefId column) => _columns[reference] = column;
 
@@ -110,7 +120,7 @@ public sealed class ComparisonFoldTests
     {
         var environment = new Environment();
 
-        AssertTruth(expected, ComparisonFold.Fold(SameColumn(environment, kind), Inputs(true), environment));
+        AssertTruth(expected, ComparisonFold.Fold(SameColumn(environment, kind), Inputs(true), environment.Context, environment.Steps));
     }
 
     [Theory]
@@ -123,7 +133,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment();
         var expression = SameColumn(environment, kind);
 
-        var folded = ComparisonFold.Fold(expression, Inputs(false), environment);
+        var folded = ComparisonFold.Fold(expression, Inputs(false), environment.Context, environment.Steps);
 
         if (expected is { } truth)
         {
@@ -141,7 +151,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment();
         var expression = SameColumn(environment, 8);
 
-        ComparisonFold.Fold(expression, Inputs(true), environment);
+        ComparisonFold.Fold(expression, Inputs(true), environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
     }
@@ -152,7 +162,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment { Context = new() };
         var expression = SameColumn(environment, 2);
 
-        ComparisonFold.Fold(expression, Inputs(true), environment);
+        ComparisonFold.Fold(expression, Inputs(true), environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
     }
@@ -170,7 +180,7 @@ public sealed class ComparisonFoldTests
         var nothing = Constant(true);
 
         var folded = ComparisonFold.Fold(
-            nullFirst ? Compare(kind, nothing, column) : Compare(kind, column, nothing), Inputs(true), environment);
+            nullFirst ? Compare(kind, nothing, column) : Compare(kind, column, nothing), Inputs(true), environment.Context, environment.Steps);
 
         AssertTruth(expected, folded);
     }
@@ -181,7 +191,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment();
         var expression = Compare(0x42, Identifier(environment), Constant(true));
 
-        ComparisonFold.Fold(expression, Inputs(false), environment);
+        ComparisonFold.Fold(expression, Inputs(false), environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
     }
@@ -192,7 +202,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment();
         var expression = Compare(0x42, Constant(true), Constant(true));
 
-        ComparisonFold.Fold(expression, FoldInputs.None, environment);
+        ComparisonFold.Fold(expression, FoldInputs.None, environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
     }
@@ -202,7 +212,7 @@ public sealed class ComparisonFoldTests
     {
         var environment = new Environment();
 
-        AssertTruth(true, ComparisonFold.Fold(Compare(0x25, Constant(true), Constant()), FoldInputs.None, environment));
+        AssertTruth(true, ComparisonFold.Fold(Compare(0x25, Constant(true), Constant()), FoldInputs.None, environment.Context, environment.Steps));
     }
 
     [Theory]
@@ -216,7 +226,7 @@ public sealed class ComparisonFoldTests
         var constant = Constant(type: BigIntType);
         var expression = Compare(2, column, constant);
 
-        var folded = ComparisonFold.Fold(expression, Inputs(true), environment);
+        var folded = ComparisonFold.Fold(expression, Inputs(true), environment.Context, environment.Steps);
 
         if (!converts)
         {
@@ -236,7 +246,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment { Context = new() { RecompileBit = true, CompatibilityLevel = 160 } };
         var column = Identifier(environment);
 
-        var folded = ComparisonFold.Fold(Compare(1, Constant(type: BigIntType), column), Inputs(true), environment);
+        var folded = ComparisonFold.Fold(Compare(1, Constant(type: BigIntType), column), Inputs(true), environment.Context, environment.Steps);
 
         Assert.Equal(IntType, folded.Children[0]!.Operator.Type);
         Assert.Same(column, folded.Children[1]);
@@ -257,7 +267,7 @@ public sealed class ComparisonFoldTests
         };
         var expression = Compare(2, Identifier(environment), Constant(type: BigIntType));
 
-        ComparisonFold.Fold(expression, Inputs(true), environment);
+        ComparisonFold.Fold(expression, Inputs(true), environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
     }
@@ -288,7 +298,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment { Context = context };
         var expression = Compare(0x42, Constant(true), Identifier(environment));
 
-        var folded = ComparisonFold.Fold(expression, Inputs(true), environment);
+        var folded = ComparisonFold.Fold(expression, Inputs(true), environment.Context, environment.Steps);
 
         if (folds)
         {
@@ -307,7 +317,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment { Context = FirstGate(), Nullable = true };
         var expression = Compare(0x25, Identifier(environment), Constant(true));
 
-        ComparisonFold.Fold(expression, Inputs(false), environment);
+        ComparisonFold.Fold(expression, Inputs(false), environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
         Assert.False(environment.SeenNotNull.Contains(Column));
@@ -322,7 +332,7 @@ public sealed class ComparisonFoldTests
         var call = new BoundExpression(new BoundIntrinsic(Arena, new BuiltinRuleEntry("call", intrinsic, 2, 2, 0, 0)));
         var expression = Compare(0x25, Constant(true), call);
 
-        var folded = ComparisonFold.Fold(expression, FoldInputs.None, environment);
+        var folded = ComparisonFold.Fold(expression, FoldInputs.None, environment.Context, environment.Steps);
 
         if (folds)
         {
@@ -348,7 +358,7 @@ public sealed class ComparisonFoldTests
         };
         var expression = Compare(kind, Identifier(environment, new Listed()), Constant(true));
 
-        var folded = ComparisonFold.Fold(expression, FoldInputs.None, environment);
+        var folded = ComparisonFold.Fold(expression, FoldInputs.None, environment.Context, environment.Steps);
 
         if (expected is { } truth)
         {
@@ -368,7 +378,7 @@ public sealed class ComparisonFoldTests
         var environment = new Environment { Context = new() { ByteAd = byteAd, HasColumnList = list } };
         var expression = Compare(0x42, Identifier(environment, new Listed()), Constant(true));
 
-        ComparisonFold.Fold(expression, FoldInputs.None, environment);
+        ComparisonFold.Fold(expression, FoldInputs.None, environment.Context, environment.Steps);
 
         Assert.Same(expression, environment.Scalar);
     }

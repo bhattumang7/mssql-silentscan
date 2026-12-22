@@ -89,6 +89,7 @@ public static class CascadesEngine
         var forceOrder = HasJoinHint(effectiveHints, OptimizerHintKind.ForceOrder);
         var forceOrderGroup = HasJoinHint(effectiveHints, OptimizerHintKind.OrderGroup);
         var forceHashGroup = HasJoinHint(effectiveHints, OptimizerHintKind.HashGroup);
+        var noPerformanceSpool = HasJoinHint(effectiveHints, OptimizerHintKind.NoPerformanceSpool);
         var disableRowGoal = StatementHints.UsesHint(hintList, "DISABLE_OPTIMIZER_ROWGOAL")
             || StatementHints.QueryTraceOnFlags(hintList).Contains(4138);
         var preferParallel = StatementHints.UsesHint(hintList, "ENABLE_PARALLEL_PLAN_PREFERENCE")
@@ -109,7 +110,7 @@ public static class CascadesEngine
                 EngineStages.TrivialPlan,
                 new SearchSettings(ceOptions, trivialCtx),
                 activeRegistry,
-                new SearchSwitches(false, false, false, false, false, false, disableRowGoal, forceOrderGroup, forceHashGroup));
+                new SearchSwitches(false, false, false, false, false, false, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool));
             if (trivialPlan is not null && trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism)
             {
                 return new OptimizationResult(trivialPlan.Node, OptimizationStage.TrivialPlan, false);
@@ -154,7 +155,7 @@ public static class CascadesEngine
                     EngineStages.Search0,
                     new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
                     activeRegistry,
-                    new SearchSwitches(false, false, false, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                    new SearchSwitches(false, false, false, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
                 OptimizationStage.Search0);
             control.CompleteStage(bestPlan?.Node.Cost.SubtreeCost);
             if (control.StopSearch(EngineStages.Search0))
@@ -175,7 +176,7 @@ public static class CascadesEngine
                     EngineStages.Search1,
                     new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
                     activeRegistry,
-                    new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                    new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
                 OptimizationStage.Search1Serial);
 
             if (ParallelWorthwhile())
@@ -188,7 +189,7 @@ public static class CascadesEngine
                         EngineStages.Search1,
                         new SearchSettings(ceOptions, costContext),
                         activeRegistry,
-                        new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                        new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
                     OptimizationStage.Search1Parallel);
             }
 
@@ -214,7 +215,7 @@ public static class CascadesEngine
                 EngineStages.Search2,
                 new SearchSettings(ceOptions, search2Parallel ? costContext : costContext with { EffectiveDop = 1 }),
                 activeRegistry,
-                new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup)),
+                new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
             OptimizationStage.Search2);
 
         return Finish();
@@ -317,7 +318,7 @@ public static class CascadesEngine
         SearchSwitches switches)
     {
         var (ceOptions, costContext) = settings;
-        var (allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup) = switches;
+        var (allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool) = switches;
 
         var active = new HashSet<(int GroupId, RequiredProperties Required, EngineStages Stage)>();
         var taskBudget = 0;
@@ -363,7 +364,7 @@ public static class CascadesEngine
                         stage,
                         new SearchSettings(ceOptions, costContext),
                         required,
-                        new SearchSwitches(allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup),
+                        new SearchSwitches(allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
                         (childId, childReq) => OptimizeGroup(childId, childReq, bestCost));
 
                     foreach (var rule in registry.GetMatchingRules(expr, EngineRuleKind.Implementation, stage, ruleCtx))

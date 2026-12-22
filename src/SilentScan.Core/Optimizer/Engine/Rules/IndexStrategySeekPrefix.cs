@@ -13,6 +13,7 @@ public sealed record IndexStrategySeekPrefixInput(
     IndexStrategyConjunctSets Sets,
     IReadOnlyList<IndexStrategyPredicateInfo> Predicates,
     IReadOnlyList<int>? SelectivityOrder,
+    IReadOnlyList<IndexStrategyConjunct> Conjuncts,
     IndexStrategyIndexBuildCallees Callees);
 
 public sealed class IndexStrategySeekPrefixResult
@@ -35,13 +36,14 @@ public sealed class IndexStrategySeekPrefixResult
 
     public ColRefId? FirstColumn { get; internal set; }
 
-    public object? CompareOperand { get; internal set; }
+    public ColRefId? CompareOperand { get; internal set; }
 }
 
 public static class IndexStrategySeekPrefix
 {
     private const int EqualityKind = 2;
     private const int MultipleSeekKind = 5;
+    private const int ColumnReferenceOperator = 0x63;
     private const uint ForcedSeekProductLimit = 0x40;
     private const ulong ForceScanFlag = 1UL << 28;
     private const ulong ForceSeekFlag = 1UL << 26;
@@ -108,7 +110,7 @@ public static class IndexStrategySeekPrefix
         return result;
     }
 
-    private static uint ToUnsignedSaturating(double value)
+    internal static uint ToUnsignedSaturating(double value)
     {
         if (value >= 4294967295.0)
         {
@@ -235,10 +237,20 @@ public static class IndexStrategySeekPrefix
                 continue;
             }
 
-            if (column.Value == markedColumn && input.Callees.SimpleCompareOperand(conjunct) is { } operand)
+            if (column.Value == markedColumn && CompareColumn(input, conjunct) is { } operand)
             {
                 result.CompareOperand = operand;
             }
         }
+    }
+
+    private static ColRefId? CompareColumn(IndexStrategySeekPrefixInput input, int conjunct)
+    {
+        var other = IndexStrategySimpleCompare.Match(
+            input.Conjuncts[conjunct],
+            input.Table,
+            input.Callees.ConvertedColumns,
+            IndexStrategyCompareMode.Seek)?.Other;
+        return other is { OperatorId: ColumnReferenceOperator, Column: { } column } ? column.Column : null;
     }
 }

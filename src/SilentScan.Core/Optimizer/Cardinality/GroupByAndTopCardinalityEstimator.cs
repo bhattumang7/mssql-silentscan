@@ -95,7 +95,7 @@ public static class GroupByAndTopCardinalityEstimator
 
     public static double CardGuessedDistinctCount(double rows, int columnCount)
     {
-        if (rows <= 1.0 || columnCount <= 0)
+        if (rows <= 1.0)
         {
             return Math.Max(0.0, rows);
         }
@@ -248,7 +248,7 @@ public static class GroupByAndTopCardinalityEstimator
             }
 
             var scaled = munged is { } mungedDistinct
-                ? Math.Clamp(mungedDistinct, Math.Min(1.0, safeFiltered), safeFiltered)
+                ? Math.Min(CardUtilSql12.CardDistinctFromHistogram(safeFiltered, mungedDistinct), safeFiltered)
                 : safeFiltered < safeBase
                     ? ScaleDistinctCountForFilter(safeBase, baseDistinct, safeFiltered, options.Estimator)
                     : Math.Min(baseDistinct, safeFiltered);
@@ -328,7 +328,7 @@ public static class GroupByAndTopCardinalityEstimator
                 ? CardDistinctMunged(stat, table, col, safeFiltered / safeBase)
                 : null;
             var scaledCol = mungedDistinct is { } munged
-                ? Math.Clamp(munged, Math.Min(1.0, safeFiltered), safeFiltered)
+                ? Math.Min(CardUtilSql12.CardDistinctFromHistogram(safeFiltered, munged), safeFiltered)
                 : safeFiltered < safeBase
                     ? ScaleDistinctCountForFilter(safeBase, baseColDistinct, safeFiltered, options.Estimator)
                     : Math.Min(baseColDistinct, safeFiltered);

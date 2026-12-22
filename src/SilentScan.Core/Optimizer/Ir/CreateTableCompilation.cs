@@ -2,7 +2,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
-public sealed class CreateTableCompilation(DdlStatementBinder binder, StringComparer names)
+public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettings settings, StringComparer names)
 {
     private const char TemporaryPrefix = '#';
 
@@ -20,8 +20,74 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, StringComp
             throw DdlStatementBinder.NotPorted("DatabaseQualifiedTableName");
         }
 
-        new ConstraintNormalization(binder, names, tableName).Normalize(definition);
-        throw DdlStatementBinder.NotPorted("ColumnCompilation");
+        var state = TableDefineState.Create(
+            TableOperations.None,
+            skipsNormalization: false,
+            argument4: false,
+            new TableStatementBits(0, 0),
+            serverConfigurationValue: 0,
+            () => new ConstraintNormalization(binder, names, tableName).Normalize(definition));
+        state.TableName = tableName;
+        var errors = new TableDefineErrors(binder, _ => throw DdlStatementBinder.NotPorted("AlterErrorDelay"), state);
+        new TableDefineColumnCompilation(binder, settings, names, state, errors).Compile(
+            statement.Definition.ColumnDefinitions,
+            statement.TextImageOn is not null);
+        CompileConstraints(state, errors, definition);
+        TableDefineHekatonColumnCheck.Check(
+            state,
+            binder,
+            null,
+            new HekatonRowLayout(() => throw DdlStatementBinder.NotPorted("HekatonRowSize")),
+            new HekatonColumnInput([], null, null, null));
+        throw DdlStatementBinder.NotPorted("TableCreationExecution");
+    }
+
+    private void CompileConstraints(TableDefineState state, TableDefineErrors errors, List<TableDefinitionNode> definition)
+    {
+        var constraints = definition.OfType<ConstraintDefinitionNode>().Select(Pending).OfType<PendingConstraint>().ToList();
+        var host = new CreateTableConstraintHost(binder);
+        new TableDefineConstraintCompilation(state, errors, binder, host).Compile(
+            constraints,
+            existing: null,
+            hasRowLayout: false,
+            _ => throw DdlStatementBinder.NotPorted("HekatonKeyColumnName"));
+    }
+
+    private static PendingConstraint? Pending(ConstraintDefinitionNode node)
+    {
+        var kind = node.Kind switch
+        {
+            ConstraintKind.PrimaryKey => 1,
+            ConstraintKind.Unique => 2,
+            ConstraintKind.ForeignKey => 3,
+            ConstraintKind.Check => 4,
+            ConstraintKind.Default => 5,
+            ConstraintKind.Index => 9,
+            _ => 0,
+        };
+        if (kind == 0)
+        {
+            return null;
+        }
+
+        var keyed = node.Kind is ConstraintKind.PrimaryKey or ConstraintKind.Unique or ConstraintKind.Index;
+        var flags = node.Clustered ? PendingConstraintOptions.Clustered : PendingConstraintOptions.None;
+        if (node.Nonclustered)
+        {
+            flags |= PendingConstraintOptions.Nonclustered;
+        }
+
+        return new PendingConstraint(kind)
+        {
+            Flags = flags,
+            Name = node.Kind == ConstraintKind.Index ? node.IndexName : node.Name,
+            Index = keyed
+                ? new ConstraintIndexShape(
+                    (node.KeyColumns ?? []).Select(key => new ConstraintKeyColumn(key, 0)).ToList(),
+                    node.Kind != ConstraintKind.Index,
+                    Filtered: false)
+                : null,
+        };
     }
 
     private static void CheckStatementShape(CreateTableStatement statement)
@@ -33,7 +99,10 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, StringComp
             || statement.AsNode
             || statement.AsEdge
             || statement.Definition.SystemTimePeriod is not null
-            || statement.SchemaObjectName.ServerIdentifier is not null)
+            || statement.SchemaObjectName.ServerIdentifier is not null
+            || statement.FileStreamOn is not null
+            || statement.FederationScheme is not null
+            || statement.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 })
         {
             throw DdlStatementBinder.NotPorted("TableOptionParse");
         }
@@ -184,6 +253,7 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, StringComp
             Name = name,
             ColumnLevel = columnLevel,
             Clustered = unique.Clustered == true || unique.IndexType?.IndexTypeKind == IndexTypeKind.Clustered,
+            Nonclustered = unique.Clustered == false || unique.IndexType?.IndexTypeKind == IndexTypeKind.NonClustered,
             KeyColumns = keys,
         };
     }

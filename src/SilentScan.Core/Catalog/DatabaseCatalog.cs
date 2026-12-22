@@ -675,6 +675,8 @@ public sealed class DatabaseCatalog
 
     public bool IsLedgerEnabled { get; set; }
 
+    public bool? IsLedgerOn { get; set; }
+
     public bool? IsLocalCursorDefault { get; set; }
 
     public bool? IsReadCommittedSnapshotOn { get; set; }

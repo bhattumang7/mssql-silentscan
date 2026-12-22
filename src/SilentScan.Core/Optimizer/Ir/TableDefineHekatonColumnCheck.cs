@@ -4,19 +4,31 @@ public sealed record HekatonNewColumn(string Name, bool RejectedWithClusteredKey
 
 public sealed record CompiledConstraintName(string Name);
 
-public interface IHekatonRowLayout
+public sealed class HekatonRowLayout(Func<int> minimumPossibleSize)
 {
-    bool HasRowIdColumn { get; set; }
+    private readonly List<string> keyColumnNames = [];
 
-    void AddRowIdColumn();
+    private readonly List<DefinedTableColumn> existingColumns = [];
 
-    void AddKeyColumnName(string name);
+    private readonly List<HekatonNewColumn> checkedColumns = [];
 
-    void AddExistingColumn(DefinedTableColumn column);
+    public bool HasRowIdColumn { get; private set; }
 
-    void CheckColumn(HekatonNewColumn column);
+    public IReadOnlyList<string> KeyColumnNames => keyColumnNames;
 
-    int MinimumPossibleSize();
+    public IReadOnlyList<DefinedTableColumn> ExistingColumns => existingColumns;
+
+    public IReadOnlyList<HekatonNewColumn> CheckedColumns => checkedColumns;
+
+    public void AddRowIdColumn() => HasRowIdColumn = true;
+
+    public void AddKeyColumnName(string name) => keyColumnNames.Add(name);
+
+    public void AddExistingColumn(DefinedTableColumn column) => existingColumns.Add(column);
+
+    public void CheckColumn(HekatonNewColumn column) => checkedColumns.Add(column);
+
+    public int MinimumPossibleSize() => minimumPossibleSize();
 }
 
 public sealed record HekatonColumnInput(
@@ -44,8 +56,8 @@ public static class TableDefineHekatonColumnCheck
     public static void Check(
         TableDefineState state,
         DdlStatementBinder binder,
-        IDefinedRelation? existing,
-        IHekatonRowLayout layout,
+        DefinedRelation? existing,
+        HekatonRowLayout layout,
         HekatonColumnInput input)
     {
         ArgumentNullException.ThrowIfNull(state);
@@ -60,7 +72,6 @@ public static class TableDefineHekatonColumnCheck
         if ((state.Facts & TableDefinitionFacts.ClusteredKey) != 0)
         {
             layout.AddRowIdColumn();
-            layout.HasRowIdColumn = true;
         }
 
         if (state.IsAlter)
@@ -101,7 +112,7 @@ public static class TableDefineHekatonColumnCheck
         }
     }
 
-    private static void AddExisting(IDefinedRelation relation, IHekatonRowLayout layout, int? alteredColumnId)
+    private static void AddExisting(DefinedRelation relation, HekatonRowLayout layout, int? alteredColumnId)
     {
         foreach (var index in relation.Indexes)
         {

@@ -105,6 +105,7 @@ public sealed partial class BindSettings
         CompatibilityLevel = catalog?.CompatibilityLevel ?? (catalog?.EngineMajorVersion * 10) ?? DefaultCompatibilityLevel,
         EngineMajorVersion = catalog?.EngineMajorVersion ?? DefaultEngineMajorVersion,
         GlobalTraceFlags = [.. catalog?.EnabledGlobalTraceFlags ?? Enumerable.Empty<int>()],
+        LedgerDatabase = catalog?.IsLedgerOn ?? (catalog is { IsLedgerEnabled: true } ? true : null),
     };
 
     private static NotSupportedException Unsupported(string name) => new($"The setting {name} has no known value.");
