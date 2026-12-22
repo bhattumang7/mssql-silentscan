@@ -23,6 +23,11 @@ public sealed partial class SelectBinder
                 BindColumn(identifier, result);
                 break;
             case ColumnLookupStatus.Missing:
+                if (parts.Count > 1 && scope.LookupColumn(ColumnAttributes.None, new ColumnQualifier(0, 0, null, 0, 0, 0, 0), parts[^2], new LookupResult()) != ColumnLookupStatus.Missing)
+                {
+                    throw new NotSupportedException("multi-part name that may read as a member of a column");
+                }
+
                 Fail(InvalidColumn, identifier.LineNumber, parts[^1]);
                 break;
             case ColumnLookupStatus.Ambiguous:
@@ -33,13 +38,13 @@ public sealed partial class SelectBinder
         }
     }
 
-    private static void BindColumn(IdentifierOperator identifier, LookupResult result)
+    private void BindColumn(IdentifierOperator identifier, LookupResult result)
     {
         switch (result.RequireColumn())
         {
             case TableColumnValueReference column:
                 identifier.Value = column;
-                identifier.SetType(column.Type);
+                identifier.SetType(session.Settings.AnsiPaddingOn ? TrimFlagRules.SetNoTrimOn(column.Type) : column.Type);
                 identifier.Coercibility = ImplicitLabel;
                 break;
             case ComputedValueReference { Element.Children: [{ } source, ..] } computed:

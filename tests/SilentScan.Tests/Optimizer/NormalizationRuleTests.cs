@@ -87,8 +87,13 @@ public sealed class NormalizationRuleTests
         var (project, _) = Bound("SELECT a.id FROM dbo.a WHERE a.x < a.y AND (a.x = a.id AND a.y = a.id);");
         var predicate = project.Children[0]!.Children[1]!;
         var terms = Conjuncts(predicate);
-        Assert.Equal(2, terms.Count);
+        Assert.Equal(3, terms.Count);
         Assert.Same(predicate.Children[1], terms[1]);
+        var nested = new BoundExpression(
+            new BoundLogical(new object(), BoundLogical.AndKind),
+            new BoundExpression(new BoundLogical(new object(), BoundLogical.AndKind), terms[0], terms[1]),
+            terms[2]);
+        Assert.Equal(2, Conjuncts(nested).Count);
         var disjunction = new BoundExpression(new BoundLogical(new object(), BoundLogical.OrKind), terms[0], terms[1]);
         Assert.Same(disjunction, Assert.Single(Conjuncts(disjunction)));
         Assert.Empty(Conjuncts(Constant(TdsTypeCode.Bit, false, 1)));

@@ -22,6 +22,11 @@ public sealed partial class SelectBinder
             throw new NotSupportedException("binding after a missing table");
         }
 
+        if (table.IsMemoryOptimized)
+        {
+            throw new NotSupportedException("expression checks for memory-optimized tables");
+        }
+
         operation.Table = table;
         if (table.TypeCode == TableObjectKinds.View)
         {

@@ -1,18 +1,29 @@
-using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
-using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Ir.Operators;
+using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.Rules;
+using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
+using System.Globalization;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
 
-public sealed class QueryTreeBuilder(BindSession session, object arena)
+public sealed class QueryTreeBuilder(BindSession session, object arena, IReadOnlyDictionary<string, SqlType>? variables = null)
 {
     private const byte CoercibleLabel = 1;
 
     private const byte UntypedCode = 0x1f;
 
     private const byte NullTag = 0xff;
+
+    private const byte ImplicitLabel = 2;
+
+    private const int NegateOperation = 5;
+
+    private const int BitwiseNotOperation = 10;
+
+    private const string CurrentTimestampName = "CURRENTTIMESTAMP";
 
     public BoundExpression Build(SelectStatement statement)
     {
@@ -215,6 +226,10 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
             Condition(binary.SecondExpression)),
         BooleanNotExpression negation => new BoundExpression(new BoundLogical(arena, BoundLogical.NotKind), Condition(negation.Expression)),
         BooleanParenthesisExpression parenthesis => Condition(parenthesis.Expression),
+        BooleanIsNullExpression test => NullTest(Scalar(test.Expression), test.IsNot),
+        BooleanTernaryExpression between => Between(between),
+        InPredicate { Subquery: null } list => InList(list),
+        LikePredicate like => Like(like),
         _ => throw new NotSupportedException(condition.GetType().Name),
     };
 
@@ -231,6 +246,11 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
 
     internal BoundExpression Scalar(ScalarExpression expression)
     {
+        if (expression is PrimaryExpression { Collation: not null })
+        {
+            throw new NotSupportedException("COLLATE clause");
+        }
+
         switch (expression)
         {
             case ParenthesisExpression parenthesis:
@@ -240,11 +260,225 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
                 return new BoundExpression(new IdentifierOperator(arena, BoundOperator.EmptyType, Line(expression), new MultiPartValueReference(parts[^1], 0, parts)));
             case IntegerLiteral or NumericLiteral or StringLiteral or NullLiteral:
                 return Literal((Literal)expression);
-            case FunctionCall { CallTarget: null, OverClause: null } call when AggregateKinds.Of(call.FunctionName.Value.ToUpperInvariant()) is { } kind:
-                return Aggregate(call, kind);
+            case VariableReference variable:
+                return Variable(variable);
+            case UnaryExpression unary:
+                return Unary(unary);
+            case BinaryExpression binary:
+                return UnarySignPrecedence.Apply(binary) is BinaryExpression shaped ? Arithmetic(shaped) : Scalar(UnarySignPrecedence.Apply(binary));
+            case SearchedCaseExpression searched:
+                return Case(
+                    DominantOperator.Case,
+                    [.. searched.WhenClauses.Select(branch => Condition(branch.WhenExpression))],
+                    [.. searched.WhenClauses.Select(branch => Scalar(branch.ThenExpression)), Otherwise(searched.ElseExpression)]);
+            case SimpleCaseExpression simple:
+                return Case(
+                    DominantOperator.Case,
+                    [.. simple.WhenClauses.Select(branch => Equal(simple.InputExpression, branch.WhenExpression))],
+                    [.. simple.WhenClauses.Select(branch => Scalar(branch.ThenExpression)), Otherwise(simple.ElseExpression)]);
+            case CoalesceExpression coalesce:
+                return Case(
+                    DominantOperator.Coalesce,
+                    [.. coalesce.Expressions.SkipLast(1).Select(argument => NullTest(Scalar(argument), true))],
+                    [.. coalesce.Expressions.Select(Scalar)]);
+            case NullIfExpression nullIf:
+                return Case(DominantOperator.NullIf, [Equal(nullIf.FirstExpression, nullIf.SecondExpression)], [UntypedNull(), Scalar(nullIf.FirstExpression)]);
+            case IIfCall choice:
+                return Case(DominantOperator.Case, [Condition(choice.Predicate)], [Scalar(choice.ThenExpression), Scalar(choice.ElseExpression)]);
+            case CastCall { Collation: null } cast:
+                return Conversion(cast.DataType, cast.Parameter, null);
+            case ConvertCall { Collation: null } convert:
+                return Conversion(convert.DataType, convert.Parameter, convert.Style);
+            case LeftFunctionCall { Collation: null } left:
+                return Builtin("LEFT", [.. left.Parameters]);
+            case RightFunctionCall { Collation: null } right:
+                return Builtin("RIGHT", [.. right.Parameters]);
+            case FunctionCall { CallTarget: null, OverClause: null, Collation: null } call:
+                var name = call.FunctionName.Value.ToUpperInvariant();
+                if (AggregateKinds.Of(name) is { } kind)
+                {
+                    return Aggregate(call, kind);
+                }
+
+                if (call.UniqueRowFilter != UniqueRowFilter.NotSpecified || call.WithinGroupClause is not null)
+                {
+                    throw new NotSupportedException($"modifiers of function {name}");
+                }
+
+                return name == "CHOOSE" && call.Parameters.Count >= 2 ? Choose(call.Parameters) : Builtin(name, [.. call.Parameters]);
             default:
                 throw new NotSupportedException(expression.GetType().Name);
         }
+    }
+
+    private BoundExpression Choose(IList<ScalarExpression> arguments) =>
+        Case(
+            DominantOperator.Choose,
+            [.. Enumerable.Range(1, arguments.Count - 1).Select(position =>
+                Compare(OperatorTypeCallbacks.EqualKind, Scalar(arguments[0]), BuiltinArguments.IntConstant(arena, position)))],
+            [.. arguments.Skip(1).Select(Scalar), UntypedNull()]);
+
+    private TypeInfo Padded(TypeInfo type) => session.Settings.AnsiPaddingOn ? TrimFlagRules.SetNoTrimOn(type) : type;
+
+    private BoundExpression Variable(VariableReference variable)
+    {
+        if (variables is null || !variables.TryGetValue(variable.Name, out var declared))
+        {
+            throw new NotSupportedException($"variable {variable.Name} without a known declaration");
+        }
+
+        var collation = declared.Collation?.Name ?? session.Collations.DatabaseCollationName;
+        if (declared.IsStringFamily && !CollationWords.TryGet(collation, out _))
+        {
+            throw new NotSupportedException($"collation word of {collation}");
+        }
+
+        var type = Padded(SqlTypeInfo.ToOperandType(declared, collation, true) ?? throw new NotSupportedException($"operand of category {declared.Category}"));
+        var value = new VariableValueReference(variable.Name, type.CollationWord) { DeclaredType = type };
+        return new BoundExpression(new IdentifierOperator(arena, type, Line(variable), value) { Coercibility = CoercibleLabel });
+    }
+
+    private BoundExpression Unary(UnaryExpression unary)
+    {
+        var operand = Scalar(unary.Expression);
+        if (unary.UnaryExpressionType == UnaryExpressionType.Positive)
+        {
+            throw new NotSupportedException("unary plus");
+        }
+
+        if (unary.UnaryExpressionType == UnaryExpressionType.BitwiseNot)
+        {
+            return ArithmeticGeneration.Build(arena, BitwiseNotOperation, 0, operand, null, 0, session);
+        }
+
+        if (operand.Operator is BoundConstant { Type.Xvt: TdsTypeCode.SqlDecimal or TdsTypeCode.Numeric or TdsTypeCode.SqlInt or TdsTypeCode.SqlFloat or TdsTypeCode.Money } constant)
+        {
+            constant.Negate();
+            return operand;
+        }
+
+        return ArithmeticGeneration.Build(arena, NegateOperation, 0, operand, null, 0, session);
+    }
+
+    private BoundExpression Arithmetic(BinaryExpression binary)
+    {
+        var operation = binary.BinaryExpressionType switch
+        {
+            BinaryExpressionType.Add => 0,
+            BinaryExpressionType.Subtract => 1,
+            BinaryExpressionType.Multiply => 2,
+            BinaryExpressionType.Divide => 3,
+            BinaryExpressionType.Modulo => 4,
+            BinaryExpressionType.BitwiseAnd => 7,
+            BinaryExpressionType.BitwiseOr => 8,
+            BinaryExpressionType.BitwiseXor => 9,
+            _ => throw new NotSupportedException($"operator {binary.BinaryExpressionType}"),
+        };
+        return new BoundExpression(
+            new ArithmeticOperator(arena, operation, BoundOperator.EmptyType, Line(binary)),
+            Scalar(binary.FirstExpression),
+            Scalar(binary.SecondExpression));
+    }
+
+    private BoundExpression Conversion(DataTypeReference target, ScalarExpression operand, ScalarExpression? style)
+    {
+        if (target is XmlDataTypeReference { XmlSchemaCollection: not null })
+        {
+            throw new NotSupportedException("conversion to typed xml");
+        }
+
+        var error = DeclaredTypeCheck.Check(target, session.Catalog.Scanned?.TypeAliases ?? new Dictionary<string, SqlType>(StringComparer.OrdinalIgnoreCase));
+        if (error != 0)
+        {
+            session.Report(new EngineError(error, null, error == DeclaredTypeCheck.NotASystemType ? 2 : 1));
+            return UntypedNull();
+        }
+
+        var declared = SqlTypeReferenceResolver.Resolve(target, columnCollation: null, session.Catalog.Scanned?.TypeAliases, unsizedStringOrBinaryDefaultLength: 30)
+            ?? throw new NotSupportedException("conversion target type");
+        if (declared.Category == SqlTypeCategory.Vector)
+        {
+            throw new NotSupportedException("conversion to vector");
+        }
+
+        var collation = declared.Collation?.Name ?? session.Collations.DatabaseCollationName;
+        var type = SqlTypeInfo.ToOperandType(declared, collation, true) ?? throw new NotSupportedException($"conversion target of category {declared.Category}");
+        var number = style switch
+        {
+            null => 0,
+            IntegerLiteral literal => int.Parse(literal.Value, CultureInfo.InvariantCulture),
+            _ => throw new NotSupportedException("conversion style expression"),
+        };
+        return new BoundExpression(new BoundConvert(arena, type, 0, number, Line(operand)), Scalar(operand));
+    }
+
+    private BoundExpression Builtin(string name, IList<ScalarExpression> arguments)
+    {
+        if (name == CurrentTimestampName)
+        {
+            name = "GETDATE";
+        }
+
+        var entry = BuiltinRuleTable.Find(name, arguments.Count) ?? throw new NotSupportedException($"function {name}");
+        if (DatePartKeywords.DatePartOfShorthand(entry.Id) is { } part)
+        {
+            var datePart = BuiltinRuleTable.Find("datepart", 2) ?? throw new NotSupportedException("function DATEPART");
+            return new BoundExpression(new BoundIntrinsic(arena, datePart), BuiltinArguments.IntConstant(arena, part), Scalar(arguments[0]));
+        }
+
+        BoundExpression[] written = [.. arguments.Select((argument, index) => index == 0 && DatePartKeywords.TakesKeyword(entry.Id) ? Keyword(argument) : Scalar(argument))];
+        return new BoundExpression(new BoundIntrinsic(arena, entry), BuiltinArguments.Complete(arena, entry, written, session.Settings.OmittedLogBaseAndRoundFunctionGetValues));
+    }
+
+    private BoundExpression Keyword(ScalarExpression argument) =>
+        argument.FirstTokenIndex == argument.LastTokenIndex
+        && DatePartKeywords.ValueOf(argument.ScriptTokenStream[argument.FirstTokenIndex].Text) is { } value
+            ? BuiltinArguments.IntConstant(arena, value)
+            : throw new NotSupportedException("error 155: the argument is not a date part name");
+
+    private BoundExpression Case(DominantOperator current, BoundExpression[] conditions, BoundExpression[] results) =>
+        new(new BoundCase(arena, current, conditions.Length), [.. conditions, .. results]);
+
+    private BoundExpression Otherwise(ScalarExpression? expression) => expression is null ? UntypedNull() : Scalar(expression);
+
+    private BoundExpression UntypedNull() =>
+        new(new BoundConstant(arena, TypeInfoConstruction.Init(UntypedCode), new RuleConstant(false, true, 0, NullTag), CoercibleLabel));
+
+    private BoundExpression Compare(int kind, BoundExpression left, BoundExpression right) =>
+        new(new BoundComparison(arena, kind), left, right);
+
+    private BoundExpression Equal(ScalarExpression left, ScalarExpression right) =>
+        Compare(OperatorTypeCallbacks.EqualKind, Scalar(left), Scalar(right));
+
+    private BoundExpression Negated(BoundExpression test, bool negated) =>
+        negated ? new BoundExpression(new BoundLogical(arena, BoundLogical.NotKind), test) : test;
+
+    private BoundExpression NullTest(BoundExpression operand, bool negated) =>
+        Compare(negated ? OperatorTypeCallbacks.NullTestNegatedKind : OperatorTypeCallbacks.NullTestKind, operand, UntypedNull());
+
+    private BoundExpression Between(BooleanTernaryExpression between)
+    {
+        var low = Compare(BoundComparison.GreaterOrEqualKind, Scalar(between.FirstExpression), Scalar(between.SecondExpression));
+        var high = Compare(BoundComparison.LessOrEqualKind, Scalar(between.FirstExpression), Scalar(between.ThirdExpression));
+        return Negated(
+            new BoundExpression(new BoundLogical(arena, BoundLogical.AndKind), low, high),
+            between.TernaryExpressionType == BooleanTernaryExpressionType.NotBetween);
+    }
+
+    private BoundExpression InList(InPredicate list)
+    {
+        BoundExpression[] tests = [.. list.Values.Select(value => Equal(list.Expression, value))];
+        var any = tests.Length == 1 ? tests[0] : new BoundExpression(new BoundLogical(arena, BoundLogical.OrKind), tests);
+        return Negated(any, list.NotDefined);
+    }
+
+    private BoundExpression Like(LikePredicate like)
+    {
+        var entry = BuiltinRuleTable.Find("like", 2) ?? throw new NotSupportedException("function LIKE");
+        var escape = like.EscapeExpression is null ? UntypedNull() : Scalar(like.EscapeExpression);
+        return Negated(
+            new BoundExpression(new BoundIntrinsic(arena, entry), Scalar(like.FirstExpression), Scalar(like.SecondExpression), escape),
+            like.NotDefined);
     }
 
     private BoundExpression Aggregate(FunctionCall call, int kind)
@@ -299,6 +533,6 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
         var number = value is long whole and >= int.MinValue and <= int.MaxValue ? (int)whole : value as int? ?? 0;
         var bytes = value is string held ? held.Length * (type.IsUnicodeString ? 2 : 1) : 0;
         var constant = new RuleConstant(false, false, number, tag, Convert.ToString(value, CultureInfo.InvariantCulture), bytes);
-        return new BoundExpression(new BoundConstant(arena, operand, constant, CoercibleLabel));
+        return new BoundExpression(new BoundConstant(arena, Padded(operand), constant, CoercibleLabel));
     }
 }

@@ -112,7 +112,20 @@ public sealed class BoundComparison(object arena, int kind) : BoundOperator(aren
 
     public override int ClassNo => ScalarClassNo.Comparison;
 
-    public int Kind { get; } = kind;
+    public int Kind { get; private set; } = kind;
+
+    public void Negate() => Kind = Kind switch
+    {
+        LessKind => GreaterOrEqualKind,
+        OperatorTypeCallbacks.EqualKind => OperatorTypeCallbacks.NotEqualKind,
+        LessOrEqualKind => GreaterKind,
+        GreaterKind => LessOrEqualKind,
+        OperatorTypeCallbacks.NotEqualKind => OperatorTypeCallbacks.EqualKind,
+        GreaterOrEqualKind => LessKind,
+        OperatorTypeCallbacks.NullTestKind => OperatorTypeCallbacks.NullTestNegatedKind,
+        OperatorTypeCallbacks.NullTestNegatedKind => OperatorTypeCallbacks.NullTestKind,
+        _ => throw new NotSupportedException($"negation of comparison {Kind}"),
+    };
 
     public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
     {
@@ -138,13 +151,20 @@ public sealed class BoundLogical(object arena, int kind) : BoundOperator(arena, 
 {
     public const int AndKind = 0;
 
-    public const int OrKind = 1;
+    public const int OrKind = 2;
 
-    public const int NotKind = 2;
+    public const int NotKind = 5;
 
     public override int ClassNo => ScalarClassNo.Logical;
 
-    public int Kind { get; } = kind;
+    public int Kind { get; private set; } = kind;
+
+    public void Negate() => Kind = Kind switch
+    {
+        AndKind => OrKind,
+        OrKind => AndKind,
+        _ => Kind,
+    };
 
     public override BoundOperator Copy(object arena, ValueReferenceMap? map, ICopyEnvironment environment)
     {

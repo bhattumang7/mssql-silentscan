@@ -28,6 +28,19 @@ public sealed class ScannedColumn(DatabaseCatalog catalog, CatalogColumn column,
         var mapped = SqlTypeInfo.From(type, collation)
             ?? SqlTypeInfo.ToOperandType(type, collation, true)
             ?? throw new NotSupportedException($"The scanned catalog type {type.Category} of column {column.Name} has no type code mapping.");
-        return column.IsNullable ? mapped : mapped with { Flags = (byte)(mapped.Flags | 1) };
+        var stored = Padded(mapped);
+        return column.IsNullable ? stored : stored with { Flags = (byte)(stored.Flags | 1) };
+    }
+
+    private TypeInfo Padded(TypeInfo mapped)
+    {
+        if (column.IsAnsiPadded)
+        {
+            return TrimFlagRules.SetNoTrimOn(mapped);
+        }
+
+        return mapped.Xvt is TdsTypeCode.Binary or TdsTypeCode.VarBinary or TdsTypeCode.SqlChar or TdsTypeCode.VarChar
+            ? throw new NotSupportedException($"The stored type of column {column.Name}, created with ANSI_PADDING off, is not ported.")
+            : mapped;
     }
 }

@@ -55,6 +55,10 @@ public sealed class BoundColumnPipelineTests
         catalog.AddViewStoredColumns(name, columns);
     }
 
+    [Fact]
+    public void ExpandingAColumnSetStopsAtTheXmlResult() =>
+        Assert.Throws<NotSupportedException>(() => Bind("SELECT * FROM w;"));
+
     private static string Names(string sql) => string.Join(",", Bind(sql).Output.Select(column => column.Name));
 
     [Theory]
@@ -66,7 +70,6 @@ public sealed class BoundColumnPipelineTests
     [InlineData("SELECT u.* FROM t JOIN u ON u.id = t.id;", "id,n")]
     [InlineData("SELECT s, * FROM t;", "s,id,c,rv,s")]
     [InlineData("SELECT * FROM p;", "id,x")]
-    [InlineData("SELECT * FROM w;", "id,cs")]
     [InlineData("SELECT x FROM w;", "x")]
     [InlineData("SELECT * FROM h;", "id")]
     [InlineData("SELECT hidden FROM h;", "hidden")]

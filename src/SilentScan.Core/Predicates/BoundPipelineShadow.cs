@@ -4,6 +4,7 @@ using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Ir.Normalization;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
 
@@ -29,12 +30,12 @@ public sealed class BoundPipelineShadow
         ArgumentNullException.ThrowIfNull(scanned);
         var catalog = CatalogBuilder.Build(parseResults);
         catalog.DefaultCollation = scanned.DefaultCollation;
-        var statements = new List<(string SourcePath, SelectStatement Statement)>();
+        var statements = new List<(string SourcePath, SelectStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction)>();
         foreach (var parsed in parseResults)
         {
             var collector = new Collector();
             parsed.Fragment.Accept(collector);
-            statements.AddRange(collector.Statements.Select(statement => (parsed.SourcePath, statement)));
+            statements.AddRange(collector.Statements.Select(item => (parsed.SourcePath, item.Statement, item.Variables, collector.Encloses(item.Statement))));
             foreach (var view in collector.Views)
             {
                 Register(catalog, view);
@@ -42,7 +43,7 @@ public sealed class BoundPipelineShadow
         }
 
         ScriptViewColumns.Fill(catalog, parseResults);
-        records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement)));
+        records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement, item.Variables, item.WithinFunction)));
     }
 
     private static void Register(DatabaseCatalog catalog, ViewStatementBody view)
@@ -66,20 +67,34 @@ public sealed class BoundPipelineShadow
         }
     }
 
-    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, SelectStatement statement)
+    private static Dictionary<string, SqlType> Resolve(DatabaseCatalog catalog, Dictionary<string, DataTypeReference> declared)
     {
-        var (outcome, detail) = Attempt(catalog, statement);
+        var types = new Dictionary<string, SqlType>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, reference) in declared)
+        {
+            if (SqlTypeReferenceResolver.Resolve(reference, columnCollation: null, catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 1) is { } type)
+            {
+                types[name] = type;
+            }
+        }
+
+        return types;
+    }
+
+    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, SelectStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction)
+    {
+        var (outcome, detail) = Attempt(catalog, statement, Resolve(catalog, variables), withinFunction);
         return new BoundPipelineRecord(sourcePath, statement.StartLine, outcome, detail);
     }
 
-    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, SelectStatement statement)
+    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, SelectStatement statement, Dictionary<string, SqlType> variables, bool withinFunction)
     {
         BindSession? session = null;
         try
         {
             session = BindSession.For(catalog);
-            var binder = new SelectBinder(session);
-            var tree = new QueryTreeBuilder(session, binder.Arena).Build(statement);
+            var binder = new SelectBinder(session) { WithinFunction = withinFunction };
+            var tree = new QueryTreeBuilder(session, binder.Arena, variables).Build(statement);
             binder.Bind(tree);
             return (BoundPipelineOutcome.Bound, Normalize(session, tree));
         }
@@ -119,11 +134,30 @@ public sealed class BoundPipelineShadow
 
     private sealed class Collector : TSqlFragmentVisitor
     {
-        public List<SelectStatement> Statements { get; } = [];
+        private Dictionary<string, DataTypeReference> variables = new(StringComparer.OrdinalIgnoreCase);
+
+        public List<(SelectStatement Statement, Dictionary<string, DataTypeReference> Variables)> Statements { get; } = [];
 
         public List<ViewStatementBody> Views { get; } = [];
 
-        public override void Visit(SelectStatement node) => Statements.Add(node);
+        public override void Visit(TSqlBatch node) => variables = new(StringComparer.OrdinalIgnoreCase);
+
+        public override void Visit(DeclareVariableElement node) => variables[node.VariableName.Value] = node.DataType;
+
+        public override void Visit(ProcedureParameter node) => variables[node.VariableName.Value] = node.DataType;
+
+        public List<TSqlFragment> Functions { get; } = [];
+
+        public bool Encloses(TSqlFragment statement) => Functions.Exists(function =>
+            statement.StartOffset >= function.StartOffset && statement.StartOffset < function.StartOffset + function.FragmentLength);
+
+        public override void Visit(CreateFunctionStatement node) => Functions.Add(node);
+
+        public override void Visit(AlterFunctionStatement node) => Functions.Add(node);
+
+        public override void Visit(CreateOrAlterFunctionStatement node) => Functions.Add(node);
+
+        public override void Visit(SelectStatement node) => Statements.Add((node, variables));
 
         public override void Visit(CreateViewStatement node) => Views.Add(node);
 

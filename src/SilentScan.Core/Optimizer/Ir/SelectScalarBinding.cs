@@ -16,11 +16,15 @@ public sealed class SelectScalarBinding(SelectBinder binder, SelectFrame frame, 
 
     private int current = context;
 
+    private bool negate;
+
     protected override BoundExpression PrepareBind(BoundExpression expression, ScalarBindScope scope) => expression;
 
     protected override BoundExpression BindChild(BoundExpression expression, int index, BoundExpression child, ScalarBindScope scope)
     {
         var saved = current;
+        var savedNegate = negate;
+        negate = expression.Operator is BoundLogical logical && (logical.Kind == BoundLogical.NotKind ? !savedNegate : savedNegate);
         if (expression.Operator is BoundAggregate)
         {
             current = AggregateContext;
@@ -28,6 +32,7 @@ public sealed class SelectScalarBinding(SelectBinder binder, SelectFrame frame, 
 
         var bound = Bind(child, scope);
         current = saved;
+        negate = savedNegate;
         return bound;
     }
 
@@ -45,17 +50,18 @@ public sealed class SelectScalarBinding(SelectBinder binder, SelectFrame frame, 
 
     protected override void MarkSequenceColumn(object column, bool parameterSequence)
     {
-        if (parameterSequence)
-        {
-            throw new NotSupportedException("parameter sequence column");
-        }
     }
 
     protected override void BindSelf(BoundExpression expression, ScalarBindScope scope)
     {
-        if (expression.Operator is IdentifierOperator { Value: MultiPartValueReference name } identifier)
+        switch (expression.Operator)
         {
-            binder.BindIdentifier(identifier, name, frame);
+            case IdentifierOperator { Value: MultiPartValueReference name } identifier:
+                binder.BindIdentifier(identifier, name, frame);
+                break;
+            case BoundIntrinsic intrinsic:
+                binder.BindBuiltinSelf(expression, intrinsic);
+                break;
         }
     }
 
@@ -66,9 +72,21 @@ public sealed class SelectScalarBinding(SelectBinder binder, SelectFrame frame, 
 
     protected override BoundExpression CompleteBind(BoundExpression expression, ScalarBindScope scope)
     {
-        if (expression.Operator is not BoundAggregate)
+        switch (expression.Operator)
         {
-            return expression;
+            case BoundComparison comparison when negate:
+                comparison.Negate();
+                return expression;
+            case BoundLogical logical:
+                return TransformLogical(expression, logical);
+            case BoundIntrinsic intrinsic:
+                return binder.TransformBuiltin(expression, intrinsic);
+            case BoundConvert convert:
+                return SelectBinder.TransformConversion(expression, convert);
+            case BoundCase or IdentifierOperator when expression.Operator.Type.Xvt == XmlCode:
+                throw new NotSupportedException("transform of an xml result");
+            case not BoundAggregate:
+                return expression;
         }
 
         if (!AggregateValidation.Validate(frame.State, current, expression.Operator.LineNumber, binder))
@@ -86,6 +104,24 @@ public sealed class SelectScalarBinding(SelectBinder binder, SelectFrame frame, 
         return ((GroupByOperator)grouping.Operator).MoveAggregate(expression);
     }
 
+    private BoundExpression TransformLogical(BoundExpression expression, BoundLogical logical)
+    {
+        if (logical.Kind == BoundLogical.NotKind)
+        {
+            return expression.Children[0]!;
+        }
+
+        if (negate)
+        {
+            logical.Negate();
+        }
+
+        bool Nested(BoundExpression? child) => child?.Operator is BoundLogical inner && inner.Kind == logical.Kind;
+        return expression.Children.Any(Nested)
+            ? new BoundExpression(logical, [.. expression.Children.SelectMany(child => Nested(child) ? child!.Children : [child])])
+            : expression;
+    }
+
     protected override BoundExpression NullExpression() => throw new NotSupportedException("untyped NULL expression");
 
     protected override BoundExpression? LookupGroupingColumn(object groupingScope, BoundExpression expression) =>
@@ -93,16 +129,7 @@ public sealed class SelectScalarBinding(SelectBinder binder, SelectFrame frame, 
 
     protected override bool InTypeDeduction() => false;
 
-    protected override BoundExpression Fold(BoundExpression expression)
-    {
-        if (expression.Children.Length > 0 && expression.Operator is not BoundAggregate
-            && expression.Children.All(child => child?.Operator is BoundConstant))
-        {
-            throw new NotSupportedException("constant folding");
-        }
-
-        return expression;
-    }
+    protected override BoundExpression Fold(BoundExpression expression) => binder.Reduce(expression);
 
     protected override void PostBind(BoundExpression expression, ScalarBindScope scope)
     {

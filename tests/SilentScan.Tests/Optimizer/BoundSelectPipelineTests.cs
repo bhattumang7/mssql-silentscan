@@ -11,12 +11,14 @@ public sealed class BoundSelectPipelineTests
     private const string Schema = """
         CREATE TABLE a(id int NOT NULL, k varchar(10) COLLATE SQL_Latin1_General_CP1_CI_AS);
         CREATE TABLE b(id int, n bigint);
+        GO
+        CREATE TYPE code FROM int;
         """;
 
     private const string View = "CREATE VIEW v AS SELECT a.id, a.k, b.n FROM a JOIN b ON a.id = b.id;";
 
     [Theory]
-    [InlineData("CREATE TABLE t(id int, c AS id + 1);", "BinaryExpression")]
+    [InlineData("CREATE TABLE t(id int NOT NULL PRIMARY KEY NONCLUSTERED) WITH (MEMORY_OPTIMIZED = ON);", "expression checks for memory-optimized tables")]
     [InlineData("CREATE TABLE t(id int, x varchar(max) COLLATE Latin1_General_BIN2, INDEX i CLUSTERED COLUMNSTORE);", "LoadColumnsHelper: large column under a clustered columnstore index")]
     public void LoadingAColumnNamesTheStepThatIsNotPorted(string table, string member)
     {
@@ -114,6 +116,67 @@ public sealed class BoundSelectPipelineTests
         Assert.Equal(notNull, (Bind(sql).Output[0].Type.Flags & 1) != 0);
     }
 
+    [Theory]
+    [InlineData("SELECT NEWSEQUENTIALID() FROM a;", 302)]
+    [InlineData("SELECT CAST(id AS code) FROM a;", 243)]
+    [InlineData("SELECT CAST(id AS nvarchar(4001)) FROM a;", 131)]
+    public void RaisesTheScalarBindErrors(string sql, int number)
+    {
+        Assert.Equal(number, Assert.Throws<EngineErrorException>(() => Bind(sql)).Number);
+    }
+
+    [Fact]
+    public void PushesANegationDownToTheComparisons()
+    {
+        var tree = Bind("SELECT id FROM a WHERE NOT (id = 1 AND (k IS NULL AND id > 2));").Tree;
+        var filter = tree.Children[0]!.Children[0]!;
+        var predicate = filter.Children[1]!;
+
+        Assert.Equal(BoundLogical.OrKind, Assert.IsType<BoundLogical>(predicate.Operator).Kind);
+        Assert.Equal(
+            [OperatorTypeCallbacks.NotEqualKind, OperatorTypeCallbacks.NullTestNegatedKind, BoundComparison.LessOrEqualKind],
+            predicate.Children.Select(child => Assert.IsType<BoundComparison>(child!.Operator).Kind));
+    }
+
+    [Fact]
+    public void ReadsLeftAsSubstring()
+    {
+        var tree = Bind("SELECT LEFT(k, 1) FROM a;").Tree;
+        var element = tree.Children[0]!.Children[1]!.Children[0]!;
+
+        Assert.Equal("substring", Assert.IsType<BoundIntrinsic>(element.Children[0]!.Operator).Entry.Name, ignoreCase: true);
+        Assert.Equal(3, element.Children[0]!.Children.Length);
+    }
+
+    [Fact]
+    public void DropsAConversionToTheOwnTypeOfTheOperand()
+    {
+        var tree = Bind("SELECT CAST(1 AS int) FROM a;").Tree;
+        var element = tree.Children[0]!.Children[1]!.Children[0]!;
+
+        Assert.IsType<BoundConstant>(element.Children[0]!.Operator);
+    }
+    [Theory]
+    [InlineData("SELECT CAST(id AS decimal) FROM a;", TdsTypeCode.SqlDecimal, 18, 0, 0)]
+    [InlineData("SELECT CAST(id AS float(24)) FROM a;", TdsTypeCode.Real, 0, 0, 0)]
+    [InlineData("SELECT CAST(id AS float) FROM a;", TdsTypeCode.SqlFloat, 0, 0, 0)]
+    [InlineData("SELECT CAST(id AS varchar) FROM a;", TdsTypeCode.VarChar, 0, 0, 30)]
+    public void CompletesAConversionTarget(string sql, byte type, int precision, int scale, int length)
+    {
+        var target = Assert.Single(Bind(sql).Output).Type;
+
+        Assert.Equal(type, target.Xvt);
+        if (precision != 0)
+        {
+            Assert.Equal((precision, scale), (target.Precision, target.Scale));
+        }
+
+        if (length != 0)
+        {
+            Assert.Equal(length, target.Length);
+        }
+    }
+
     internal static string Shape(BoundExpression node)
     {
         var name = node.Operator.GetType().Name.Replace("Operator", string.Empty, StringComparison.Ordinal);
@@ -128,9 +191,39 @@ public sealed class BoundSelectPipelineTests
     }
 
     [Theory]
+    [InlineData("SELECT id + 1 FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT LEFT(k, 1) FROM a;", TdsTypeCode.VarChar)]
+    [InlineData("SELECT LEN(k) FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT DATEPART(year, GETDATE()) FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT CAST(id AS bigint) FROM a;", TdsTypeCode.BigInt)]
+    [InlineData("SELECT CASE WHEN id > 1 THEN 1 ELSE 2 END FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT CASE id WHEN 1 THEN n END FROM b;", TdsTypeCode.BigInt)]
+    [InlineData("SELECT COALESCE(n, id) FROM b;", TdsTypeCode.BigInt)]
+    [InlineData("SELECT id FROM a WHERE k IS NULL;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT id FROM a WHERE id IN (1, 2) AND id NOT BETWEEN 3 AND 4;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT CHOOSE(id, 1, 2) FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT id + -id * 2 FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT id + (1 + 2) FROM a;", TdsTypeCode.SqlInt)]
+    public void BindsScalarForms(string sql, byte type)
+    {
+        Assert.Equal(type, Assert.Single(Bind(sql).Output).Type.Xvt);
+    }
+
+    [Fact]
+    public void AColumnOutsideTheAggregateInItsElementRaises8120()
+    {
+        Assert.Equal(8120, Assert.Throws<EngineErrorException>(() => Bind("SELECT id + COUNT(k) FROM a;")).Number);
+    }
+
+    [Theory]
     [InlineData("SELECT z.id FROM a;", "multi-part name that no table prefix matches")]
     [InlineData("SELECT v.k FROM v;", "LoadViewColumns: stored view column descriptors")]
     [InlineData("SELECT TOP 3 a.k FROM a;", "BindTop")]
+    [InlineData("SELECT id FROM a WHERE k LIKE 'x%';", "transform of function like")]
+    [InlineData("SELECT CAST(id AS int) FROM a;", "conversion of a column to its own type: the column guard of the conversion transform")]
+    [InlineData("SELECT CAST(k AS vector(3)) FROM a;", "conversion to vector")]
+    [InlineData("SELECT BINARY_CHECKSUM(id) FROM a;", "result type derivation of binary_checksum")]
+    [InlineData("SELECT k COLLATE Latin1_General_BIN2 FROM a;", "COLLATE clause")]
     public void NamesWhatIsNotBound(string sql, string member)
     {
         Assert.Equal(member, Assert.Throws<NotSupportedException>(() => Bind(sql)).Message);

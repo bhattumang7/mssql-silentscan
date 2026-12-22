@@ -5,6 +5,8 @@ public sealed partial class SelectBinder
     internal BoundExpression BindScalar(BoundExpression expression, SelectFrame frame, int context) =>
         new SelectScalarBinding(this, frame, context).Bind(expression, new ScalarBindScope());
 
+    internal BoundExpression Reduce(BoundExpression expression) => derivation.Reduce(expression);
+
     internal void DeriveType(BoundExpression expression, bool raise)
     {
         if (expression.Operator.TypeDerived)
