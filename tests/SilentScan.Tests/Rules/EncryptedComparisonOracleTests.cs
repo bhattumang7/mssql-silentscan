@@ -140,8 +140,8 @@ public sealed class EncryptedComparisonOracleTests : IAsyncLifetime
         {
             ("= @v", EncryptionDeduction.Equal, false),
             ("<> @v", EncryptionDeduction.NotEqual, false),
-            ("< @v", 4, false),
-            (">= @v", 3, false),
+            ("< @v", EncryptionDeduction.Less, false),
+            (">= @v", EncryptionDeduction.GreaterOrEqual, false),
             ("IS NULL", EncryptionDeduction.IsNull, true),
             ("IS NOT NULL", EncryptionDeduction.IsNotNull, true),
         };

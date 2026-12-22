@@ -131,7 +131,17 @@ public readonly record struct EncryptionMeet(int Code, EncryptionMetadata Result
 
 public static class EncryptionDeduction
 {
+    public const int Less = 1;
+
     public const int Equal = 2;
+
+    public const int LessOrEqual = 3;
+
+    public const int Greater = 4;
+
+    public const int GreaterOrEqual = 6;
+
+    public const int Like = 0x1ad;
 
     public const int NotEqual = 5;
 
