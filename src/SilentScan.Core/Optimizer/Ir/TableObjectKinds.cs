@@ -1,6 +1,9 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public readonly record struct TableObjectTraits(ushort TypeCode, bool ClrFunctionFlag, bool MemoryOptimizedBit, int TemporalHistoryId, int SystemTemporalStart, int SystemTemporalEnd, bool LedgerMarker);
+public readonly record struct TableObjectTraits(ushort TypeCode, bool ClrFunctionFlag, bool MemoryOptimizedBit, int TemporalHistoryId, int SystemTemporalStart, int SystemTemporalEnd, bool LedgerMarker)
+{
+    public int SystemHistoryTableId { get; init; }
+}
 
 public static class TableObjectKinds
 {
@@ -51,10 +54,12 @@ public static class TableObjectKinds
     public static bool IsMemoryOptimized(TableObjectTraits traits) =>
         traits.TypeCode is UserTable or SystemTable or InternalTable && traits.MemoryOptimizedBit;
 
-    public static bool IsTemporalHistory(TableObjectTraits traits) => traits.TypeCode == UserTable && traits.TemporalHistoryId != 0;
+    public static bool IsTemporalHistory(TableObjectTraits traits) => traits.TypeCode == UserTable && !HasPeriod(traits) && traits.TemporalHistoryId != 0;
+
+    private static bool HasPeriod(TableObjectTraits traits) => traits.SystemTemporalStart != 0 && traits.SystemTemporalEnd != 0;
 
     public static bool IsSystemTemporal(TableObjectTraits traits) =>
-        traits.TypeCode == UserTable && traits.SystemTemporalStart != 0 && traits.SystemTemporalEnd != 0;
+        traits.TypeCode == UserTable && HasPeriod(traits) && traits.SystemHistoryTableId != 0;
 
     public static bool IsView(TableObjectTraits traits) => traits.TypeCode == View;
 

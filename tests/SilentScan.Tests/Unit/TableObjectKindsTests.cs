@@ -50,11 +50,27 @@ public sealed class TableObjectKindsTests
         Assert.False(TableObjectKinds.IsMemoryOptimized(Of("U ")));
         Assert.True(TableObjectKinds.IsTemporalHistory(Of("U ", history: 5)));
         Assert.False(TableObjectKinds.IsTemporalHistory(Of("V ", history: 5)));
-        Assert.True(TableObjectKinds.IsSystemTemporal(Of("U ", start: 1, end: 2)));
+        Assert.True(TableObjectKinds.IsSystemTemporal(Of("U ", start: 1, end: 2) with { SystemHistoryTableId = 7 }));
         Assert.False(TableObjectKinds.IsSystemTemporal(Of("U ", start: 1)));
         Assert.True(TableObjectKinds.IsView(Of("V ")));
         Assert.False(TableObjectKinds.IsView(Of("U ")));
         Assert.True(TableObjectKinds.IsLedgerView(Of("V ", ledger: true)));
         Assert.False(TableObjectKinds.IsLedgerView(Of("U ", ledger: true)));
+    }
+
+    [Fact]
+    public void ASystemTemporalTableNeedsAPeriodAndALinkedHistoryTable()
+    {
+        Assert.True(TableObjectKinds.IsSystemTemporal(Of("U ", start: 2, end: 3) with { SystemHistoryTableId = 9 }));
+        Assert.False(TableObjectKinds.IsSystemTemporal(Of("U ", start: 2, end: 3)));
+        Assert.False(TableObjectKinds.IsSystemTemporal(Of("U ", history: 5)));
+        Assert.False(TableObjectKinds.IsSystemTemporal(Of("V ", start: 2, end: 3) with { SystemHistoryTableId = 9 }));
+    }
+
+    [Fact]
+    public void AHistoryTableHasALinkedCurrentTableAndNoPeriodOfItsOwn()
+    {
+        Assert.True(TableObjectKinds.IsTemporalHistory(Of("U ", history: 5)));
+        Assert.False(TableObjectKinds.IsTemporalHistory(Of("U ", history: 5, start: 2, end: 3)));
     }
 }
