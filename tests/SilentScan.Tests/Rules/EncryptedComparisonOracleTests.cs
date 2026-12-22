@@ -167,4 +167,60 @@ public sealed class EncryptedComparisonOracleTests : IAsyncLifetime
 
         Assert.True(mismatches.Count == 0, string.Join(System.Environment.NewLine, mismatches));
     }
+
+    private static EncryptedComparison Comparison(string column, string variable, int kind = EncryptionDeduction.Equal)
+    {
+        Assert.True(CollationWords.TryGet("Latin1_General_BIN2", out var binary));
+        var columnShape = column switch
+        {
+            "cv" => new Shape("varchar(20)", TdsTypeCode.VarChar, 20, Text: true),
+            "ci" => new Shape("int", TdsTypeCode.SqlInt, 4),
+            _ => new Shape("nvarchar(20)", TdsTypeCode.NVarChar, 40, Text: true),
+        };
+        var variableShape = variable switch
+        {
+            "varchar(20)" => new Shape(variable, TdsTypeCode.VarChar, 20, Text: true),
+            "nvarchar(20)" => new Shape(variable, TdsTypeCode.NVarChar, 40, Text: true),
+            _ => new Shape("int", TdsTypeCode.SqlInt, 4),
+        };
+        var encrypted = AsEncrypted(columnShape, binary) with { EncryptionByte1A = 0x10 };
+        return new EncryptedComparison(encrypted with { EncryptionWord18 = 1, Qword8 = 7, Word2 = 3 }, Plain(variableShape, binary), kind, false);
+    }
+
+    [Fact]
+    public async Task Check_ReportsTheSameErrorsAsTheEngineAcrossStatementsOfOneBatch()
+    {
+        var cases = new (string Sql, EncryptedComparison[][] Statements)[]
+        {
+            ("DECLARE @v nvarchar(20); SELECT Id FROM t WHERE cv = @v; SELECT Id FROM t WHERE ci = @v;", [[Comparison("cv", "nvarchar(20)")], [Comparison("ci", "nvarchar(20)")]]),
+            ("DECLARE @v nvarchar(20); SELECT Id FROM t WHERE cv = @v AND cn = @v;", [[Comparison("cv", "nvarchar(20)"), Comparison("cn", "nvarchar(20)")]]),
+            ("DECLARE @v nvarchar(20), @w varchar(20); SELECT Id FROM t WHERE cv = @v; SELECT Id FROM t WHERE cv < @w;", [[Comparison("cv", "nvarchar(20)")], [Comparison("cv", "varchar(20)", EncryptionDeduction.Less)]]),
+            ("DECLARE @w varchar(20); SELECT Id FROM t WHERE cv = @w; SELECT Id FROM t WHERE cv = @w;", [[Comparison("cv", "varchar(20)")], [Comparison("cv", "varchar(20)")]]),
+            ("DECLARE @v nvarchar(20); SELECT Id FROM t WHERE cn = @v; SELECT Id FROM t WHERE ci = @v;", [[Comparison("cn", "nvarchar(20)")], [Comparison("ci", "nvarchar(20)")]]),
+        };
+        await using var connection = new SqlConnection(Options.BuildConnectionString(_databaseName));
+        await connection.OpenAsync();
+        var mismatches = new List<string>();
+        foreach (var (sql, statements) in cases)
+        {
+            var engine = new List<int>();
+            try
+            {
+                await using var command = new SqlCommand(sql, connection);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (SqlException exception)
+            {
+                engine.AddRange(exception.Errors.Cast<SqlError>().Select(e => e.Number));
+            }
+
+            var tool = EncryptedComparisonBatch.Check(statements, new Environment()).Select(e => e.Number).ToList();
+            if (!engine.SequenceEqual(tool))
+            {
+                mismatches.Add($"{sql}: engine [{string.Join(",", engine)}], tool [{string.Join(",", tool)}]");
+            }
+        }
+
+        Assert.True(mismatches.Count == 0, string.Join(System.Environment.NewLine, mismatches));
+    }
 }
