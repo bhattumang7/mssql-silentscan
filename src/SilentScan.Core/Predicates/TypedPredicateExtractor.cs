@@ -2412,6 +2412,9 @@ public static class TypedPredicateExtractor
                 "neither side of this comparison resolved to a real column - most commonly both sides are expressions (e.g. a column wrapped in COALESCE/CASE/NULLIF/IIF compared to a literal)");
         }
 
+        private static bool IsComparisonWithNullLiteral(TSqlFragment node) =>
+            node is BooleanComparisonExpression { FirstExpression: NullLiteral } or BooleanComparisonExpression { SecondExpression: NullLiteral };
+
         private void AddFinding(PredicateOperand.Column column, PredicateOperand other, string operatorText, TSqlFragment node, ModuleWalker walker)
         {
             var otherIsLiteral = other is PredicateOperand.Value { IsLiteral: true };
@@ -2423,7 +2426,7 @@ public static class TypedPredicateExtractor
                 return;
             }
 
-            if (encryption != SilentScan.Core.Catalog.ColumnEncryptionType.None)
+            if (encryption != SilentScan.Core.Catalog.ColumnEncryptionType.None && !IsComparisonWithNullLiteral(node))
             {
                 var isLiteral = other is PredicateOperand.Value { IsLiteral: true };
                 var isVariable = other is PredicateOperand.Value { VariableName: not null } or PredicateOperand.Value { IsFormalParameter: true };

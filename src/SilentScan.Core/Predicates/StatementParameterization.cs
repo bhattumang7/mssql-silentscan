@@ -142,12 +142,14 @@ public sealed class StatementParameterization
         BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } and => ConditionIsModelled(and.FirstExpression) && ConditionIsModelled(and.SecondExpression),
         BooleanNotExpression not => ConditionIsModelled(not.Expression),
         BooleanParenthesisExpression parenthesis => ConditionIsModelled(parenthesis.Expression),
-        BooleanComparisonExpression comparison => IsSimpleOperand(comparison.FirstExpression) && IsSimpleOperand(comparison.SecondExpression),
+        BooleanComparisonExpression comparison => IsSimpleComparisonOperand(comparison.FirstExpression) && IsSimpleComparisonOperand(comparison.SecondExpression),
         BooleanTernaryExpression between => IsSimpleOperand(between.FirstExpression) && IsSimpleOperand(between.SecondExpression) && IsSimpleOperand(between.ThirdExpression),
         BooleanIsNullExpression isNull => IsSimpleOperand(isNull.Expression),
         InPredicate { Subquery: null, Values.Count: 1 } single => IsSimpleOperand(single.Expression) && IsSimpleOperand(single.Values[0]),
         _ => false,
     };
+
+    private static bool IsSimpleComparisonOperand(ScalarExpression expression) => expression is NullLiteral || IsSimpleOperand(expression);
 
     private static bool IsSimpleOperand(ScalarExpression expression) => expression switch
     {
@@ -264,6 +266,18 @@ public sealed class StatementParameterization
 
         public override void ExplicitVisit(BooleanComparisonExpression node)
         {
+            if (node.FirstExpression is NullLiteral)
+            {
+                node.SecondExpression.Accept(this);
+                return;
+            }
+
+            if (node.SecondExpression is NullLiteral)
+            {
+                node.FirstExpression.Accept(this);
+                return;
+            }
+
             var literals = IsLiteral(node.FirstExpression) && IsLiteral(node.SecondExpression);
             Plain |= literals;
             base.ExplicitVisit(node);
