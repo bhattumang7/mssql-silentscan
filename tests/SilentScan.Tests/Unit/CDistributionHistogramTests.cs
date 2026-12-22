@@ -55,6 +55,35 @@ public sealed class CDistributionHistogramTests
         Assert.Equal(0.0, againstEmpty);
     }
 
+    [Theory]
+    [InlineData(10, 5, 150, 12.0)]
+    [InlineData(10, 7, 150, 14.0)]
+    [InlineData(15, 0, 150, 0.0)]
+    public void CombinedComparisonCodesAreTranslated(int value, int code, int compatibilityLevel, double expectedRows)
+    {
+        Assert.True(EngineHistogramIntervalFilter.TryFilter(Sample(), [new IntervalElement(value, code)], compatibilityLevel, out var result));
+        Assert.NotNull(result);
+        Assert.Equal(expectedRows, result.TotalRows, 9);
+    }
+
+    [Fact]
+    public void HistogramWithOnlyNullsKeepsNoRowsForAComparison()
+    {
+        var nulls = new WalkHistogram(new WalkKey(10, 0), 0.0, 0.0, 0.0, [], 5.0, 1.0, 1.0, WalkKeyKind.Numeric);
+
+        Assert.Equal(0.0, FilteredRows(nulls, EngineHistogramIntervalFilter.Equal, 150), 9);
+    }
+
+    [Theory]
+    [InlineData((int)HistogramJoinKind.Semi, 0.0)]
+    [InlineData((int)HistogramJoinKind.Anti, 1.0)]
+    public void JoinToAHistogramWithoutAMinimumKeepsOnlyThePreservedRows(int kind, double expected)
+    {
+        var selectivity = EngineHistogramJoinWalk.EstimateSelectivity(Sample(), Histogram(0.0, 0.0), EngineHistogramIntervalFilter.Equal, (HistogramJoinKind)kind);
+
+        Assert.Equal(expected, selectivity);
+    }
+
     [Fact]
     public void AccumulatedTotalsStayFinite()
     {

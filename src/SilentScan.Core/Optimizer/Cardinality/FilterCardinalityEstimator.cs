@@ -51,6 +51,8 @@ public sealed record OpaqueFilterPredicate(double? FixedSelectivity = null) : IF
 
 public static class FilterCardinalityEstimator
 {
+    private const double SmallestNormalDouble = 2.2250738585072014e-308;
+
     public static double EstimateRows(
         CatalogTable table,
         IFilterPredicate predicate,
@@ -266,7 +268,7 @@ public static class FilterCardinalityEstimator
             divisor *= 2.0;
         }
 
-        return CardinalityConstants.ClampSelectivity(Math.Exp(logSum));
+        return logSum < Math.Log(SmallestNormalDouble) ? 0.0 : CardinalityConstants.ClampSelectivity(Math.Exp(logSum));
     }
 
     private static CatalogStatisticsInfo? ResolveStatForColumn(

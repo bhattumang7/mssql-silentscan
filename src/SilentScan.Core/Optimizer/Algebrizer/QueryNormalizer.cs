@@ -196,7 +196,7 @@ public static class QueryNormalizer
         var pulled = new List<JoinColPredicate>();
         var spanning = new List<ScalarOp>();
         var inner = PullCorrelatedComparisons(sub, outerCols, colTable, pulled, spanning);
-        var residual = pulled.Count == 0 && spanning.Count == 1 && spanning[0] is ScaComp ? spanning[0] : null;
+        var residual = pulled.Count == 0 && spanning.Count == 1 && (spanning[0] is ScaComp || IsNullCheckedDisjunction(spanning[0])) ? spanning[0] : null;
         if (residual is null && spanning.Count > 0)
         {
             pulled.Clear();
@@ -206,6 +206,11 @@ public static class QueryNormalizer
         var isCorrelated = !LogicalPropertyDeriver.Derive(inner, colTable).OuterRefs.IsEmpty;
         return new RelJoin(outer, inner, kind, EquatableList.From(pulled), residual, IsApply: isCorrelated);
     }
+
+    private static bool IsNullCheckedDisjunction(ScalarOp predicate) =>
+        predicate is ScaLogical { Operator: LogicalBoolOp.Or }
+        && ScalarOp.FlattenDisjuncts(predicate).All(leaf => leaf is ScaComp or ScaIsNull { IsNotNull: false })
+        && ScalarOp.FlattenDisjuncts(predicate).Any(leaf => leaf is ScaIsNull);
 
     private static RelOp PullCorrelatedComparisons(RelOp sub, ColRefSet outerCols, ColRefTable colTable, List<JoinColPredicate> pulled, List<ScalarOp> spanning)
     {

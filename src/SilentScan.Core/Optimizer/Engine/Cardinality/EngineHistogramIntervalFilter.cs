@@ -11,6 +11,8 @@ internal static class EngineHistogramIntervalFilter
     public const int LessThanOrEqual = 3;
     public const int GreaterThan = 4;
     public const int GreaterThanOrEqual = 6;
+    private const int NoValues = 0;
+    private const int AllValues = 7;
 
     internal sealed class Boundary(WalkKey value, int index, double fraction, int kind)
     {
@@ -167,7 +169,7 @@ internal static class EngineHistogramIntervalFilter
                 return false;
             }
 
-            if (element.Code is not (LessThan or Equal or LessThanOrEqual or GreaterThan or GreaterThanOrEqual))
+            if (element.Code is < 0 or > AllValues)
             {
                 return false;
             }
@@ -175,7 +177,7 @@ internal static class EngineHistogramIntervalFilter
 
         if (hist.IsEmpty)
         {
-            result = hist;
+            result = elements.Count == 0 ? hist : hist.WithoutNulls();
             return true;
         }
 
@@ -406,6 +408,17 @@ internal static class EngineHistogramIntervalFilter
             if (compat170 ? startIndex > hist.Steps.Length : startIndex >= hist.Steps.Length)
             {
                 break;
+            }
+
+            if (element.Code == AllValues)
+            {
+                continue;
+            }
+
+            if (element.Code == NoValues)
+            {
+                open = false;
+                continue;
             }
 
             var key = Key(element.Value);

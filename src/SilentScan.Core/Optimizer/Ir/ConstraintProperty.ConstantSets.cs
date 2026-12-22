@@ -21,7 +21,7 @@ public sealed partial class ConstraintProperty
             }
         }
 
-        return new ConstraintProperty(next, _comparisons, IsContradiction);
+        return new ConstraintProperty(next, _comparisons, _notNullColumns, _constantColumns, IsContradiction);
     }
 
     public bool IsConstant(ColRefId colRef, ColRefEquivalenceClasses? equivalences = null)
@@ -32,6 +32,11 @@ public sealed partial class ConstraintProperty
         }
 
         var members = (equivalences ?? ColRefEquivalenceClasses.Empty).GetClass(colRef).ToList();
+        if (members.Any(_constantColumns.Contains))
+        {
+            return true;
+        }
+
         var domain = ClassDomain(members);
         if (domain.Intervals.Count == 0)
         {
@@ -43,7 +48,7 @@ public sealed partial class ConstraintProperty
             return true;
         }
 
-        return members.Any(m => _comparisons.TryGetValue(m, out var comparisons) && comparisons.Any(c => c.Mask == EqualMask));
+        return members.Any(m => _comparisons.TryGetValue(m, out var comparisons) && comparisons.Any(c => IsEqualityMask(c.Mask)));
     }
 
     private ConstraintProperty Filter(Func<ColRefId, bool> keeps)
@@ -71,7 +76,12 @@ public sealed partial class ConstraintProperty
             }
         }
 
-        return new ConstraintProperty(next, keptComparisons, false);
+        return new ConstraintProperty(
+            next,
+            keptComparisons,
+            ColRefSet.From(_notNullColumns.ToList().Where(keeps)),
+            ColRefSet.From(_constantColumns.ToList().Where(keeps)),
+            false);
     }
 
     private ColRefEquivalenceClasses AddConstantSetClasses(ColRefEquivalenceClasses classes, ColRefTable? colRefs)
@@ -83,12 +93,14 @@ public sealed partial class ConstraintProperty
 
         var firstByValue = new Dictionary<(SqlType Type, decimal? Number, string? Text), ColRefId>();
         var induced = classes;
-        foreach (var (column, domain) in _domains)
+        foreach (var column in _domains.Keys)
         {
             if (colRefs.Get(column).Type is not { } type)
             {
                 continue;
             }
+
+            var domain = GetDomain(column);
 
             (SqlType Type, decimal? Number, string? Text) key;
             if (domain.Intervals is [var only] && !domain.AllowsNull && IsSingleValued(only))

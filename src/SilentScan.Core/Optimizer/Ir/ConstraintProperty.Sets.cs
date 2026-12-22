@@ -62,7 +62,7 @@ public sealed partial class ConstraintProperty
         {
             foreach (var comparison in comparisons)
             {
-                result.Add(new ScaComp(MaskOperator(comparison.Mask), new ScaColRef(column), comparison.Expr));
+                result.Add(ToComparison(column, comparison));
             }
         }
 
@@ -100,8 +100,17 @@ public sealed partial class ConstraintProperty
         return result;
     }
 
+    private static ScaComp ToComparison(ColRefId column, ConstComparison comparison) =>
+        new(
+            MaskOperator(comparison.Mask),
+            new ScaColRef(column),
+            comparison.Expr,
+            comparison.Mask is NullSafeEqualMask or NullSafeNotEqualMask);
+
     private static ComparisonOperator MaskOperator(int mask) => mask switch
     {
+        NullSafeEqualMask => ComparisonOperator.Equal,
+        NullSafeNotEqualMask => ComparisonOperator.NotEqual,
         LessMask => ComparisonOperator.LessThan,
         EqualMask => ComparisonOperator.Equal,
         LessMask | EqualMask => ComparisonOperator.LessThanOrEqual,

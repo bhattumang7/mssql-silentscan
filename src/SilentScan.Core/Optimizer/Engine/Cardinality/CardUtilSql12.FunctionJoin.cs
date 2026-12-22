@@ -1,20 +1,13 @@
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
-internal interface IFunctionJoinSide<THistogram>
-    where THistogram : class
-{
-    int StatisticsType { get; }
-
-    bool SupportsJoinEstimation { get; }
-
-    bool CanBuildHistogram { get; }
-
-    THistogram? FunctionColumnHistogram();
-
-    THistogram? CollectionHistogram(bool extended);
-
-    THistogram? BuildHistogram(bool extended, uint estimationFlags);
-}
+internal sealed record FunctionJoinSide<THistogram>(
+    int StatisticsType,
+    bool SupportsJoinEstimation,
+    bool CanBuildHistogram,
+    Func<THistogram?> FunctionColumnHistogram,
+    Func<bool, THistogram?> CollectionHistogram,
+    Func<bool, uint, THistogram?> BuildHistogram)
+    where THistogram : class;
 
 internal static partial class CardUtilSql12
 {
@@ -23,7 +16,7 @@ internal static partial class CardUtilSql12
     private const uint ExtendedForBothSides = 0x80;
 
     public static bool TryGetHistogramsForFunctionComparisonJoin<THistogram>(
-        IReadOnlyList<IFunctionJoinSide<THistogram>> sides,
+        IReadOnlyList<FunctionJoinSide<THistogram>> sides,
         IReadOnlyList<bool> extendedRequested,
         uint estimationFlags,
         int functionSide,

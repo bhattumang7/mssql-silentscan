@@ -452,6 +452,33 @@ internal sealed class EngineHistogramJoinWalk
 
     private bool Run()
     {
+        if (_hist[0].IsEmpty || _hist[1].IsEmpty)
+        {
+            ProcessOneSidedCombination();
+        }
+        else if (!Walk())
+        {
+            return false;
+        }
+
+        if (_cmp == NullSafeEqual)
+        {
+            CombineNullStats();
+        }
+
+        return true;
+    }
+
+    private void ProcessOneSidedCombination()
+    {
+        if (Anti && !_hist[0].IsEmpty)
+        {
+            _outRows = Clamp(_hist[0].TotalRows - _hist[0].NullRows);
+        }
+    }
+
+    private bool Walk()
+    {
         var minCompare = _hist[0].MinKey.CompareTo(_hist[1].MinKey);
         var startsAtOwnMin = new[] { minCompare >= 0, minCompare <= 0 };
         var startKey = minCompare >= 0 ? _hist[0].MinKey : _hist[1].MinKey;
@@ -506,11 +533,6 @@ internal sealed class EngineHistogramJoinWalk
             {
                 DumpTail(walker, i);
             }
-        }
-
-        if (_cmp == NullSafeEqual)
-        {
-            CombineNullStats();
         }
 
         return true;

@@ -83,6 +83,39 @@ public sealed partial class ConstraintProperty
         return new PartitionNumberConstraint(notNull, hasIntervals, intervals);
     }
 
+    public static PartitionNumberConstraint FromPartitionOrdinal(
+        int partition,
+        IReadOnlyList<object?> boundaries,
+        bool isRangeRight)
+    {
+        ArgumentNullException.ThrowIfNull(boundaries);
+
+        var hasLower = partition != 0 && unchecked((uint)(partition - 1)) < (uint)boundaries.Count;
+        var hasUpper = unchecked((uint)partition) < (uint)boundaries.Count;
+        if (hasUpper && boundaries[partition] is null)
+        {
+            return new PartitionNumberConstraint(isRangeRight, true, ConstraintDomain.Contradiction);
+        }
+
+        var notNull = partition != 0;
+        if (hasLower && boundaries[partition - 1] is null)
+        {
+            notNull = !isRangeRight;
+            hasLower = false;
+        }
+
+        if (!hasLower && !hasUpper)
+        {
+            return new PartitionNumberConstraint(notNull, false, ConstraintDomain.Contradiction);
+        }
+
+        var interval = PartitionInterval(
+            hasLower ? boundaries[partition - 1] : null,
+            hasUpper ? boundaries[partition] : null,
+            isRangeRight);
+        return new PartitionNumberConstraint(notNull, true, interval);
+    }
+
     private static bool[] SelectPartitions(int mask, int number, int boundaryCount)
     {
         var selected = new bool[boundaryCount + 1];

@@ -238,6 +238,11 @@ public abstract record ScalarOp
         return nonAgg.Union(aggOnly);
     }
 
+    public static IEnumerable<ScalarOp> FlattenDisjuncts(ScalarOp predicate) =>
+        predicate is ScaLogical { Operator: LogicalBoolOp.Or } orOp
+            ? orOp.Children.SelectMany(FlattenDisjuncts)
+            : [predicate];
+
     public static IEnumerable<ScalarOp> FlattenConjuncts(ScalarOp predicate)
     {
         if (predicate is ScaLogical { Operator: LogicalBoolOp.And } andOp)

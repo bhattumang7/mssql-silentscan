@@ -14,12 +14,27 @@ public static class JoinCeCalculator
         EngineStatsState rightStats,
         ColRefTable colRefs,
         CardinalityModelOptions options,
+        LogicalProperties? leftProps,
+        LogicalProperties? rightProps,
         out double selectivity)
     {
         selectivity = 1.0;
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
             return TryGuessLegacyEquality(join, leftStats, rightStats, out selectivity);
+        }
+
+        if (NullCheckedEquality(join, leftStats, rightStats, options) is { } nullChecked)
+        {
+            selectivity = PlannedJoinSelectivity(
+                leftStats,
+                rightStats,
+                new PlannedJoinPredicate(join.ResidualPredicate!, [nullChecked.Left], [nullChecked.Right], []),
+                JoinUtility.TypeOf(join.Kind),
+                options,
+                leftProps,
+                rightProps);
+            return true;
         }
 
         if (options.Estimator != CardinalityEstimator.New
@@ -30,31 +45,233 @@ public static class JoinCeCalculator
             return false;
         }
 
-        var filtering = join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
-        var anti = join.Kind is JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
-        var simple = SimpleJoinSelectivity(filtering, leftStats.RowCount, rightStats.RowCount);
         var coarseGate = options.EffectiveCompatibilityLevel >= 130 || options.QueryOptimizerHotfixesEnabled;
-        if (!coarseGate)
+        if (coarseGate && comparison.Operator == ComparisonOperator.Equal)
         {
-            selectivity = simple;
-            return true;
+            var used = comparison.UsedColRefs().ToList();
+            if (!TryGetSource(used.Where(leftStats.ColumnStats.ContainsKey), colRefs, out _)
+                || !TryGetSource(used.Where(rightStats.ColumnStats.ContainsKey), colRefs, out _))
+            {
+                return false;
+            }
         }
 
-        if (comparison.Operator != ComparisonOperator.Equal)
-        {
-            selectivity = CardUtilSql12.ProbGuessFromCmp(EngineHistogramJoinWalk.CmpCode(comparison.Operator) ?? 0);
-            return true;
-        }
-
-        var used = comparison.UsedColRefs().ToList();
-        if (!TryGetSource(used.Where(leftStats.ColumnStats.ContainsKey), colRefs, out var leftSource)
-            || !TryGetSource(used.Where(rightStats.ColumnStats.ContainsKey), colRefs, out var rightSource))
-        {
-            return false;
-        }
-
-        selectivity = (leftSource.Kind == ScalarSourceKind.OneSource || rightSource.Kind == ScalarSourceKind.OneSource) && !anti ? Math.Min(simple, CardinalityConstants.SelectivityEqual) : simple;
+        JoinComparisonCalculator? guess = coarseGate && comparison.Operator != ComparisonOperator.Equal
+            ? new JoinComparisonCalculator(
+                new FixedSelectivityCalculator(CardUtilSql12.ProbGuessFromCmp(EngineHistogramJoinWalk.CmpCode(comparison.Operator) ?? 0)),
+                SupportsCoarseEstimation: true)
+            : null;
+        var request = new SemiSimpleJoinRequest(
+            comparison,
+            [SideProperties(leftStats, null, []), SideProperties(rightStats, null, [])],
+            JoinUtility.TypeOf(join.Kind),
+            coarseGate,
+            UseDistinctCounts: false,
+            ImpliedClasses: null,
+            PlanComparison: _ => guess,
+            PlanOneSidedConjuncts: null,
+            CountOneSidedColumns: referenced => TryGetSource(referenced.ToList(), colRefs, out var source) && source.Kind == ScalarSourceKind.OneSource ? 1 : 2,
+            PlanOneSidedPredicate: (_, _) => new FixedSelectivityCalculator(CardinalityConstants.SelectivityEqual),
+            CardDistinct: (_, _, _) => throw new UnmodeledEstimateException("A distinct count for an expression comparison spanning both inputs is not modelled."),
+            long.MaxValue,
+            UnmodeledErrorSink.Instance);
+        selectivity = SemiSimpleJoinProbability(request);
         return true;
+    }
+
+    private static bool TryGetSource(IEnumerable<ColRefId> columns, ColRefTable colRefs, out ScalarStatsInfo source)
+    {
+        var tables = new Dictionary<string, int>(StringComparer.Ordinal);
+        var children = new List<ScalarStatsInfo>();
+        foreach (var column in columns)
+        {
+            var metadata = colRefs.Get(column);
+            if (metadata.BaseTable is null)
+            {
+                source = ScalarStatsInfo.None;
+                return false;
+            }
+
+            var name = metadata.DebugName;
+            var dot = name.LastIndexOf('.');
+            var table = dot < 0 ? name : name[..dot];
+            if (!tables.TryGetValue(table, out var id))
+            {
+                id = tables.Count;
+                tables.Add(table, id);
+            }
+
+            children.Add(new ScalarStatsInfo(ScalarSourceKind.OneSource, id));
+        }
+
+        source = CardUtilSql12.CombineChildStatsInfo(children);
+        return true;
+    }
+
+    private static double SemiSimpleJoinProbability(SemiSimpleJoinRequest request) =>
+        CardUtilSql12.ProbCalculateJoin(
+            null,
+            null,
+            () => null,
+            () => CardUtilSql12.PlanSemiSimpleJoinEstimate(request),
+            () => throw new UnmodeledEstimateException("The join predicate's own selectivity calculator is not modelled.")).Probability;
+
+    private static DistinctPlanProperties SideProperties(EngineStatsState stats, LogicalProperties? props, IEnumerable<ColRefId> joinColumns) => new(
+        stats.RowCount,
+        ColRefSet.From(stats.ColumnStats.Keys.Where(c => stats.Constraints.IsConstant(c))),
+        null,
+        ColRefSet.From(stats.ColumnStats.Keys.Concat(joinColumns)),
+        props?.UniqueKeys.Aggregate(ColRefSet.Empty, (all, key) => all.Union(key)) ?? ColRefSet.Empty,
+        ColRefSet.Empty,
+        columns => props?.HasUniqueKey(ColRefSet.From(columns)) ?? false,
+        (included, _) => new DistinctPlan(DistinctPlanKind.Collection, included));
+
+    private static double PlannedJoinSelectivity(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        PlannedJoinPredicate predicate,
+        int joinType,
+        CardinalityModelOptions options,
+        LogicalProperties? leftProps,
+        LogicalProperties? rightProps)
+    {
+        EngineStatsState[] stats = [leftStats, rightStats];
+        DistinctPlanProperties[] sides =
+        [
+            SideProperties(leftStats, leftProps, predicate.LeftColumns),
+            SideProperties(rightStats, rightProps, predicate.RightColumns),
+        ];
+
+        ColRefEquivalenceClasses? classes = null;
+        if (options.EffectiveCompatibilityLevel >= 140)
+        {
+            classes = (leftProps?.EquivalenceClasses ?? ColRefEquivalenceClasses.Empty)
+                .Merge(rightProps?.EquivalenceClasses ?? ColRefEquivalenceClasses.Empty);
+            foreach (var (left, right) in predicate.Equalities)
+            {
+                classes = classes.AddEquality(left, right);
+            }
+        }
+
+        double Distinct(int side, ColRefSet columns) => JoinUtility.FilteringJoin(joinType)
+            ? FilteringSideDistinct(stats[side], columns.ToList(), JoinUtility.SideExposed(joinType, side == 0), options)
+            : MultiColDistinct(stats[side], columns.ToList(), InnerSideCardinality(stats[side], options), options);
+
+        var request = new SemiSimpleJoinRequest(
+            predicate.Condition,
+            sides,
+            joinType,
+            options.EffectiveCompatibilityLevel >= 130 || options.QueryOptimizerHotfixesEnabled,
+            UseDistinctCounts: !JoinCardinalityEstimator.UseSimpleContainment(options),
+            classes,
+            PlanComparison: _ => null,
+            PlanOneSidedConjuncts: null,
+            CountOneSidedColumns: columns => columns.Count,
+            PlanOneSidedPredicate: (_, _) => null,
+            CardDistinct: (side, plan, _) => plan.Kind switch
+            {
+                DistinctPlanKind.Trivial => 1.0,
+                DistinctPlanKind.UniqueKey => stats[side].RowCount,
+                _ => Distinct(side, plan.CoveredColumns.Except(sides[side].OffsetB0Columns)),
+            },
+            long.MaxValue,
+            UnmodeledErrorSink.Instance);
+        return SemiSimpleJoinProbability(request);
+    }
+
+    private static (ColRefId Left, ColRefId Right)? NullCheckedEquality(
+        RelJoin join,
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.New
+            || !(options.EffectiveCompatibilityLevel >= 130 || options.QueryOptimizerHotfixesEnabled)
+            || join.Kind is not (JoinKind.Inner or JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
+            || join.Predicates.Count != 0
+            || join.ResidualPredicate is not ScaLogical { Operator: LogicalBoolOp.Or } disjunction)
+        {
+            return null;
+        }
+
+        (ColRefId Left, ColRefId Right)? found = null;
+        var checkedColumns = new List<ColRefId>();
+        foreach (var child in ScalarOp.FlattenDisjuncts(disjunction))
+        {
+            if (child is ScaIsNull { IsNotNull: false, Child: ScaColRef column })
+            {
+                checkedColumns.Add(column.ColRef);
+                continue;
+            }
+
+            if (found is not null
+                || child is not ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef first, Right: ScaColRef second })
+            {
+                return null;
+            }
+
+            if (leftStats.ColumnStats.ContainsKey(first.ColRef) && rightStats.ColumnStats.ContainsKey(second.ColRef))
+            {
+                found = (first.ColRef, second.ColRef);
+            }
+            else if (leftStats.ColumnStats.ContainsKey(second.ColRef) && rightStats.ColumnStats.ContainsKey(first.ColRef))
+            {
+                found = (second.ColRef, first.ColRef);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return found is { } pair && checkedColumns.All(c => c == pair.Left || c == pair.Right) ? pair : null;
+    }
+
+    private sealed record PlannedJoinPredicate(
+        ScalarOp Condition,
+        IReadOnlyList<ColRefId> LeftColumns,
+        IReadOnlyList<ColRefId> RightColumns,
+        IReadOnlyList<(ColRefId Left, ColRefId Right)> Equalities)
+    {
+        public static PlannedJoinPredicate From(RelJoin join) => new(
+            new ScaLogical(
+                LogicalBoolOp.And,
+                EquatableList.From<ScalarOp>(join.Predicates
+                    .Select(p => (ScalarOp)new ScaComp(p.Operator, new ScaColRef(p.LeftCol), new ScaColRef(p.RightCol), p.IsNullSafeEqual))
+                    .ToList())),
+            join.Predicates.Select(p => p.LeftCol).ToList(),
+            join.Predicates.Select(p => p.RightCol).ToList(),
+            join.Predicates
+                .Where(p => p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual)
+                .Select(p => (p.LeftCol, p.RightCol))
+                .ToList());
+    }
+
+    private static double InnerSideCardinality(EngineStatsState stats, CardinalityModelOptions options) =>
+        Math.Max(1.0, JoinCardinalityEstimator.UseSimpleContainment(options) ? Math.Max(0.0, stats.RowCount) : stats.BaseRowCount);
+
+    private static bool IsFiltered(EngineStatsState stats) => stats.RowCount < stats.BaseRowCount;
+
+    private static double FilteringSideDistinct(EngineStatsState stats, IReadOnlyList<ColRefId> columns, bool exposed, CardinalityModelOptions options)
+    {
+        var rows = Math.Max(0.0, stats.RowCount);
+        if (exposed)
+        {
+            return MultiColDistinct(stats, columns, rows, options);
+        }
+
+        var distinct = MultiColDistinct(stats, columns, stats.BaseRowCount, options);
+        return rows < stats.BaseRowCount
+            ? GroupByAndTopCardinalityEstimator.ScaleDistinctCountForFilter(stats.BaseRowCount, distinct, rows, options.Estimator)
+            : distinct;
+    }
+
+    private sealed class UnmodeledErrorSink : IEngineErrorSink
+    {
+        public static readonly UnmodeledErrorSink Instance = new();
+
+        public void Report(EngineError raised) =>
+            throw new UnmodeledEstimateException("The join estimate reached an engine error path.");
     }
 
     private static bool TryGuessLegacyEquality(
@@ -135,54 +352,6 @@ public static class JoinCeCalculator
         conjuncts.Add(predicate);
     }
 
-    private static bool TryGetSource(IEnumerable<ColRefId> columns, ColRefTable colRefs, out ScalarStatsInfo source)
-    {
-        var tables = new Dictionary<string, int>(StringComparer.Ordinal);
-        var children = new List<ScalarStatsInfo>();
-        foreach (var column in columns)
-        {
-            var metadata = colRefs.Get(column);
-            if (metadata.BaseTable is null)
-            {
-                source = ScalarStatsInfo.None;
-                return false;
-            }
-
-            var name = metadata.DebugName;
-            var dot = name.LastIndexOf('.');
-            var table = dot < 0 ? name : name[..dot];
-            if (!tables.TryGetValue(table, out var id))
-            {
-                id = tables.Count;
-                tables.Add(table, id);
-            }
-
-            children.Add(new ScalarStatsInfo(ScalarSourceKind.OneSource, id));
-        }
-
-        source = CardUtilSql12.CombineChildStatsInfo(children);
-        return true;
-    }
-
-    private static double SimpleJoinSelectivity(bool filtering, double leftRows, double rightRows)
-    {
-        if (filtering)
-        {
-            return 1.0;
-        }
-
-        var left = Math.Max(0.0, leftRows);
-        var right = Math.Max(0.0, rightRows);
-        var product = left * right;
-        if (product <= 0.0)
-        {
-            return 1.0;
-        }
-
-        var ratio = Math.Max(left, right) / product;
-        return Math.Min(Math.Max(ratio, 0.0), 1.0);
-    }
-
     private static bool SpansBothSides(ScalarOp operand, EngineStatsState leftStats, EngineStatsState rightStats)
     {
         var used = operand.UsedColRefs().ToList();
@@ -210,7 +379,7 @@ public static class JoinCeCalculator
         double residualSel = 1.0;
         var leftResidualSel = 1.0;
         var rightResidualSel = 1.0;
-        var guessed = TryGuessSpanningComparison(join, leftStats, rightStats, colRefs, options, out var guessSel);
+        var guessed = TryGuessSpanningComparison(join, leftStats, rightStats, colRefs, options, leftProps, rightProps, out var guessSel);
         if (guessed)
         {
             residualSel = guessSel;
@@ -258,7 +427,7 @@ public static class JoinCeCalculator
         {
             var leftKeyed = SideIsDistinct(leftStats, leftProps, join.Predicates.Select(p => p.LeftCol));
             var rightKeyed = SideIsDistinct(rightStats, rightProps, join.Predicates.Select(p => p.RightCol));
-            estRows = EstimatePredicateJoinRows(leftStats, rightStats, join, residualSel, leftResidualSel, rightResidualSel, options, leftKeyed, rightKeyed, out var leftAnti, out var rightAnti);
+            estRows = EstimatePredicateJoinRows(leftStats, rightStats, join, residualSel, leftResidualSel, rightResidualSel, options, leftProps, rightProps, leftKeyed, rightKeyed, out var leftAnti, out var rightAnti);
             if (estRows > 0.0)
             {
                 leftNullExtFrac = Math.Clamp(rightAnti / estRows, 0.0, 1.0);
@@ -285,6 +454,8 @@ public static class JoinCeCalculator
         double leftResidualSel,
         double rightResidualSel,
         CardinalityModelOptions options,
+        LogicalProperties? leftProps,
+        LogicalProperties? rightProps,
         bool leftKeyed,
         bool rightKeyed,
         out double leftAnti,
@@ -323,6 +494,11 @@ public static class JoinCeCalculator
             throw new UnmodeledEstimateException("An outer join whose ON clause pins a join column to a constant is not modelled.");
         }
 
+        var planned = options.Estimator == CardinalityEstimator.New
+            && join.Predicates.Count > 1
+            && join.Predicates[0].Operator == ComparisonOperator.Equal
+            && (join.ResidualPredicate is null || join.Predicates.All(p => p.Operator == ComparisonOperator.Equal));
+
         if (join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
         {
             var exposedLeft = join.Kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
@@ -337,6 +513,18 @@ public static class JoinCeCalculator
 
                 return CardinalityConstants.ApplyRowFloor(exposedStats.RowCount, options.DisableOneRowFloor);
             }
+
+            var leadingNonEquality = options.Estimator == CardinalityEstimator.New
+                && join.Predicates.Count > 1
+                && join.Predicates[0].Operator != ComparisonOperator.Equal
+                && join.Predicates.Select(p => p.LeftCol).Distinct().Count() > 1
+                && join.Predicates.Select(p => p.RightCol).Distinct().Count() > 1;
+
+            if ((planned || leadingNonEquality) && join.ResidualPredicate is null && (exposedLeft ? rightRows : leftRows) > 0.0)
+            {
+                var probability = PlannedJoinSelectivity(leftStats, rightStats, PlannedJoinPredicate.From(join), JoinUtility.TypeOf(join.Kind), options, leftProps, rightProps);
+                return CardinalityConstants.ApplyRowFloor((exposedLeft ? leftRows : rightRows) * probability, options.DisableOneRowFloor);
+            }
         }
 
         double innerSel;
@@ -344,54 +532,15 @@ public static class JoinCeCalculator
         {
             innerSel = predSelectivities[0];
         }
+        else if (planned
+            && !JoinUtility.FilteringJoin(JoinUtility.TypeOf(join.Kind))
+            && (join.Predicates.All(p => p.Operator == ComparisonOperator.Equal) || !(IsFiltered(leftStats) || IsFiltered(rightStats))))
+        {
+            innerSel = PlannedJoinSelectivity(leftStats, rightStats, PlannedJoinPredicate.From(join), JoinUtility.Inner, options, leftProps, rightProps);
+        }
         else if (options.Estimator == CardinalityEstimator.New)
         {
-            var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
-            var eqColsL = eqPreds.Select(p => p.LeftCol).ToList();
-            var eqColsR = eqPreds.Select(p => p.RightCol).ToList();
-            if (eqPreds.Count >= 2 && eqPreds.Count == join.Predicates.Count)
-            {
-                var useSimple = JoinCardinalityEstimator.UseSimpleContainment(options);
-                var cL = Math.Max(1.0, useSimple ? leftRows : leftStats.BaseRowCount);
-                var cR = Math.Max(1.0, useSimple ? rightRows : rightStats.BaseRowCount);
-
-                double dLeft;
-                if (leftStats.TryFindMultiColDensity(eqColsL, out var lDens))
-                {
-                    dLeft = 1.0 / Math.Max(1e-12, lDens);
-                }
-                else
-                {
-                    var leftDistincts = eqColsL
-                        .Select(c => leftStats.ColumnStats.TryGetValue(c, out var info)
-                            ? Math.Max(1.0, info.DistinctCount)
-                            : Math.Sqrt(cL))
-                        .ToList();
-                    dLeft = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(cL, leftDistincts, options);
-                }
-
-                double dRight;
-                if (rightStats.TryFindMultiColDensity(eqColsR, out var rDens))
-                {
-                    dRight = 1.0 / Math.Max(1e-12, rDens);
-                }
-                else
-                {
-                    var rightDistincts = eqColsR
-                        .Select(c => rightStats.ColumnStats.TryGetValue(c, out var info)
-                            ? Math.Max(1.0, info.DistinctCount)
-                            : Math.Sqrt(cR))
-                        .ToList();
-                    dRight = GroupByAndTopCardinalityEstimator.CombineDistinctCounts(cR, rightDistincts, options);
-                }
-
-                var compositeSel = CardinalityConstants.ClampSelectivity(1.0 / Math.Max(1.0, Math.Max(dLeft, dRight)));
-                innerSel = CardinalityConstants.ClampSelectivity(Math.Min(compositeSel, predSelectivities.Min()));
-            }
-            else
-            {
-                innerSel = FilterCardinalityEstimator.CombineAnd(predSelectivities, options);
-            }
+            innerSel = FilterCardinalityEstimator.CombineAnd(predSelectivities, options);
         }
         else
         {
@@ -940,8 +1089,8 @@ public static class JoinCeCalculator
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
         var leftExposedJoin = actualKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
         var assumeDependent = options.AssumeJoinPredicateDependsOnFilters;
-        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin), options.EffectiveCompatibilityLevel);
-        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin), options.EffectiveCompatibilityLevel);
+        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin), options.IntervalTranslationLevel);
+        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin), options.IntervalTranslationLevel);
         if (pred.Operator == ComparisonOperator.Equal
             && ((leftHist is null && IsConstrainedNonIntegerHistogramColumn(lInfo, leftStats, pred.LeftCol))
                 || (rightHist is null && IsConstrainedNonIntegerHistogramColumn(rInfo, rightStats, pred.RightCol))))

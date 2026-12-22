@@ -396,7 +396,7 @@ public class CardUtilSql12Tests
         var histograms = new string?[2];
 
         var succeeded = CardUtilSql12.TryGetHistogramsForFunctionComparisonJoin<string>(
-            [other, function], [false, false], 0, 1, continueOnFailure, histograms, out var column);
+            [other.Side, function.Side], [false, false], 0, 1, continueOnFailure, histograms, out var column);
 
         Assert.Equal(!failOtherSide, succeeded);
         Assert.Equal("column", column);
@@ -411,7 +411,7 @@ public class CardUtilSql12Tests
         var histograms = new string?[2];
 
         var succeeded = CardUtilSql12.TryGetHistogramsForFunctionComparisonJoin<string>(
-            [function, other], [false, false], 0, 0, true, histograms, out var column);
+            [function.Side, other.Side], [false, false], 0, 0, true, histograms, out var column);
 
         Assert.False(succeeded);
         Assert.Null(column);
@@ -428,7 +428,7 @@ public class CardUtilSql12Tests
         var other = new FakeSide(build: "c") { SupportsJoinEstimation = false };
 
         CardUtilSql12.TryGetHistogramsForFunctionComparisonJoin<string>(
-            [function, other], [sideFlag, false], estimationFlags, 0, false, new string?[2], out _);
+            [function.Side, other.Side], [sideFlag, false], estimationFlags, 0, false, new string?[2], out _);
 
         Assert.Equal(expected, function.Extended);
     }
@@ -474,28 +474,28 @@ public class CardUtilSql12Tests
         }
     }
 
-    private sealed class FakeSide(string? build, string? collection = null) : IFunctionJoinSide<string>
+    private sealed class FakeSide(string? build, string? collection = null)
     {
         public int StatisticsType { get; init; }
 
         public bool SupportsJoinEstimation { get; init; } = true;
 
-        public bool CanBuildHistogram => build is not null;
-
         public bool Extended { get; private set; }
 
-        public string? FunctionColumnHistogram() => "column";
-
-        public string? CollectionHistogram(bool extended)
-        {
-            Extended = extended;
-            return collection;
-        }
-
-        public string? BuildHistogram(bool extended, uint estimationFlags)
-        {
-            Extended = extended;
-            return build;
-        }
+        public FunctionJoinSide<string> Side => new(
+            StatisticsType,
+            SupportsJoinEstimation,
+            build is not null,
+            () => "column",
+            extended =>
+            {
+                Extended = extended;
+                return collection;
+            },
+            (extended, _) =>
+            {
+                Extended = extended;
+                return build;
+            });
     }
 }

@@ -16,24 +16,36 @@ public sealed partial class ConstraintProperty
 
     private const int GreaterMask = 4;
 
+    private const int NullSafeEqualMask = 0x42;
+
+    private const int NullSafeNotEqualMask = 0x25;
+
     private static readonly IReadOnlyDictionary<ColRefId, IReadOnlyList<ConstComparison>> NoComparisons =
         new Dictionary<ColRefId, IReadOnlyList<ConstComparison>>();
 
-    public static readonly ConstraintProperty Empty = new([], NoComparisons, false);
+    public static readonly ConstraintProperty Empty = new([], NoComparisons, ColRefSet.Empty, ColRefSet.Empty, false);
 
-    public static readonly ConstraintProperty Contradiction = new([], NoComparisons, true);
+    public static readonly ConstraintProperty Contradiction = new([], NoComparisons, ColRefSet.Empty, ColRefSet.Empty, true);
 
     private readonly Dictionary<ColRefId, ConstraintDomain> _domains;
 
     private readonly IReadOnlyDictionary<ColRefId, IReadOnlyList<ConstComparison>> _comparisons;
 
+    private readonly ColRefSet _notNullColumns;
+
+    private readonly ColRefSet _constantColumns;
+
     private ConstraintProperty(
         Dictionary<ColRefId, ConstraintDomain> domains,
         IReadOnlyDictionary<ColRefId, IReadOnlyList<ConstComparison>> comparisons,
+        ColRefSet notNullColumns,
+        ColRefSet constantColumns,
         bool isContradiction)
     {
         _domains = domains;
         _comparisons = comparisons;
+        _notNullColumns = notNullColumns;
+        _constantColumns = constantColumns;
         IsContradiction = isContradiction;
     }
 
@@ -69,8 +81,28 @@ public sealed partial class ConstraintProperty
         }
 
         next[colRef] = list;
-        return new ConstraintProperty(_domains, next, false);
+        return new ConstraintProperty(_domains, next, _notNullColumns, _constantColumns, false);
     }
+
+    public ConstraintProperty AndNotNullColumns(ColRefSet columns)
+    {
+        if (IsContradiction || columns.IsSubsetOf(_notNullColumns))
+        {
+            return this;
+        }
+
+        if (columns.ToList().Any(column => _domains.TryGetValue(column, out var domain) && domain.Intervals.Count == 0))
+        {
+            return Contradiction;
+        }
+
+        return new ConstraintProperty(_domains, _comparisons, _notNullColumns.Union(columns), _constantColumns, false);
+    }
+
+    public ConstraintProperty AndConstantColumns(ColRefSet columns) =>
+        IsContradiction || columns.IsSubsetOf(_constantColumns)
+            ? this
+            : new ConstraintProperty(_domains, _comparisons, _notNullColumns, _constantColumns.Union(columns), false);
 
     public ConstraintDomain GetDomain(ColRefId colRef)
     {
@@ -79,7 +111,8 @@ public sealed partial class ConstraintProperty
             return ConstraintDomain.Contradiction;
         }
 
-        return _domains.TryGetValue(colRef, out var dom) ? dom : ConstraintDomain.Unconstrained;
+        var domain = _domains.TryGetValue(colRef, out var dom) ? dom : ConstraintDomain.Unconstrained;
+        return _notNullColumns.Contains(colRef) ? domain.Intersect(ConstraintDomain.NotNull) : domain;
     }
 
     public ConstraintProperty Constrain(ColRefId colRef, ConstraintDomain domain)
@@ -92,7 +125,7 @@ public sealed partial class ConstraintProperty
         var next = new Dictionary<ColRefId, ConstraintDomain>(_domains);
         var existing = next.TryGetValue(colRef, out var cur) ? cur : ConstraintDomain.Unconstrained;
         var intersected = existing.Intersect(domain);
-        if (intersected.IsContradiction)
+        if (intersected.IsContradiction || (intersected.Intervals.Count == 0 && _notNullColumns.Contains(colRef)))
         {
             return Contradiction;
         }
@@ -102,7 +135,7 @@ public sealed partial class ConstraintProperty
             next[colRef] = intersected;
         }
 
-        return new ConstraintProperty(next, _comparisons, false);
+        return new ConstraintProperty(next, _comparisons, _notNullColumns, _constantColumns, false);
     }
 
     public ConstraintProperty Intersect(ConstraintProperty other)
@@ -136,7 +169,7 @@ public sealed partial class ConstraintProperty
             }
         }
 
-        return result;
+        return result.AndNotNullColumns(other._notNullColumns).AndConstantColumns(other._constantColumns);
     }
 
     public ConstraintProperty Union(ConstraintProperty other)
@@ -166,7 +199,9 @@ public sealed partial class ConstraintProperty
             }
         }
 
-        return new ConstraintProperty(result, NoComparisons, false);
+        var notNull = ColRefSet.From(_notNullColumns.Union(other._notNullColumns).ToList()
+            .Where(column => !GetDomain(column).AllowsNull && !other.GetDomain(column).AllowsNull));
+        return new ConstraintProperty(result, NoComparisons, notNull, ColRefSet.Empty, false);
     }
 
     public ConstraintProperty Remap(IReadOnlyList<ColRefId> childColumns, IReadOnlyList<ColRefId> parentColumns)
@@ -189,6 +224,15 @@ public sealed partial class ConstraintProperty
             }
 
             result = result.CopyComparisonsFrom(this, childColumns[i], parentColumns[i]);
+            if (_notNullColumns.Contains(childColumns[i]))
+            {
+                result = result.AndNotNullColumns(ColRefSet.Singleton(parentColumns[i]));
+            }
+
+            if (_constantColumns.Contains(childColumns[i]))
+            {
+                result = result.AndConstantColumns(ColRefSet.Singleton(parentColumns[i]));
+            }
         }
 
         return equivalences.Classes.Count == 0 ? result : result.PropagateEquivalences(equivalences);
@@ -258,25 +302,21 @@ public sealed partial class ConstraintProperty
     {
         ArgumentNullException.ThrowIfNull(pred);
 
-        return ExtractFromBoundScalar(
-            LiteralBindingScope.Current == LiteralBinding.SimpleParameterized ? LiteralParameterizer.Apply(pred) : pred,
-            equivalences,
-            colRefs);
+        var bound = LiteralBindingScope.Current == LiteralBinding.SimpleParameterized ? LiteralParameterizer.Apply(pred) : pred;
+        var rejected = ColRefSet.From(bound.UsedColRefs().ToList().Where(bound.IsNullRejecting));
+        return ExtractFromBoundScalar(bound, equivalences, colRefs, rejected);
     }
 
     private static ConstraintProperty ExtractFromBoundScalar(
         ScalarOp pred,
         ColRefEquivalenceClasses? equivalences,
-        ColRefTable? colRefs)
+        ColRefTable? colRefs,
+        ColRefSet notNullColumns)
     {
-        var prop = ExtractCore(pred, colRefs);
-        if (prop.IsContradiction)
-        {
-            return prop;
-        }
-
         var mergedEq = CollectEquivalences(pred, equivalences ?? ColRefEquivalenceClasses.Empty);
-        return prop.PropagateEquivalences(mergedEq, colRefs);
+        return ExtractCore(pred, colRefs, mergedEq)
+            .AndNotNullColumns(notNullColumns)
+            .PropagateEquivalences(mergedEq, colRefs);
     }
 
     public ConstraintProperty PropagateEquivalences(ColRefEquivalenceClasses? equivalences, ColRefTable? colRefs = null)
@@ -312,14 +352,14 @@ public sealed partial class ConstraintProperty
 
     private ColRefEquivalenceClasses AddConstantEqualityClasses(ColRefEquivalenceClasses classes)
     {
-        var byExpr = new Dictionary<ScalarOp, List<ColRefId>>();
+        var byExpr = new Dictionary<(ScalarOp Expr, int Mask), List<ColRefId>>();
         foreach (var (col, comparisons) in _comparisons)
         {
-            foreach (var comparison in comparisons.Where(c => c.Mask == EqualMask))
+            foreach (var comparison in comparisons.Where(c => IsEqualityMask(c.Mask)))
             {
-                if (!byExpr.TryGetValue(comparison.Expr, out var members))
+                if (!byExpr.TryGetValue((comparison.Expr, comparison.Mask), out var members))
                 {
-                    byExpr[comparison.Expr] = members = [];
+                    byExpr[(comparison.Expr, comparison.Mask)] = members = [];
                 }
 
                 members.Add(col);
@@ -349,10 +389,22 @@ public sealed partial class ConstraintProperty
                 continue;
             }
 
+            if (members.Any(prop._notNullColumns.Contains))
+            {
+                prop = prop.AndNotNullColumns(eqClass);
+                if (prop.IsContradiction)
+                {
+                    return Contradiction;
+                }
+            }
+
             var combined = ConstraintDomain.Unconstrained;
             foreach (var m in members)
             {
-                combined = combined.Intersect(prop.GetDomain(m));
+                if (prop._domains.TryGetValue(m, out var own))
+                {
+                    combined = combined.Intersect(own);
+                }
             }
 
             foreach (var m in members)
@@ -452,7 +504,7 @@ public sealed partial class ConstraintProperty
             }
 
             var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-            var checkProp = ExtractFromBoundScalar(boundScalar, null, colRefs);
+            var checkProp = ExtractFromBoundScalar(boundScalar, null, colRefs, ColRefSet.Empty);
             foreach (var col in checkProp.Domains.Keys)
             {
                 if (colRefs.Get(col).IsNullable && !ExplicitlyForbidsNull(boundScalar, col))
@@ -462,6 +514,8 @@ public sealed partial class ConstraintProperty
                             kv => kv.Key,
                             kv => kv.Key == col ? kv.Value.Union(ConstraintDomain.NullOnly) : kv.Value),
                         checkProp._comparisons,
+                        checkProp._notNullColumns,
+                        checkProp._constantColumns,
                         checkProp.IsContradiction);
                 }
             }
@@ -512,7 +566,13 @@ public sealed partial class ConstraintProperty
         return ExtractFromScalar(boundScalar, colRefs: colRefs);
     }
 
-    private static ConstraintProperty ExtractCore(ScalarOp pred, ColRefTable? colRefs)
+    private static bool SpansClasses(ScalarOp pred, ColRefEquivalenceClasses classes)
+    {
+        var columns = pred.UsedColRefs().ToList();
+        return columns.Count > 1 && columns.Any(column => !classes.AreEquivalent(columns[0], column));
+    }
+
+    private static ConstraintProperty ExtractCore(ScalarOp pred, ColRefTable? colRefs, ColRefEquivalenceClasses classes)
     {
         switch (pred)
         {
@@ -529,7 +589,7 @@ public sealed partial class ConstraintProperty
                 PredicateConjuncts.CollectConstraintConjuncts(andOp, conjuncts);
                 foreach (var child in conjuncts)
                 {
-                    acc = acc.Intersect(ExtractCore(child, colRefs));
+                    acc = acc.Intersect(ExtractCore(child, colRefs, classes));
                     if (acc.IsContradiction)
                     {
                         return Contradiction;
@@ -539,6 +599,9 @@ public sealed partial class ConstraintProperty
                 return acc;
             }
 
+            case ScaLogical { Operator: LogicalBoolOp.Or or LogicalBoolOp.Not } when SpansClasses(pred, classes):
+                return Empty;
+
             case ScaLogical { Operator: LogicalBoolOp.Or } orOp:
             {
                 if (orOp.Children.Count == 0)
@@ -546,10 +609,10 @@ public sealed partial class ConstraintProperty
                     return Empty;
                 }
 
-                var acc = ExtractCore(orOp.Children[0], colRefs);
+                var acc = ExtractCore(orOp.Children[0], colRefs, classes).PropagateEquivalences(classes, colRefs);
                 for (var i = 1; i < orOp.Children.Count; i++)
                 {
-                    acc = acc.Union(ExtractCore(orOp.Children[i], colRefs));
+                    acc = acc.Union(ExtractCore(orOp.Children[i], colRefs, classes).PropagateEquivalences(classes, colRefs));
                 }
 
                 return acc;
@@ -569,7 +632,7 @@ public sealed partial class ConstraintProperty
                 }
 
                 var twoValued = IsTwoValuedPredicate(child);
-                var inner = ExtractCore(child, colRefs);
+                var inner = ExtractCore(child, colRefs, classes);
                 if (!inner.IsContradiction && inner._domains.Count == 1 && !inner._domains.First().Value.IsUnconstrained)
                 {
                     var (col, dom) = inner._domains.First();
@@ -587,9 +650,8 @@ public sealed partial class ConstraintProperty
             case ScaIsNull { Child: ScaColRef colRef } isNull:
                 return Empty.Constrain(colRef.ColRef, isNull.IsNotNull ? ConstraintDomain.NotNull : ConstraintDomain.NullOnly);
 
-            case ScaComp { IsNullSafe: false } cmp when TryExtractVariableComparison(cmp, colRefs) is { } variableComparison:
-                return Empty
-                    .Constrain(variableComparison.Col, ConstraintDomain.NotNull)
+            case ScaComp cmp when TryExtractVariableComparison(cmp, colRefs) is { } variableComparison:
+                return (cmp.IsNullSafe ? Empty : Empty.Constrain(variableComparison.Col, ConstraintDomain.NotNull))
                     .AndComparison(variableComparison.Col, variableComparison.Expr, variableComparison.Mask);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol, IsNullSafe: false }:
@@ -676,7 +738,7 @@ public sealed partial class ConstraintProperty
             return null;
         }
 
-        var mask = ComparisonMask(cmp.Operator);
+        var mask = ComparisonMask(cmp.Operator, cmp.IsNullSafe);
         ScaColRef column;
         ScalarOp other;
         if (cmp.Left is ScaColRef leftColumn)
@@ -764,8 +826,12 @@ public sealed partial class ConstraintProperty
         }
     }
 
-    private static int ComparisonMask(ComparisonOperator op) => op switch
+    private static bool IsEqualityMask(int mask) => mask is EqualMask or NullSafeEqualMask;
+
+    private static int ComparisonMask(ComparisonOperator op, bool isNullSafe = false) => op switch
     {
+        ComparisonOperator.Equal when isNullSafe => NullSafeEqualMask,
+        ComparisonOperator.NotEqual when isNullSafe => NullSafeNotEqualMask,
         ComparisonOperator.LessThan => LessMask,
         ComparisonOperator.Equal => EqualMask,
         ComparisonOperator.LessThanOrEqual => LessMask | EqualMask,
@@ -775,7 +841,7 @@ public sealed partial class ConstraintProperty
     };
 
     private static int CommuteMask(int mask) =>
-        (mask & EqualMask) | ((mask & LessMask) != 0 ? GreaterMask : 0) | ((mask & GreaterMask) != 0 ? LessMask : 0);
+        (mask & ~(LessMask | GreaterMask)) | ((mask & LessMask) != 0 ? GreaterMask : 0) | ((mask & GreaterMask) != 0 ? LessMask : 0);
 
     private static bool CanExtractExactDomain(ColRefId col, object? value, ColRefTable? colRefs)
     {

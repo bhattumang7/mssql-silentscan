@@ -74,6 +74,12 @@ public sealed class CardinalityEstimatorUnitTests
     }
 
     [Fact]
+    public void ExponentialBackoffBelowTheSmallestNormalDoubleIsZero()
+    {
+        Assert.Equal(0.0, FilterCardinalityEstimator.CombineAnd([1e-300, 1e-20], CardinalityModelOptions.New(160)));
+    }
+
+    [Fact]
     public void FixedRowSources_AndTopClamping_MatchEngineRules()
     {
         var tv = MakeNoStatsTable(5000, CatalogTableKind.TableVariable);
