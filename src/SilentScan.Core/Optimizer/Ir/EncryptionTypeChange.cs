@@ -14,8 +14,6 @@ public static class EncryptionTypeChange
 {
     private const byte EncryptedFlag = 0x10;
 
-    private const byte ClearEncryptedFlag = 0xef;
-
     private const int CharacterEncryptionKind = 2;
 
     private const int FixedPointFirst = 10;
@@ -36,8 +34,7 @@ public static class EncryptionTypeChange
 
     public static bool IsEncrypted(TypeInfo type) => (type.Flags & EncryptedFlag) != 0 && type.Xvt != TdsTypeCode.UserDefined;
 
-    public static TypeInfo Unencrypted(TypeInfo type) =>
-        new(type.UnencryptedXvt, (byte)(type.Flags & ClearEncryptedFlag), type.EncryptionWord1C, type.EncryptionByte1E, type.EncryptionByte1F, type.CollationWord);
+    public static TypeInfo Unencrypted(TypeInfo type) => EncryptedTypeShapes.Unencrypted(type);
 
     public static bool IsNonUnicodeOrEncryptedNonUnicode(TypeInfo type) =>
         IsNonUnicode(type.Xvt) || (IsEncrypted(type) && IsNonUnicode(type.UnencryptedXvt));

@@ -5,11 +5,14 @@ public static class ChildTypeScan
 {
     private const byte UnknownTypeCode = 0;
 
-    public static bool HasChildWithUnknownType(EngineExpr parent, int firstChild)
+    public static bool HasChildWithUnknownType(EngineExpr parent, int firstChild) =>
+        HasUnknownTypeCode(parent.ChildCount, index => parent.Children[index].ResultTypeCode, firstChild);
+
+    public static bool HasUnknownTypeCode(int childCount, Func<int, byte> typeCodeAt, int firstChild)
     {
-        for (var index = (uint)firstChild; index < (uint)parent.ChildCount; index++)
+        for (var index = (uint)firstChild; index < (uint)childCount; index++)
         {
-            if (parent.Children[(int)index].ResultTypeCode == UnknownTypeCode)
+            if (typeCodeAt((int)index) == UnknownTypeCode)
             {
                 return true;
             }
