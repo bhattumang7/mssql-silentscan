@@ -45,7 +45,6 @@ public sealed class BoundSelectPipelineTests
     }
 
     [Theory]
-    [InlineData("SELECT k, SUM(id) FROM a;", 8120)]
     [InlineData("SELECT k FROM a GROUP BY id;", 8120)]
     [InlineData("SELECT k FROM a GROUP BY k HAVING id > 1;", 8121)]
     [InlineData("SELECT 1 FROM a GROUP BY 1;", 164)]
@@ -59,12 +58,23 @@ public sealed class BoundSelectPipelineTests
     }
 
     [Theory]
-    [InlineData("SELECT COUNT(*) FROM a;")]
-    [InlineData("SELECT COUNT_BIG(id) FROM a;")]
-    [InlineData("SELECT k FROM a GROUP BY k HAVING MAX(id) > 1;")]
-    public void AnAggregateQueryNamesTheStepThatIsNotPorted(string sql)
+    [InlineData("SELECT COUNT(*) FROM a;", TdsTypeCode.SqlInt)]
+    [InlineData("SELECT COUNT_BIG(id) FROM a;", TdsTypeCode.BigInt)]
+    [InlineData("SELECT MAX(n) FROM b;", TdsTypeCode.BigInt)]
+    public void TypesAggregates(string sql, byte type)
     {
-        Assert.StartsWith("TransformAggregateList", Assert.Throws<NotSupportedException>(() => Bind(sql)).Message, StringComparison.Ordinal);
+        Assert.Equal(type, Assert.Single(Bind(sql).Output).Type.Xvt);
+    }
+
+    [Theory]
+    [InlineData("SELECT SUM(COUNT(id)) FROM a;", 130)]
+    [InlineData("SELECT k FROM a GROUP BY COUNT(id);", 144)]
+    [InlineData("SELECT id FROM a WHERE COUNT(id) > 1;", 147)]
+    [InlineData("SELECT a.id FROM a JOIN b ON COUNT(a.id) > 1;", 1015)]
+    [InlineData("SELECT SUM(id), k FROM a;", 8120)]
+    public void RaisesTheAggregateErrors(string sql, int number)
+    {
+        Assert.Equal(number, Assert.Throws<EngineErrorException>(() => Bind(sql)).Number);
     }
 
     [Theory]
@@ -88,6 +98,8 @@ public sealed class BoundSelectPipelineTests
     [InlineData("SELECT a.id FROM a CROSS APPLY b;", "SelectQuery(Project(Apply(Get,Get)))")]
     [InlineData("SELECT a.id FROM a, b, b c;", "SelectQuery(Project(Join(Join(Get,Get),Get)))")]
     [InlineData("SELECT DISTINCT a.k FROM a;", "SelectQuery(GroupBy(Project(Get)))")]
+    [InlineData("SELECT COUNT(*), MAX(id), COUNT(*) FROM a;", "SelectQuery(Project(GroupBy(Get)))")]
+    [InlineData("SELECT a.k, COUNT(*) FROM a GROUP BY a.k HAVING MAX(a.id) > 1;", "SelectQuery(Project(Select(GroupBy(Get))))")]
     [InlineData("SELECT a.k FROM a WHERE a.id > 1 GROUP BY a.k HAVING a.k > 1;", "SelectQuery(Project(Select(GroupBy(Select(Get)))))")]
     public void BindsJoinTrees(string sql, string shape)
     {
@@ -108,6 +120,12 @@ public sealed class BoundSelectPipelineTests
         var name = node.Operator.GetType().Name.Replace("Operator", string.Empty, StringComparison.Ordinal);
         var children = node.Children.Where(child => child?.Operator is SilentScan.Core.Optimizer.Ir.Operators.RelationalOperator).ToArray();
         return children.Length == 0 ? name : $"{name}({string.Join(",", children.Select(child => Shape(child!)))})";
+    }
+
+    [Fact]
+    public void AColumnBeforeTheFirstAggregateNamesTheStepThatIsNotRead()
+    {
+        Assert.StartsWith("SetGrouped", Assert.Throws<NotSupportedException>(() => Bind("SELECT k, SUM(id) FROM a;")).Message, StringComparison.Ordinal);
     }
 
     [Theory]

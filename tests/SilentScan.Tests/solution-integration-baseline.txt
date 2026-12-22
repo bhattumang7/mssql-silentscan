@@ -54,7 +54,6 @@ file SilentScan.Core/Optimizer/Ir/QueryDependencyList.cs
 file SilentScan.Core/Optimizer/Ir/QueryHintList.cs
 file SilentScan.Core/Optimizer/Ir/RewindRestriction.cs
 file SilentScan.Core/Optimizer/Ir/RowSecurityBinder.cs
-file SilentScan.Core/Optimizer/Ir/ScalarTreeBinding.cs
 file SilentScan.Core/Optimizer/Ir/ServerFeatureGates.cs
 file SilentScan.Core/Optimizer/Ir/SizedTypeConstruction.cs
 file SilentScan.Core/Optimizer/Ir/SpatialFeatureSwitch.cs
@@ -126,7 +125,6 @@ type PropagatingReference
 type PseudoTableNameSpace
 type RowSecurityBinder
 type ScalarTreeBinder
-type ScalarTreeBinding
 type SelectQueryOperatorNameSpace
 type SystemProcedureFilter
 type TableMetadata

@@ -81,8 +81,9 @@ public sealed class JoinOperator(object arena, BoundJoinType joinType, uint line
             throw new NotSupportedException("AllowNodeTablesBelowJoinsInMatch");
         }
 
-        binder.BindPredicate(node.Children[2]!, frame);
-        binder.CheckGroupingAt(node.Children[2]!, frame);
+        var predicate = binder.BindScalar(node.Children[2]!, frame, SelectScalarBinding.NoContext);
+        node.Children[2] = predicate;
+        binder.CheckGroupingAt(predicate, frame);
         frame.Byte54 = (byte)((frame.Byte54 & ~HintedPredicateBit) | (before & HintedPredicateBit));
     }
 

@@ -57,8 +57,12 @@ public sealed class QuerySpecificationOperator(object arena, uint lineNumber) : 
         frame.NameSpace = space;
         if (child.Grouping is { } grouping && !binder.HasErrors)
         {
-            TransformAggregateList(input, list);
             TransformGroupByList(grouping);
+            if (ReferenceEquals(grouping, child.CreatedGrouping))
+            {
+                grouping.Children[0] = input;
+                input = grouping;
+            }
         }
 
         var result = new BoundExpression(new ProjectOperator(Arena, BoundClassCode.Project, LineNumber), input, list);
@@ -84,18 +88,8 @@ public sealed class QuerySpecificationOperator(object arena, uint lineNumber) : 
 
     private static void BindTop() => throw new NotSupportedException(nameof(BindTop));
 
-    private static void TransformAggregateList(BoundExpression input, BoundExpression list)
-    {
-        var having = input.Operator is SelectOperator { FiltersGroups: true } ? input.Children[1] : null;
-        if (HasAggregate(list) || (having is not null && HasAggregate(having)))
-        {
-            throw new NotSupportedException("TransformAggregateList: aggregate columns of the group by");
-        }
-    }
-
-    private static bool HasAggregate(BoundExpression expression) =>
-        expression.Operator is BoundAggregate || expression.Children.Any(child => child is not null && HasAggregate(child));
-
     private void TransformGroupByList(BoundExpression grouping) =>
-        grouping.Children[1] = new BoundExpression(new ElementListOperator(Arena, LineNumber));
+        grouping.Children[1] = new BoundExpression(
+            new ElementListOperator(Arena, LineNumber),
+            [.. ((GroupByOperator)grouping.Operator).Aggregates]);
 }

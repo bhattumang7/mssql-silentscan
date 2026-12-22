@@ -16,6 +16,53 @@ public sealed class GroupByOperator(object arena, int classNo, uint lineNumber) 
 
     public IList<ValueReference> Grouping { get; } = [];
 
+    private readonly List<BoundExpression> aggregates = [];
+
+    public IReadOnlyList<BoundExpression> Aggregates => aggregates;
+
+    public BoundExpression MoveAggregate(BoundExpression aggregate)
+    {
+        ArgumentNullException.ThrowIfNull(aggregate);
+        var element = aggregates.Find(item => Matches(item.Children[0]!, aggregate));
+        if (element is null)
+        {
+            var created = new ComputedValueReference(string.Empty, 0, false);
+            element = new BoundExpression(new SelectElementOperator(Arena, aggregate.Operator.LineNumber, created), aggregate);
+            created.Element = element;
+            aggregates.Add(element);
+        }
+
+        var value = ((SelectElementOperator)element.Operator).Value;
+        var reference = new IdentifierOperator(Arena, BoundOperator.EmptyType, aggregate.Operator.LineNumber, value);
+        reference.SetType(element.Children[0]!.Operator.Type);
+        reference.Coercibility = element.Children[0]!.Operator.Coercibility;
+        return new BoundExpression(reference);
+    }
+
+    private static bool Matches(BoundExpression left, BoundExpression right)
+    {
+        if (left.Operator is IdentifierOperator first)
+        {
+            return right.Operator is IdentifierOperator second && ReferenceEquals(first.Value, second.Value);
+        }
+
+        if (left.Operator.ClassNo != right.Operator.ClassNo)
+        {
+            return false;
+        }
+
+        var same = (left.Operator, right.Operator) switch
+        {
+            (BoundAggregate one, BoundAggregate other) => one.Kind == other.Kind && one.Distinct == other.Distinct && one.Type == other.Type,
+            (BoundConstant one, BoundConstant other) => one.Type == other.Type && one.Value == other.Value,
+            _ => throw new NotSupportedException($"FMatchExpr of {left.Operator.GetType().Name}"),
+        };
+        return same
+            && left.Children.Length == right.Children.Length
+            && left.Children.Zip(right.Children).All(pair => ReferenceEquals(pair.First, pair.Second)
+                || (pair.First is not null && pair.Second is not null && Matches(pair.First, pair.Second)));
+    }
+
     protected override void BindNode(BoundExpression node, SelectBinder binder, SelectFrame frame)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -43,7 +90,7 @@ public sealed class GroupByOperator(object arena, int classNo, uint lineNumber) 
 
     private void BindGroupingColumn(BoundExpression column, SelectBinder binder, SelectFrame frame)
     {
-        binder.BindScalar(column, frame, true);
+        column = binder.BindScalar(column, frame, SelectScalarBinding.GroupByListContext);
         if (binder.HasErrors)
         {
             return;

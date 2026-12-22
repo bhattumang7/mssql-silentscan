@@ -12,16 +12,15 @@ public sealed class BoundPipelineShadowTests(ITestOutputHelper output)
     public void TheShadowLeavesFindingsOfTheFixturesUnchanged()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "fixtures");
-        var parsed = Directory.EnumerateFiles(root, "*.sql", SearchOption.AllDirectories)
-            .Order(StringComparer.Ordinal)
-            .Select(SqlScriptParser.ParseFile)
-            .ToList();
         var shadow = new BoundPipelineShadow();
+        foreach (var path in Directory.EnumerateFiles(root, "*.sql", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var parsed = new[] { SqlScriptParser.ParseFile(path) };
+            var off = ScanReportBuilder.BuildFromParseResults(parsed, CatalogBuilder.Build(parsed), null, null, null, applyCatalogPasses: true);
+            var on = ScanReportBuilder.BuildFromParseResults(parsed, CatalogBuilder.Build(parsed), null, null, null, applyCatalogPasses: true, shadow);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(off), System.Text.Json.JsonSerializer.Serialize(on));
+        }
 
-        var off = ScanReportBuilder.BuildFromParseResults(parsed, CatalogBuilder.Build(parsed), null, null, null, applyCatalogPasses: true);
-        var on = ScanReportBuilder.BuildFromParseResults(parsed, CatalogBuilder.Build(parsed), null, null, null, applyCatalogPasses: true, shadow);
-
-        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(off), System.Text.Json.JsonSerializer.Serialize(on));
         Assert.NotEmpty(shadow.Records);
         foreach (var group in shadow.Records.GroupBy(record => (record.Outcome, record.Detail)).OrderByDescending(group => group.Count()))
         {

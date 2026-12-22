@@ -34,8 +34,8 @@ public sealed class SelectOperator(object arena, bool filtersGroups, uint lineNu
         }
 
         frame.State = FiltersGroups ? GroupFilterState : FilterState;
-        var predicate = node.Children[1]!;
-        binder.BindPredicate(predicate, frame);
+        var predicate = binder.BindScalar(node.Children[1]!, frame, SelectScalarBinding.NoContext);
+        node.Children[1] = predicate;
         binder.CheckGroupingAt(predicate, frame);
     }
 }

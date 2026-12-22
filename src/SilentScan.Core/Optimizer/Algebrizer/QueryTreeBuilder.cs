@@ -67,16 +67,13 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
                 new BoundExpression(new ElementListOperator(arena, Line(grouping)), columns));
         }
 
-        else if (specification.SelectElements.Any(HasAggregate) || (specification.HavingClause is { } filter && HasAggregate(filter)))
-        {
-            input = new BoundExpression(
-                new GroupByOperator(arena, BoundClassCode.GroupBy, Line(specification)),
-                input,
-                new BoundExpression(new ElementListOperator(arena, Line(specification))));
-        }
-
         if (specification.HavingClause is { } having)
         {
+            if (specification.GroupByClause is null)
+            {
+                throw new NotSupportedException("HAVING without GROUP BY");
+            }
+
             input = new BoundExpression(new SelectOperator(arena, true, Line(having)), input, Condition(having.SearchCondition));
         }
 
@@ -92,21 +89,6 @@ public sealed class QueryTreeBuilder(BindSession session, object arena)
             HasTop = specification.TopRowFilter is not null,
         };
         return new BoundExpression(operation, input, new BoundExpression(new ElementListOperator(arena, Line(specification)), elements));
-    }
-
-    private static bool HasAggregate(TSqlFragment fragment)
-    {
-        var finder = new AggregateFinder();
-        fragment.Accept(finder);
-        return finder.Found;
-    }
-
-    private sealed class AggregateFinder : TSqlFragmentVisitor
-    {
-        public bool Found { get; private set; }
-
-        public override void Visit(FunctionCall node) =>
-            Found |= node.OverClause is null && AggregateKinds.Of(node.FunctionName.Value.ToUpperInvariant()) is not null;
     }
 
     private BoundExpression From(QuerySpecification specification)
