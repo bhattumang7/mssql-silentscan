@@ -17,7 +17,8 @@ public sealed class AdaptiveJoinRule : IEngineRule
 
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
+        expr.Op is RelJoin join ? JoinImplementationPromise.ForHash(join, expr, context) : 0;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false, Hint: JoinHint.None } join

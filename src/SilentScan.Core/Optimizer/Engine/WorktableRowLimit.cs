@@ -32,6 +32,8 @@ internal sealed class WorktableRowLimit(bool robustPlan)
 
     private const int HashedLengthPrefixBytes = 2;
 
+    private const int RowNumberBytes = 8;
+
     private static readonly RecordColumn[] HashHeader =
     [
         new RecordColumn(4, false, false),
@@ -45,6 +47,8 @@ internal sealed class WorktableRowLimit(bool robustPlan)
 
     private int refusedParts;
 
+    public bool RobustPlan => robustPlan;
+
     public int? ErrorNumber =>
         (refusedParts & FixedPartTooWide) != 0
             ? FixedRowTooWide
@@ -52,7 +56,7 @@ internal sealed class WorktableRowLimit(bool robustPlan)
 
     public bool Refuses(PhysicalPlanNode top, PhysicalPlanNode produced, PhysicalPlanNode input, EngineGroupExpr expression, int groupId, EngineMemo memo, IReadOnlyList<ColRefSortKey> requiredOrder)
     {
-        var parts = EnforcerParts(top, produced, input, expression, groupId, memo, requiredOrder) | OperatorParts(produced, expression, memo);
+        var parts = EnforcerParts(top, produced, input, expression, groupId, memo, requiredOrder) | OperatorParts(produced, expression, groupId, memo);
         if ((parts & FixedPartTooWide) == 0 && !(robustPlan && (parts & OverflowablePartTooWide) != 0))
         {
             return false;
@@ -159,7 +163,7 @@ internal sealed class WorktableRowLimit(bool robustPlan)
         var parts = 0;
         for (var node = top; node is not null && !ReferenceEquals(node, input); node = node.Children.Count > 0 ? node.Children[0] : null)
         {
-            if (node.Kind == PhysicalOperatorKind.Sort && !node.IsBatchMode)
+            if (node.Kind == PhysicalOperatorKind.Sort)
             {
                 parts |= GroupParts(groupId, memo, ColRefSet.From(requiredOrder.Select(static key => key.ColRef)), []);
             }
@@ -169,7 +173,7 @@ internal sealed class WorktableRowLimit(bool robustPlan)
             }
         }
 
-        if (expression.Op is RelGroupBy && produced is { Kind: PhysicalOperatorKind.Sort, IsBatchMode: false, Details.IsDistinctSort: true })
+        if (expression.Op is RelGroupBy && produced is { Kind: PhysicalOperatorKind.Sort, Details.IsDistinctSort: true })
         {
             parts |= GroupParts(groupId, memo, ColRefSet.Empty, []);
         }
@@ -181,7 +185,7 @@ internal sealed class WorktableRowLimit(bool robustPlan)
         return parts;
     }
 
-    private static int OperatorParts(PhysicalPlanNode node, EngineGroupExpr expression, EngineMemo memo)
+    private static int OperatorParts(PhysicalPlanNode node, EngineGroupExpr expression, int groupId, EngineMemo memo)
     {
         var inputs = expression.ChildGroupIds;
         var parts = 0;
@@ -209,11 +213,14 @@ internal sealed class WorktableRowLimit(bool robustPlan)
             case PhysicalOperatorKind.MergeJoin when inputs.Count == 2 && node.Details.IsManyToMany && expression.Op is RelJoin join:
                 parts |= GroupParts(inputs[1], memo, ColRefSet.Empty, MarksInnerRows(join.Kind) ? InnerMatchColumn : []);
                 break;
+            case PhysicalOperatorKind.HashUnion:
+                parts |= GroupParts(groupId, memo, ColRefSet.Empty, HashHeader);
+                break;
             case PhysicalOperatorKind.HashAggregate when expression.Op is RelGroupBy groupBy:
                 parts |= HashAggregateParts(groupBy, memo.ColRefs);
                 break;
-            case PhysicalOperatorKind.Filter when expression.Op is RelSequenceProject { HasFramingClause: true, IsWholePartitionFrame: false } window && inputs.Count == 1:
-                parts |= GroupParts(inputs[0], memo, ColRefSet.Empty, window.IsRangeFrame ? RangeFrameColumn : []);
+            case PhysicalOperatorKind.Filter when expression.Op is RelSequenceProject { IsWholePartitionFrame: false } window && inputs.Count == 1 && (window.IsRangeFrame || window.RowsFrameColumns > 0):
+                parts |= WindowSpoolParts(inputs[0], memo, window);
                 break;
         }
 
@@ -222,6 +229,22 @@ internal sealed class WorktableRowLimit(bool robustPlan)
 
     private static bool MarksInnerRows(JoinKind kind) =>
         kind is JoinKind.RightSemi or JoinKind.RightAntiSemi or JoinKind.RightOuter or JoinKind.FullOuter;
+
+    private static int WindowSpoolParts(int groupId, EngineMemo memo, RelSequenceProject window)
+    {
+        var added = window.IsRangeFrame
+            ? RangeFrameColumn
+            : Enumerable.Repeat(new RecordColumn(RowNumberBytes, false, false), window.RowsFrameColumns).ToArray();
+        if (Measure(SpooledColumns(memo.GetGroup(groupId).Properties.OutputCols, memo.ColRefs, added)) == 0)
+        {
+            return 0;
+        }
+
+        return Measure(SpooledColumns(memo.NeededColumns(groupId), memo.ColRefs, added));
+    }
+
+    private static IEnumerable<RecordColumn> SpooledColumns(ColRefSet columns, ColRefTable colRefs, RecordColumn[] added) =>
+        added.Concat(columns.ToList().Select(colRefs.Get).Where(static column => column.WindowCall is null).Select(static column => Column(column.Type)));
 
     private static int HashAggregateParts(RelGroupBy groupBy, ColRefTable colRefs)
     {

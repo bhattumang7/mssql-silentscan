@@ -17,7 +17,7 @@ public sealed class UnionArmsToConcatRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) => expr.Op is RelUnionArms;
 

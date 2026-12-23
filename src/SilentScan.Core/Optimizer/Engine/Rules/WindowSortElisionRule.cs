@@ -14,7 +14,7 @@ public sealed class WindowSortElisionRule : IEngineRule
 
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSequenceProject && expr.ChildGroupIds.Count == 1;

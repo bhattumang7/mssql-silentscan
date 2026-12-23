@@ -49,6 +49,21 @@ public sealed class MoveSorterTests
     [InlineData(
         "CommutedNl:457 CommutedHs:456 CommutedIdxLookup:458 CommutedLookup:458 Nl:457 Hs:456 IdxLookup:458 Lookup:458",
         "CommutedIdxLookup CommutedLookup IdxLookup Lookup Nl CommutedNl Hs CommutedHs")]
+    [InlineData(
+        "CommutedNl:457 CommutedSm:454 CommutedHs:456 CommutedIdxLookup:458 CommutedLookup:458 Nl:457 Sm:454 Hs:456 IdxLookup:458 Lookup:458",
+        "CommutedIdxLookup CommutedLookup IdxLookup Lookup Nl CommutedNl Hs CommutedHs Sm CommutedSm")]
+    [InlineData(
+        "CommutedNl:457 CommutedIdxLookup:458 CommutedLookup:458 Nl:457 IdxLookup:458 Lookup:458",
+        "CommutedIdxLookup CommutedLookup IdxLookup Lookup CommutedNl Nl")]
+    [InlineData(
+        "ROJsm:424 ROJhs:426 LOJnl:421 LOJsm:424 LOJhs:426 LookupLeft:425 LookupWhere:425",
+        "ROJhs LOJhs LookupLeft LookupWhere ROJsm LOJsm LOJnl")]
+    [InlineData(
+        "RSJsm:434 RSJhs:436 Remap:200 LSJnl:431 LSJsm:434 LSJhs:436 LookupLeft:435 LookupWhere:435",
+        "RSJhs LSJhs LookupLeft LookupWhere LSJsm RSJsm LSJnl Remap")]
+    [InlineData(
+        "CommutedNl:49 CommutedSm:424 CommutedHs:426 CommutedSort:50 CommutedIdxLookup:425 CommutedLookup:425 Nl:49 Sm:424 Hs:426 IdxLookup:425 Lookup:425",
+        "CommutedHs Hs CommutedIdxLookup CommutedLookup IdxLookup Lookup Sm CommutedSm CommutedSort CommutedNl Nl")]
     public void Sort_GivesTheMeasuredRuleOrders(string listed, string executed)
     {
         var moves = listed.Split(' ')

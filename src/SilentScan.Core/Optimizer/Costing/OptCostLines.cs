@@ -151,11 +151,11 @@ public sealed record OptCostLines(
             rebindFloor);
     }
 
-    public double Initial(double rows) => Math.Max((rows * InitialSlope) + InitialIntercept, InitialFloor);
+    public double Initial(double rows) => AtRows(rows, InitialSlope, InitialIntercept, InitialFloor);
 
-    public double Rewind(double rows) => Math.Max((rows * RewindSlope) + RewindIntercept, RewindFloor);
+    public double Rewind(double rows) => AtRows(rows, RewindSlope, RewindIntercept, RewindFloor);
 
-    public double Rebind(double rows) => Math.Max((rows * RebindSlope) + RebindIntercept, RebindFloor);
+    public double Rebind(double rows) => AtRows(rows, RebindSlope, RebindIntercept, RebindFloor);
 
     public double InitialAtGoal(double goal) => Initial(RowsAtGoal(Card, goal));
 
@@ -166,11 +166,14 @@ public sealed record OptCostLines(
     public double TotalToGoal(double goal, double rewinds, double rebinds)
     {
         var rows = RowsAtGoal(Card, goal);
-        var rewindPart = Rewind(rows) * rewinds;
+        var rewindPart = BestPlanComparison.Clamp(Rewind(rows) * rewinds);
         var initialPart = Initial(rows);
-        var rebindPart = Rebind(rows) * rebinds;
-        return (rewindPart + initialPart) + rebindPart;
+        var rebindPart = BestPlanComparison.Clamp(Rebind(rows) * rebinds);
+        return BestPlanComparison.Clamp(BestPlanComparison.Clamp(rewindPart + initialPart) + rebindPart);
     }
+
+    private static double AtRows(double rows, double slope, double intercept, double floor) =>
+        Math.Max(BestPlanComparison.Clamp(BestPlanComparison.Clamp(rows * slope) + intercept), floor);
 
     private static (double Slope, double Intercept, double Floor) Line(CpuIo first, CpuIo last, double card) =>
         LineFromTotals(first.Io + first.Cpu, last.Io + last.Cpu, card);

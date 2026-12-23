@@ -15,7 +15,8 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 16;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
+        expr.Op is RelSelect ? EngineImplementationPromise.ForIndexStrategy(expr) : EngineImplementationPromise.IndexStrategy;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSelect && expr.ChildGroupIds.Count == 1 && !SelectToIndexSeekRule.DriverCovers(expr, context);

@@ -445,7 +445,10 @@ public static partial class SqlAlgebrizer
                 AllAggregatesInvariantToDuplicates(spec.SelectElements, spec.HavingClause?.SearchCondition),
                 hasGroupingSets ? TryResolveGroupingSets(spec.GroupByClause!, ctx, scope) : null,
                 HasMinMaxOverStringOrBinary(spec.SelectElements, spec.HavingClause?.SearchCondition, ctx, scope),
-                aggregates);
+                aggregates)
+            {
+                EmptyGroupingList = spec.GroupByClause is not null && groupByCols.Count == 0 && !hasGroupingSets,
+            };
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -541,9 +544,14 @@ public static partial class SqlAlgebrizer
                 IsRowNumber: isRowNumber,
                 AggInputCols: winAggInputs.IsEmpty ? null : EquatableList.From(winAggInputs.ToList()),
                 RequiresRowMode: IsMinMaxOverStringOrBinary(winCall, ctx, scope) || RunsOnlyInRowMode(winCall, window.Order, window.Frame),
-                IsRangeFrame: window.Frame?.WindowFrameType == WindowFrameType.Range,
+                IsRangeFrame: window.Frame is null
+                    ? window.Order is { OrderByElements.Count: > 0 } && SpoolsUnderTheDefaultFrame(winCall.FunctionName.Value)
+                    : window.Frame.WindowFrameType == WindowFrameType.Range,
                 IsWholePartitionFrame: window.Frame?.Top.WindowDelimiterType == WindowDelimiterType.UnboundedPreceding
-                    && window.Frame.Bottom?.WindowDelimiterType == WindowDelimiterType.UnboundedFollowing);
+                    && window.Frame.Bottom?.WindowDelimiterType == WindowDelimiterType.UnboundedFollowing,
+                RowsFrameColumns: IsLagOrLead(winCall.FunctionName.Value)
+                    ? LagLeadFrameColumnCount(winCall)
+                    : RowsFrameColumnCount(window.Frame));
         }
 
         var (projectedOp, projScope, projCols) = BindProjection(current, spec.SelectElements, ctx, scope);
@@ -567,6 +575,39 @@ public static partial class SqlAlgebrizer
 
         outputScope = projScope;
         return current;
+    }
+
+    private static bool IsLagOrLead(string function) => AggregateKinds.Of(function) is AggregateKinds.Lag or AggregateKinds.Lead;
+
+    private static int LagLeadFrameColumnCount(FunctionCall call) =>
+        call.IgnoreRespectNulls is { Count: > 0 } words && string.Equals(words[0].Value, "IGNORE", StringComparison.OrdinalIgnoreCase)
+            ? 2
+            : 3;
+
+    private static bool SpoolsUnderTheDefaultFrame(string function) =>
+        AggregateKinds.Of(function) is not null && !IsLagOrLead(function)
+        || function.Equals("FIRST_VALUE", StringComparison.OrdinalIgnoreCase)
+        || function.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase);
+
+    private static int RowsFrameColumnCount(WindowFrameClause? frame)
+    {
+        if (frame is not { WindowFrameType: WindowFrameType.Rows })
+        {
+            return 0;
+        }
+
+        var bounds = 1;
+        if (frame.Top.WindowDelimiterType is WindowDelimiterType.ValuePreceding or WindowDelimiterType.ValueFollowing)
+        {
+            bounds++;
+        }
+
+        if (frame.Bottom?.WindowDelimiterType is WindowDelimiterType.ValuePreceding or WindowDelimiterType.ValueFollowing)
+        {
+            bounds++;
+        }
+
+        return bounds;
     }
 
     private static bool RunsOnlyInRowMode(FunctionCall call, OrderByClause? order, WindowFrameClause? frame)
@@ -1065,7 +1106,7 @@ public static partial class SqlAlgebrizer
                 return BindSyntheticTable(
                     qualifiedName,
                     alias,
-                    new SyntheticTableShape(isTriggerPseudo ? 1L : 100L, isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table, null, ExtractTableHints(named.TableHints, named.TableSampleClause is not null)),
+                    new SyntheticTableShape(isTriggerPseudo ? 1L : 100L, isTemp ? CatalogTableKind.TemporaryTable : CatalogTableKind.Table, null, ExtractTableHints(named.TableHints, named.TableSampleClause)),
                     ctx,
                     outerScope,
                     out localScope);
@@ -1093,8 +1134,9 @@ public static partial class SqlAlgebrizer
         }
     }
 
-    private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints, bool tableSample)
+    private static LogGetTableHints? ExtractTableHints(IList<TableHint>? hints, TableSampleClause? sample)
     {
+        var tableSample = sample is not null;
         if ((hints is null || hints.Count == 0) && !tableSample)
         {
             return null;
@@ -1133,9 +1175,14 @@ public static partial class SqlAlgebrizer
         }
 
         return forcedIndexes is not null || forceSeek || forceScan || tableSample || lockWords != 0
-            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan, tableSample, lockWords, seekIndex, seekColumnCount)
+            ? new LogGetTableHints(forcedIndexes, forceSeek, forceScan, tableSample, lockWords, seekIndex, seekColumnCount) { FullSample = IsFullSample(sample) }
             : null;
     }
+
+    private static bool IsFullSample(TableSampleClause? sample) =>
+        sample is { TableSampleClauseOption: not TableSampleClauseOption.Rows, SampleNumber: Literal literal }
+        && double.TryParse(literal.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var percent)
+        && percent is 100.0;
 
     internal static void SplitJoinCondition(
         ScalarOp cond,

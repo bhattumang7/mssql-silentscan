@@ -61,7 +61,7 @@ internal static class UnusedAggregateRemoval
         };
     }
 
-    private static bool MayReadAggregate(ScalarOp op) => op switch
+    internal static bool MayReadAggregate(ScalarOp op) => op switch
     {
         ScaColRef or ScaConst or ScaParam => false,
         ScaConvert convert => MayReadAggregate(convert.Child),

@@ -53,6 +53,7 @@ public sealed record RelJoin(
     bool IsNullAware = false,
     JoinHint Hint = JoinHint.None) : RelOp
 {
+    public JoinHint ReplacedHint { get; init; }
     public bool Allows(JoinHint algorithm) => Hint is JoinHint.None or JoinHint.Remote || Hint == algorithm;
 }
 
@@ -69,7 +70,10 @@ public sealed record RelGroupBy(
     EquatableList<EquatableList<ColRefId>>? GroupingSets = null,
     bool HasMinMaxOverStringOrBinary = false,
     EquatableList<GroupByAggregate>? Aggregates = null,
-    bool IsUnionDistinct = false) : RelOp;
+    bool IsUnionDistinct = false) : RelOp
+{
+    public bool EmptyGroupingList { get; init; }
+}
 
 public sealed record RelSort(RelOp Child, EquatableList<ColRefSortKey> OrderBy) : RelOp;
 
@@ -84,7 +88,8 @@ public sealed record RelSequenceProject(
     EquatableList<ColRefId>? AggInputCols = null,
     bool RequiresRowMode = false,
     bool IsRangeFrame = false,
-    bool IsWholePartitionFrame = false) : RelOp;
+    bool IsWholePartitionFrame = false,
+    int RowsFrameColumns = 0) : RelOp;
 
 public sealed record RelTop(
     RelOp Child,

@@ -96,8 +96,8 @@ internal sealed class EngineJoinContext(
                 : null;
     }
 
-    public bool TryAdjust(EngineDistinctContext output) =>
-        TryAdjust(Enumerable.Range(0, edges.Count).ToList(), new EngineDistinctContext(), 0, true, output);
+    public bool TryAdjust(EngineDistinctContext output, EngineDistinctContext? incoming = null) =>
+        TryAdjust(Enumerable.Range(0, edges.Count).ToList(), incoming ?? output.Copy(), 0, true, output);
 
     private bool TryAdjust(IReadOnlyList<int> edgeSet, EngineDistinctContext input, int side, bool isTop, EngineDistinctContext output)
     {

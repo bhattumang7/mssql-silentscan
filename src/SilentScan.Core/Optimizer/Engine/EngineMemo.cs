@@ -91,6 +91,12 @@ public sealed class EngineMemo
 
     internal WorktableRowLimit RowLimit { get; set; } = new(robustPlan: false);
 
+    internal Rules.UnionHintForms UnionForms { get; set; } = Rules.UnionHintForms.All;
+
+    internal bool UnionFormForced { get; set; }
+
+    internal JoinRuleGroups JoinRulesOff { get; set; }
+
     public ColRefTable ColRefs { get; }
 
     public DatabaseCatalog? Catalog { get; }
@@ -650,13 +656,32 @@ public sealed class EngineMemo
         if (remaining.Count == 0)
         {
             rows = anti.EstimatedRows;
-            stats = anti.Stats;
+            stats = anti.Stats.WithFilteredOuterJoin(FilteredOuterJoinStats(child.Stats, rows, nullTested, ceOptions));
             return true;
         }
 
         var rest = remaining.Count == 1 ? remaining[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.From(remaining));
         (rows, stats) = SingleTableCeCalculator.EstimateSelect(anti.Stats, rest, ColRefs, ceOptions, anti.Properties.EquivalenceClasses);
         return true;
+    }
+
+    internal static EngineStatsState FilteredOuterJoinStats(
+        EngineStatsState joined,
+        double rows,
+        List<ColRefId> nullTested,
+        CardinalityModelOptions ceOptions)
+    {
+        var tested = ColRefSet.From(nullTested);
+        var filtered = joined.ScaleRowsForFilter(rows, null, tested, ceOptions);
+        var stats = filtered
+            .WithColumns(filtered.ColumnStats.Values
+                .Where(info => tested.Contains(info.ColRef))
+                .Select(info => info with { DistinctCount = 1.0, NullFraction = 1.0, LeadingStats = null, AlignedHistogram = null })
+                .ToList())
+            .WithConstantColumns(tested);
+        return stats.JoinShape is { } shape
+            ? stats.WithJoinShape(shape with { Filtered = new FilteredJoin(joined, stats.RowCount, tested) })
+            : stats;
     }
 
     public int InsertRelOpWithChild(RelOp op, int childGroupId, CardinalityModelOptions ceOptions)
@@ -709,7 +734,7 @@ public sealed class EngineMemo
                     ColRefSet.From(proj.OutputCols),
                     proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList());
                 estRows = child.EstimatedRows;
-                outStats = ProjectedStats(child.Stats, proj);
+                outStats = ProjectedStats(child.Stats, proj, ceOptions);
                 avgBytes = Math.Max(11, proj.OutputCols.Count * 8);
                 break;
 
@@ -811,16 +836,33 @@ public sealed class EngineMemo
             ColRefSet.From(proj.OutputCols),
             proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList());
         var avgBytes = Math.Max(11, proj.OutputCols.Count * 8);
-        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, avgBytes, child.SingleTable, props, ProjectedStats(child.Stats, proj));
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, avgBytes, child.SingleTable, props, ProjectedStats(child.Stats, proj, ceOptions));
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
     }
 
-    private static EngineStatsState ProjectedStats(EngineStatsState input, RelProject project) =>
-        input.WithConstantColumns(ColRefSet.From(project.Assignments
+    private static EngineStatsState ProjectedStats(EngineStatsState input, RelProject project, CardinalityModelOptions options)
+    {
+        var stats = input.WithConstantColumns(ColRefSet.From(project.Assignments
             .Where(static a => a.Expression is ScaConst { IsNull: true })
             .Select(static a => a.OutputCol)));
+        if (options.Estimator != CardinalityEstimator.New)
+        {
+            return stats;
+        }
+
+        var values = new List<(ColRefId Column, ConstraintDomain Domain)>();
+        foreach (var assignment in project.Assignments)
+        {
+            if (assignment.Expression is ScaConst { IsNull: false, Value: { } value })
+            {
+                values.Add((assignment.OutputCol, ConstraintDomain.FromEquals(value)));
+            }
+        }
+
+        return stats.WithColumnDomains(values);
+    }
 
     public int InsertPlannedAccess(Rules.RelPlannedAccess access, int sourceGroupId)
     {

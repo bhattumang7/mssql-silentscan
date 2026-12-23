@@ -15,7 +15,15 @@ public sealed class JoinIdxToMergeJoinRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 12;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        ArgumentNullException.ThrowIfNull(expr);
+        ArgumentNullException.ThrowIfNull(context);
+
+        return JoinImplementationPromise.Merge(
+            context.Memo.GetGroup(expr.ChildGroupIds[0]).EstimatedRows,
+            context.Memo.GetGroup(expr.ChildGroupIds[1]).EstimatedRows);
+    }
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelJoinIdx { Predicates.Count: > 0 } && expr.ChildGroupIds.Count == 2;

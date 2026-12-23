@@ -5,11 +5,89 @@ using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine;
 
+[Flags]
+internal enum JoinRuleGroups
+{
+    None = 0,
+    Loop = 1,
+    Merge = 2,
+    Hash = 4,
+}
+
 internal static class EngineRuleIds
 {
+    public const int SelectToFilter = 217;
+    public const int FullOuterToMergeWithKeys = 6;
+    public const int FullOuterToMergeKeyless = 14;
+    private const int ConstGetToConstScan = 218;
+    private const int RestrictedRemapOrComputeScalar = 220;
+    private const int SelectToIndexStrategy = 229;
+    private const int GetToIndexScan = 237;
+    private const int StreamGroupBy = 92;
+    private const int HashGroupBy = 93;
+    private const int SortGroupBy = 94;
+    private const int EnforceSort = 133;
+    private const int EnforceSortPromise = 50;
+    private const int SequenceProject = 222;
+    private const int Spool = 294;
+    private const int Top = 344;
+    private const int Sort = 441;
+    private const int UnionAllToConcat = 140;
+    private const int UnionToMergeUnion = 144;
+    private const int UnionToHashUnion = 145;
+    private const int JoinIdxToMerge = 13;
+    private const int JoinIdxToHash = 23;
+    private const int ApplyToNestedLoops = 173;
+    private const int Unnumbered = int.MaxValue;
     private const int JoinToIdxLookupOverGet = 242;
     private const int LeftSideJoinToIdxLookup = 243;
     private const int WhereClauseJoinToIdxLookup = 245;
+
+    public static bool IsSwitchedOff(IEngineRule rule, JoinRuleGroups off) => rule switch
+    {
+        JoinToNestedLoopsRule or JoinToApplyRule => (off & JoinRuleGroups.Loop) != 0,
+        JoinToMergeJoinRule or JoinIdxToMergeJoinRule => (off & JoinRuleGroups.Merge) != 0,
+        JoinToHashJoinRule or JoinIdxToHashJoinRule or ParallelJoinExchangeRule => (off & JoinRuleGroups.Hash) != 0,
+        AdaptiveJoinRule => (off & (JoinRuleGroups.Loop | JoinRuleGroups.Hash)) != 0,
+        _ => false,
+    };
+
+    public static int ForImplementation(IEngineRule rule, EngineGroupExpr expr, EngineRuleContext context) => rule switch
+    {
+        ConstTableScanRule => ConstGetToConstScan,
+        GetToScanRule or ProbeFilterScanRule or PlannedAccessRule => GetToIndexScan,
+        SelectToFilteredIndexSeekRule or SelectToIndexSeekRule or SelectToIndexUnionRule =>
+            expr.Op is RelSelect select && EngineImplementationPromise.ContainsSubquery(select.Predicate) ? SelectToFilter : SelectToIndexStrategy,
+        ProjectToComputeScalarRule => RestrictedRemapOrComputeScalar,
+        JoinToNestedLoopsRule => expr.Op is RelJoin loops ? NestedLoops(loops) ?? Unnumbered : Unnumbered,
+        JoinToMergeJoinRule => expr.Op is RelJoin merge ? MergeOf(merge, expr, context) ?? Unnumbered : Unnumbered,
+        JoinToHashJoinRule or ParallelJoinExchangeRule or AdaptiveJoinRule => expr.Op switch
+        {
+            RelJoin join => Hash(join) ?? Unnumbered,
+            RelBitmapJoin bitmap => Hash(bitmap.Join) ?? Unnumbered,
+            _ => Unnumbered,
+        },
+        GroupByToAggregateRule aggregate => aggregate.Algorithm switch
+        {
+            GroupByAlgorithm.Stream => StreamGroupBy,
+            GroupByAlgorithm.Hash => HashGroupBy,
+            _ => SortGroupBy,
+        },
+        LocalGlobalAggregateRule => HashGroupBy,
+        SequenceProjectToWindowRule or WindowSortElisionRule or BatchModeWindowRule => SequenceProject,
+        SpoolToPhysicalSpoolRule => Spool,
+        TopOverSortToTopNSortRule or TopToPhysicalTopRule => Top,
+        SortToPhysicalSortRule => Sort,
+        UnionAllToConcatRule or UnionArmsToConcatRule => UnionAllToConcat,
+        UnionToMergeUnionRule => UnionToMergeUnion,
+        UnionToHashUnionRule => UnionToHashUnion,
+        JoinIdxToMergeJoinRule => JoinIdxToMerge,
+        JoinIdxToHashJoinRule => JoinIdxToHash,
+        _ => Unnumbered,
+    };
+
+    private static int? MergeOf(RelJoin join, EngineGroupExpr expr, EngineRuleContext context) =>
+        JoinToMergeJoinRule.IsKeylessFull(expr, context) ? FullOuterToMergeKeyless : Merge(join);
 
     public static int? ForJoin(IEngineRule rule, RelJoin join) => rule switch
     {
@@ -34,11 +112,55 @@ internal static class EngineRuleIds
         };
     }
 
-    public static IEnumerable<(int Id, int Promise)> IdxLookups(EngineGroupExpr expr, RelJoin join, EngineRuleContext context)
+    public static IEnumerable<(int Id, int Promise)> WithoutSubstitute(
+        EngineGroupExpr expr,
+        EngineStages stage,
+        EngineRuleContext context,
+        bool offersEnforcers)
+    {
+        var entries = OfOperator(expr, stage, context);
+        return offersEnforcers && context.RequiredProperties.RequiredOrder.Count > 0
+            ? entries.Append((EnforceSort, EnforceSortPromise))
+            : entries;
+    }
+
+    private static IEnumerable<(int Id, int Promise)> OfOperator(EngineGroupExpr expr, EngineStages stage, EngineRuleContext context)
+    {
+        if (expr.Op is RelSelect && expr.ChildGroupIds.Count == 1)
+        {
+            return [(SelectToFilter, EngineImplementationPromise.SelectToFilter(expr, context))];
+        }
+
+        if (expr.Op is not RelJoin join)
+        {
+            return [];
+        }
+
+        var lookups = IdxLookups(expr, join, context);
+        if (join.Kind != JoinKind.FullOuter
+            || join.IsApply
+            || expr.ChildGroupIds.Count != 2
+            || !context.AllowMergeJoin
+            || (context.Memo.JoinRulesOff & JoinRuleGroups.Merge) != 0
+            || !join.Allows(JoinHint.Merge)
+            || (stage & (EngineStages.Search1 | EngineStages.Search2)) == 0
+            || ((context.ForceLoop || context.ForceHash) && !context.ForceMerge))
+        {
+            return lookups;
+        }
+
+        var other = JoinToMergeJoinRule.IsKeylessFull(expr, context)
+            ? (FullOuterToMergeWithKeys, JoinImplementationPromise.ForMerge(expr, context))
+            : (FullOuterToMergeKeyless, EngineImplementationPromise.Default);
+        return other.Item2 > 0 ? lookups.Append(other) : lookups;
+    }
+
+    internal static IEnumerable<(int Id, int Promise)> IdxLookups(EngineGroupExpr expr, RelJoin join, EngineRuleContext context)
     {
         if (join.IsApply
             || expr.ChildGroupIds.Count != 2
             || !join.Allows(JoinHint.Loop)
+            || (context.Memo.JoinRulesOff & JoinRuleGroups.Loop) != 0
             || ((context.ForceHash || context.ForceMerge) && !context.ForceLoop)
             || JoinImplementationPromise.IsDisabledBySide(join.Kind, context.DisableLeftJoins, context.DisableRightJoins)
             || join.Kind is not (JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi))
@@ -70,7 +192,7 @@ internal static class EngineRuleIds
 
     private static int? NestedLoops(RelJoin join) => (join.IsApply, join.Kind) switch
     {
-        (true, _) => 173,
+        (true, _) => ApplyToNestedLoops,
         (_, JoinKind.Inner) => 1,
         (_, JoinKind.LeftOuter) => 2,
         (_, JoinKind.LeftSemi) => 3,

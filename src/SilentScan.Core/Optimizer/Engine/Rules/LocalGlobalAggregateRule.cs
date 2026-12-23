@@ -15,7 +15,8 @@ public sealed class LocalGlobalAggregateRule : IEngineRule
 
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
+        EngineImplementationPromise.ForLocalAggregate(expr, context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelGroupBy { HasGroupingSets: false, GroupByCols.Count: > 0 } gb
@@ -23,7 +24,8 @@ public sealed class LocalGlobalAggregateRule : IEngineRule
         && gb.Aggregates?.All(aggregate => aggregate.HasLocalStep) != false
         && expr.ChildGroupIds.Count == 1
         && context.RequiredProperties.Parallel
-        && context.CostContext.EffectiveDop > 1;
+        && context.CostContext.EffectiveDop > 1
+        && !UnionArms.DistinctOverConcatDisabled(expr, context.Memo);
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -122,7 +124,7 @@ public sealed class LocalGlobalAggregateRule : IEngineRule
         return states.Distinct().Select(state => state.ResultType);
     }
 
-    private static double LocalAggregateRows(double inputRows, double groups, int dop)
+    internal static double LocalAggregateRows(double inputRows, double groups, int dop)
     {
         if (inputRows == 0.0)
         {

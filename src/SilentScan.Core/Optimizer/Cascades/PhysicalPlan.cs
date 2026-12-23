@@ -16,6 +16,8 @@ public sealed record LogGetTableHints(
     int SeekColumnCount = 0)
 {
     public Ir.ResolvedIndexHints? Resolved { get; init; }
+
+    public bool FullSample { get; init; }
 }
 
 public enum OptimizationStage
@@ -50,6 +52,8 @@ public enum PhysicalOperatorKind
     ParallelExchange,
     ConstantScan,
     WindowAggregate,
+    HashUnion,
+    MergeUnion,
 }
 
 public sealed record PhysicalProperties(IReadOnlyList<SortKey> RequiredOrder, bool Parallel, double RowGoal = 0.0)
@@ -281,7 +285,7 @@ public sealed record PhysicalPlanNode(
     public PhysicalPlanNode AsShown()
     {
         var shown = Children.Select(static child => child.AsShown()).ToList();
-        if (Kind == PhysicalOperatorKind.Concatenation && Description == "Concatenation (Merge)" && Children.Count > 2)
+        if (((Kind == PhysicalOperatorKind.Concatenation && Description == "Concatenation (Merge)") || Kind is PhysicalOperatorKind.MergeUnion or PhysicalOperatorKind.HashUnion) && Children.Count > 2)
         {
             return AsBinaryMergeUnions(shown);
         }

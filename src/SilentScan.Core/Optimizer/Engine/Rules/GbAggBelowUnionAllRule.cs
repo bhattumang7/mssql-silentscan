@@ -18,7 +18,8 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
     {
         if (expr.Op is not RelGroupBy { HasGroupingSets: false, HasAggregateExpressions: false, GroupByCols.Count: > 0 } gb
             || gb.DistinctAggCols is { Count: > 0 }
-            || expr.ChildGroupIds.Count != 1)
+            || expr.ChildGroupIds.Count != 1
+            || UnionArms.DistinctOverConcatDisabled(expr, context.Memo))
         {
             return false;
         }

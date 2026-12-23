@@ -20,9 +20,13 @@ public sealed record ColRefStatInfo(
 
     internal ConstraintDomain? AlignedDomain { get; init; }
 
+    internal double AlignedContextShare { get; init; } = 1.0;
+
     internal LegacyJoinedHistogram? LegacyJoined { get; init; }
 
     internal LegacyJoinedHistogram? LegacyPassed { get; init; }
+
+    internal bool NullsFromOneOuterJoinOnly { get; init; }
 
     internal ContextStatistic? Context { get; init; }
 
@@ -79,6 +83,10 @@ public sealed class EngineStatsState
     internal IReadOnlyDictionary<ColRefId, double> ContextSelectivities { get; private init; } = new Dictionary<ColRefId, double>();
 
     public double BaseRowCount { get; }
+
+    internal double? GuessRows { get; set; }
+
+    internal double GuessCard => GuessRows ?? BaseRowCount;
 
     internal AggregateInput? AggregateInput { get; private init; }
 
@@ -154,6 +162,25 @@ public sealed class EngineStatsState
             ContextSelectivities = selectivities,
         };
 
+    internal EngineStatsState? FilteredOuterJoin { get; init; }
+
+    internal EngineStatsState WithFilteredOuterJoin(EngineStatsState joined) =>
+        new(RowCount, BaseRowCount, ColumnStats, MultiColDensities, FilteredStats, Constraints)
+        {
+            IsFilteredLeaf = IsFilteredLeaf,
+            HasFilterPredicate = HasFilterPredicate,
+            NullExtendedColumns = NullExtendedColumns,
+            KeyedNullExtendedColumns = KeyedNullExtendedColumns,
+            ParameterBoundColumns = ParameterBoundColumns,
+            AggregateInput = AggregateInput,
+            JoinShape = JoinShape,
+            LegacyDensities = LegacyDensities,
+            FilterColumnSelectivities = FilterColumnSelectivities,
+            ContextSelectivities = ContextSelectivities,
+            UnionInputs = UnionInputs,
+            FilteredOuterJoin = joined,
+        };
+
     internal EngineStatsState WithConstantColumns(ColRefSet columns) =>
         columns.IsEmpty
             ? this
@@ -170,6 +197,32 @@ public sealed class EngineStatsState
                 FilterColumnSelectivities = FilterColumnSelectivities,
                 ContextSelectivities = ContextSelectivities,
                 UnionInputs = UnionInputs,
+                FilteredOuterJoin = FilteredOuterJoin,
+            };
+
+    internal EngineStatsState WithColumnDomains(IReadOnlyList<(ColRefId Column, ConstraintDomain Domain)> domains) =>
+        domains.Count == 0
+            ? this
+            : new EngineStatsState(
+                RowCount,
+                BaseRowCount,
+                ColumnStats,
+                MultiColDensities,
+                FilteredStats,
+                domains.Aggregate(Constraints, static (constraints, entry) => constraints.Constrain(entry.Column, entry.Domain)))
+            {
+                IsFilteredLeaf = IsFilteredLeaf,
+                HasFilterPredicate = HasFilterPredicate,
+                NullExtendedColumns = NullExtendedColumns,
+                KeyedNullExtendedColumns = KeyedNullExtendedColumns,
+                ParameterBoundColumns = ParameterBoundColumns,
+                AggregateInput = AggregateInput,
+                JoinShape = JoinShape,
+                LegacyDensities = LegacyDensities,
+                FilterColumnSelectivities = FilterColumnSelectivities,
+                ContextSelectivities = ContextSelectivities,
+                UnionInputs = UnionInputs,
+                FilteredOuterJoin = FilteredOuterJoin,
             };
 
     internal EngineStatsState WithJoinShape(JoinShape? shape) =>
@@ -226,6 +279,7 @@ public sealed class EngineStatsState
             IsUnique = false,
             AlignedHistogram = null,
             AlignedDomain = null,
+            AlignedContextShare = 1.0,
             LegacyJoined = null, LegacyPassed = null,
             Context = null,
         };
@@ -465,6 +519,7 @@ public sealed class EngineStatsState
                 {
                     DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, RowCount),
                     NullFraction = nextNull,
+                    NullsFromOneOuterJoinOnly = adjustLeftNull && kind == JoinKind.RightOuter && !NullExtendedColumns.Contains(colId) && IsDeclaredNotNull(info),
                     LegacyJoined = null, LegacyPassed = null,
                     Context = null,
                 };
@@ -488,6 +543,7 @@ public sealed class EngineStatsState
                 {
                     DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, right.RowCount),
                     NullFraction = nextNull,
+                    NullsFromOneOuterJoinOnly = adjustRightNull && kind == JoinKind.LeftOuter && !right.NullExtendedColumns.Contains(colId) && IsDeclaredNotNull(info),
                     LegacyJoined = null, LegacyPassed = null,
                     Context = null,
                 };
@@ -533,6 +589,9 @@ public sealed class EngineStatsState
             ParameterBoundColumns = parameterBound,
         };
     }
+
+    private static bool IsDeclaredNotNull(ColRefStatInfo info) =>
+        info.SourceTable?.Columns.FirstOrDefault(c => string.Equals(c.Name, info.ColumnName, StringComparison.OrdinalIgnoreCase)) is { IsNullable: false };
 
     public bool TryFindMultiColDensity(IReadOnlyList<ColRefId> cols, out double allDensity)
     {

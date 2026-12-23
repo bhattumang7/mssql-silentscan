@@ -72,10 +72,7 @@ internal static class LegacyJoinDensity
         if (rightCard * ContainmentLimit / rightFrequency > leftValues)
         {
             var reduced = leftValues * rightFrequency;
-            if (!Filter(rightInput.Sets, rightInput.Values, rightCard, reduced / rightCard, rightInput.Joined, rightInput.Constant, histograms))
-            {
-                return null;
-            }
+            Filter(rightInput.Sets, rightInput.Values, rightCard, reduced / rightCard, rightInput.Joined, rightInput.Constant, histograms);
 
             sides.Right = Math.Min(1.0, reduced / rightCard);
             rightCard = reduced;
@@ -83,10 +80,7 @@ internal static class LegacyJoinDensity
         else if (leftCard * ContainmentLimit / leftFrequency > rightValues)
         {
             var reduced = rightValues * leftFrequency;
-            if (!Filter(leftInput.Sets, leftInput.Values, leftCard, reduced / leftCard, leftInput.Joined, leftInput.Constant, histograms))
-            {
-                return null;
-            }
+            Filter(leftInput.Sets, leftInput.Values, leftCard, reduced / leftCard, leftInput.Joined, leftInput.Constant, histograms);
 
             sides.Left = Math.Min(1.0, reduced / leftCard);
             leftCard = reduced;
@@ -111,26 +105,25 @@ internal static class LegacyJoinDensity
 
         var matchedValues = Math.Min(leftValues, rightValues) * leftFrequency * rightFrequency;
         var kept = Math.Min(1.0, outputRows / Math.Max(matchedValues, LeastCard));
-        if (kept < ContainmentLimit
-            && !Filter(
+        if (kept < ContainmentLimit)
+        {
+            Filter(
                 sets,
                 values,
                 matchedValues,
                 kept,
                 new HashSet<string>(leftInput.Joined.Concat(rightInput.Joined), StringComparer.OrdinalIgnoreCase),
                 new HashSet<string>(leftInput.Constant.Concat(rightInput.Constant), StringComparer.OrdinalIgnoreCase),
-                histograms))
-        {
-            return null;
+                histograms);
         }
 
         AddNullRows(values, 0, leftInput.Sets.Count, outputRows, nullRows.LeftColumns);
         AddNullRows(values, leftInput.Sets.Count, rightInput.Sets.Count, outputRows, nullRows.RightColumns);
         if (sideKept is not null)
         {
-            var residual = kept < ContainmentLimit ? kept : 1.0;
-            sideKept[0] = sides.Left * residual;
-            sideKept[1] = sides.Right * residual;
+            sideKept[0] = sides.Left;
+            sideKept[1] = sides.Right;
+            sideKept[2] = kept < ContainmentLimit ? kept : 1.0;
         }
 
         return new DensityGroup(sets, values);
@@ -150,9 +143,8 @@ internal static class LegacyJoinDensity
 
         var constant = new HashSet<string>(side.Constant, StringComparer.OrdinalIgnoreCase);
         constant.UnionWith(constantSource.ColumnStats.Keys.Where(c => constantSource.Constraints.IsConstant(c)).Select(Key));
-        return Filter(side.Sets, side.Values, side.Card, selectivity, side.Joined, constant, histograms)
-            ? new DensityGroup(side.Sets, side.Values)
-            : null;
+        Filter(side.Sets, side.Values, side.Card, selectivity, side.Joined, constant, histograms);
+        return new DensityGroup(side.Sets, side.Values);
     }
 
     private static void AddNullRows(List<double[]> values, int first, int count, double card, double nullRows)
@@ -253,7 +245,7 @@ internal static class LegacyJoinDensity
         return (best > input.Card ? most : best, length > 0);
     }
 
-    private static bool Filter(
+    private static void Filter(
         List<string[]> sets,
         List<double[]> values,
         double card,
@@ -273,18 +265,13 @@ internal static class LegacyJoinDensity
                 }
             }
 
-            return true;
+            return;
         }
 
         var columns = filtered.ToList();
         for (var i = 0; i < sets.Count; i++)
         {
-            if (!LegacyMultiColumnDensity.Rescale(sets[i], values[i], columns, constant, histograms, selectivity, card))
-            {
-                return false;
-            }
+            LegacyMultiColumnDensity.Rescale(sets[i], values[i], columns, constant, histograms, selectivity, card);
         }
-
-        return true;
     }
 }

@@ -1049,7 +1049,7 @@ public static class OperatorCostModel
         return Saturate(spillPerPage * pages);
     }
 
-    private static uint HashSpillFanOut(double memoryBytes)
+    internal static uint HashSpillFanOut(double memoryBytes)
     {
         var pages = Saturate(memoryBytes / CostConstants.PageSizeBytes);
         var pageGroups = pages >= 9.223372036854776e18 ? 0x7fffffffL : (long)pages / 8;

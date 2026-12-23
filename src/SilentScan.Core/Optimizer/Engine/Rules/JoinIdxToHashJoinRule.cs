@@ -15,7 +15,17 @@ public sealed class JoinIdxToHashJoinRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 14;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        ArgumentNullException.ThrowIfNull(expr);
+        ArgumentNullException.ThrowIfNull(context);
+
+        return context.RequiredProperties.PreferBatchMode && context.CeOptions.EffectiveCompatibilityLevel < 150
+            ? 0
+            : JoinImplementationPromise.Hash(
+                context.Memo.GetGroup(expr.ChildGroupIds[0]).EstimatedRows,
+                context.Memo.GetGroup(expr.ChildGroupIds[1]).EstimatedRows);
+    }
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelJoinIdx && expr.ChildGroupIds.Count == 2;

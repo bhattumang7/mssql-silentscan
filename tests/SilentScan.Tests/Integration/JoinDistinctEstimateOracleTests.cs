@@ -109,6 +109,29 @@ public sealed class JoinDistinctFixture : IAsyncLifetime
             CREATE STATISTICS ST_W9EEj ON dbo.W9EE (j) WITH FULLSCAN;
             CREATE STATISTICS ST_W9EFk ON dbo.W9EF (k) WITH FULLSCAN;
             GO
+            CREATE TABLE dbo.W16A (id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL, j INT NOT NULL, f INT NOT NULL);
+            CREATE TABLE dbo.W16E (id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL, j INT NOT NULL);
+            GO
+            INSERT dbo.W16A (k, j, f) SELECT TOP (1000) (n - 1) % 100 + 1, (n - 1) % 7 + 1, (n - 1) / 100 + 1 FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s ORDER BY s.n;
+            INSERT dbo.W16E (k, j) SELECT TOP (100) n + 10, (n - 1) % 10 + 1 FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns p) AS s ORDER BY s.n;
+            GO
+            CREATE STATISTICS ST_W16Ak ON dbo.W16A (k) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Aj ON dbo.W16A (j) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Af ON dbo.W16A (f) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Ek ON dbo.W16E (k) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Ej ON dbo.W16E (j) WITH FULLSCAN;
+            GO
+            CREATE TABLE dbo.W16L (x INT NOT NULL, y INT NOT NULL);
+            CREATE TABLE dbo.W16R (x INT NOT NULL, y INT NOT NULL);
+            GO
+            WITH N AS (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.W16L SELECT n % 100, (n % 100) % 10 FROM N;
+            WITH N AS (SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.W16R SELECT n % 50, (n % 50) % 10 FROM N;
+            GO
+            CREATE STATISTICS ST_W16Lx ON dbo.W16L (x) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Ly ON dbo.W16L (y) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Rx ON dbo.W16R (x) WITH FULLSCAN;
+            CREATE STATISTICS ST_W16Ry ON dbo.W16R (y) WITH FULLSCAN;
+            GO
             """, DatabaseName);
     }
 
@@ -140,6 +163,9 @@ public sealed class JoinDistinctEstimateOracleTests(JoinDistinctFixture fixture)
     [InlineData("SELECT a.id FROM dbo.W9EA a JOIN dbo.W9EC c ON c.k = a.k JOIN dbo.W9ED d ON d.k = a.k AND d.j = c.j OPTION (RECOMPILE, FORCE ORDER)")]
     [InlineData("SELECT a.id FROM dbo.W9EA a LEFT JOIN dbo.W9EF f ON f.k = a.k OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_140'))")]
     [InlineData("SELECT a.id FROM dbo.W9EA a LEFT JOIN dbo.W9EF f ON f.k = a.k OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'))")]
+    [InlineData("SELECT a.id FROM dbo.W10NA a LEFT JOIN dbo.W10ND d ON d.k = a.k JOIN dbo.W10NC c ON c.k = d.j OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT a.id FROM dbo.W10NA a LEFT JOIN dbo.W10ND d ON d.k = a.k LEFT JOIN dbo.W10NA c ON c.k = d.j OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT a.id FROM dbo.W10NA a JOIN dbo.W10NC d ON d.k = a.k JOIN dbo.W10NA c ON c.k + a.k = c.j OPTION (RECOMPILE, FORCE ORDER)")]
     public Task ContextEdgeEstimateMatchesServer(string sql) => MatchesServer(sql);
 
     [Theory]
@@ -159,6 +185,7 @@ public sealed class JoinDistinctEstimateOracleTests(JoinDistinctFixture fixture)
     [InlineData("SELECT DISTINCT d.k, a.j FROM dbo.W10JD d JOIN dbo.W10JA a ON a.k = d.k OPTION (RECOMPILE, FORCE ORDER)")]
     [InlineData("SELECT DISTINCT a.k, a.j FROM dbo.W10JA a JOIN dbo.W10JD d ON d.k = a.k AND d.j = a.j OPTION (RECOMPILE, FORCE ORDER)")]
     [InlineData("SELECT DISTINCT a.k, a.x FROM dbo.W10JA a JOIN dbo.W10JC c ON c.k = a.k AND c.x = a.x OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT DISTINCT a.k, c.j FROM dbo.W10NA a JOIN dbo.W10NC c ON c.k = a.k AND c.j + a.j > 3 OPTION (RECOMPILE, FORCE ORDER)")]
     public Task GroupingOverAJoinMatchesServer(string sql) => MatchesServer(sql);
 
     [Theory]
@@ -176,7 +203,26 @@ public sealed class JoinDistinctEstimateOracleTests(JoinDistinctFixture fixture)
     [InlineData("SELECT DISTINCT a.k, d.k AS dk FROM dbo.W10NA a FULL JOIN dbo.W10ND d ON d.k = a.k OPTION (RECOMPILE)")]
     [InlineData("SELECT DISTINCT d.j FROM dbo.W10NA a FULL JOIN dbo.W10ND d ON d.k = a.k OPTION (RECOMPILE)")]
     [InlineData("SELECT DISTINCT a.j, c.j AS cj FROM dbo.W10NA a LEFT JOIN dbo.W10NC c ON a.k < c.k OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT DISTINCT a.k, a.j FROM dbo.W10NA a WHERE EXISTS (SELECT 1 FROM dbo.W10ND d WHERE d.k = a.k) OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT DISTINCT a.k FROM dbo.W10NA a WHERE EXISTS (SELECT 1 FROM dbo.W10ND d WHERE d.k = a.k) OPTION (RECOMPILE, FORCE ORDER)")]
     public Task GroupingOverANonEqualityOrOuterJoinMatchesServer(string sql) => MatchesServer(sql);
+
+    [Theory]
+    [InlineData("SELECT DISTINCT a.k FROM dbo.W16A a WHERE NOT EXISTS (SELECT 1 FROM dbo.W16E e WHERE e.k = a.k) OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT DISTINCT a.j FROM dbo.W16A a WHERE NOT EXISTS (SELECT 1 FROM dbo.W16E e WHERE e.k = a.k) OPTION (RECOMPILE, FORCE ORDER)")]
+    [InlineData("SELECT DISTINCT a.k FROM dbo.W16A a WHERE EXISTS (SELECT 1 FROM dbo.W16E e WHERE e.k = a.k AND e.j <= 3) OPTION (RECOMPILE, FORCE ORDER)")]
+    public Task GroupingOverAnAntiOrSemiJoinMatchesServer(string sql) => MatchesServer(sql);
+
+    [Theory]
+    [InlineData("SELECT DISTINCT a.k FROM dbo.W16A a LEFT JOIN dbo.W16E e ON e.k = a.k WHERE e.k IS NULL OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))")]
+    [InlineData("SELECT DISTINCT a.j FROM dbo.W16A a LEFT JOIN dbo.W16E e ON e.k = a.k WHERE e.k IS NULL OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))")]
+    [InlineData("SELECT DISTINCT a.k, a.j FROM dbo.W16A a LEFT JOIN dbo.W16E e ON e.k = a.k WHERE e.k IS NULL OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))")]
+    [InlineData("SELECT DISTINCT a.k FROM dbo.W16A a LEFT JOIN dbo.W16E e ON e.k = a.k WHERE e.k IS NULL OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'))")]
+    [InlineData("SELECT DISTINCT a.j FROM dbo.W16A a LEFT JOIN dbo.W16E e ON e.k = a.k WHERE e.k IS NULL OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'))")]
+    [InlineData("SELECT DISTINCT a.k, a.j FROM dbo.W16A a LEFT JOIN dbo.W16E e ON e.k = a.k WHERE e.k IS NULL OPTION (RECOMPILE, USE HINT ('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'))")]
+    [InlineData("SELECT b.x, b.y FROM dbo.W16L a LEFT JOIN dbo.W16R b ON a.x = b.x WHERE b.x IS NULL GROUP BY b.x, b.y OPTION (RECOMPILE, USE HINT ('FORCE_DEFAULT_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))")]
+    [InlineData("SELECT b.y FROM dbo.W16L a LEFT JOIN dbo.W16R b ON a.x = b.x WHERE b.x IS NULL GROUP BY b.y OPTION (RECOMPILE, USE HINT ('FORCE_DEFAULT_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'))")]
+    public Task GroupingOverAFilteredOuterJoinMatchesServer(string sql) => MatchesServer(sql);
 
     private async Task MatchesServer(string sql)
     {

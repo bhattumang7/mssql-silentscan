@@ -161,9 +161,12 @@ internal static partial class EngineFunctionalHistogram
 
         var logical = (ComparisonLogical)node;
         var children = logical.Children.Select(child => ColumnElements(child, columnType)).ToList();
-        return children.Exists(static child => child is null)
-            ? null
-            : children.Count == 1 ? children[0] : CardUtilSql12.CombineBounds(children, !logical.IsAnd);
+        if (children.Exists(static child => child is null))
+        {
+            return null;
+        }
+
+        return children.Count == 1 ? children[0] : CardUtilSql12.CombineBounds(children, !logical.IsAnd);
     }
 
     private static bool ComparesAFunction(ComparisonNode node) => node switch

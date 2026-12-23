@@ -406,14 +406,14 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
     [InlineData("SELECT 1 AS c FROM dbo.GuessA a WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b WHERE a.X + b.X = 5)", 2594.64)]
     [InlineData("SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.GuessB b ON a.X + b.X = 5", 72084.3)]
     [InlineData("SELECT 1 AS c FROM dbo.GuessB b WHERE EXISTS (SELECT 1 FROM dbo.GuessA a WHERE a.X + b.X = 5)", 177.828)]
-    public async Task LegacyExpressionEqualityGuessIsDeclined(string sql, double recordedServerRows)
+    public async Task LegacyExpressionEqualityGuessMatchesServer(string sql, double recordedServerRows)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_110'));");
         Assert.InRange(server, recordedServerRows * 0.99, recordedServerRows * 1.01);
-        var declined = Assert.Throws<InvalidOperationException>(() => OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(110)));
-        Assert.Contains("legacy estimator", declined.Message);
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(110));
+        Assert.True(Math.Abs(ours - server) <= (server * 0.001) + 0.01, $"{sql} server={server} ours={ours}");
     }
 
     [Theory]

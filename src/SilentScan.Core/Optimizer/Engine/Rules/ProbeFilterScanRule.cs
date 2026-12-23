@@ -13,7 +13,7 @@ public sealed class ProbeFilterScanRule : IEngineRule
 
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 15;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelProbeFilter

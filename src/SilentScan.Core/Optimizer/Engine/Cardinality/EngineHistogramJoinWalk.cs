@@ -111,7 +111,7 @@ internal sealed partial class WalkHistogram
     {
         if (nonNullRows <= 0.0)
         {
-            return new WalkHistogram(MinKey, 0.0, 0.0, 0.0, [], nullRows, 1.0, 0.0, Kind, Discrete);
+            return WithNullValue([], 0.0, 0.0, 0.0, nullRows, 1.0);
         }
 
         if (nullRows <= 0.0)
@@ -125,7 +125,20 @@ internal sealed partial class WalkHistogram
         var distinct = EngineHistogramJoinWalk.Clamp(1.0 - EngineHistogramJoinWalk.Clamp((1.0 - fraction) * (1.0 - NullDistinct)));
         return distinct <= 0.0
             ? this
-            : new WalkHistogram(MinKey, MinDensity, MinDistinct, MinDistinctUpper, Steps, EngineHistogramJoinWalk.Clamp(total / distinct), distinct, 0.0, Kind, Discrete);
+            : WithNullValue(Steps, MinDensity, MinDistinct, MinDistinctUpper, EngineHistogramJoinWalk.Clamp(total / distinct), distinct);
+    }
+
+    private WalkHistogram WithNullValue(WalkStep[] steps, double minDensity, double minDistinct, double minDistinctUpper, double density, double distinct)
+    {
+        var upper = distinct;
+        if (density < 1.0)
+        {
+            distinct = EngineHistogramJoinWalk.Clamp(density * distinct);
+            upper = EngineHistogramJoinWalk.Clamp(upper * density);
+            density = 1.0;
+        }
+
+        return new WalkHistogram(MinKey, minDensity, minDistinct, minDistinctUpper, steps, density, distinct, upper, Kind, Discrete);
     }
 
     public WalkHistogram? Munged(double probability)

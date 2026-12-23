@@ -62,6 +62,11 @@ public sealed class CaseExpressionSelectivityUnitTests
     [InlineData("CASE WHEN dt = '20200101' THEN 1 ELSE 2 END = 1", false, 400.0)]
     [InlineData("ISNULL(c, 0) = 0", false, 500.0)]
     [InlineData("ISNULL(c, 0) BETWEEN 1 AND 5", true, 200.0)]
+    [InlineData("ISNULL(c, -1) = -1", true, 200.0)]
+    [InlineData("ISNULL(c, 7) = 7", true, 200.0)]
+    [InlineData("ISNULL(c, 20) = 20", true, 200.0)]
+    [InlineData("ISNULL(c, 0.9) = 0", true, 500.0)]
+    [InlineData("ISNULL(c, 7.9) = 7", true, 200.0)]
     public void EstimatesACaseExpressionBoundFromSqlText(string predicate, bool legacy, double expected)
     {
         var options = legacy ? CardinalityModelOptions.Legacy(170) : CardinalityModelOptions.New(170);
@@ -71,6 +76,43 @@ public sealed class CaseExpressionSelectivityUnitTests
         var select = (SelectStatement)((TSqlScript)SqlScriptParser.ParseText("q.sql", sql).Fragment!).Batches[0].Statements[0];
         var bound = SqlAlgebrizer.Bind(select, catalog);
         var filter = Assert.IsType<RelSelect>(Assert.IsType<RelProject>(bound.Root).Child);
+        var get = Assert.IsType<RelGet>(filter.Child);
+        var stats = EngineStatsState.FromTable(get.Table, get.ColumnBindings, bound.ColRefs, catalog, options);
+
+        var (rows, _) = SingleTableCeCalculator.EstimateSelect(stats, filter.Predicate, bound.ColRefs, options);
+
+        Assert.Equal(expected, rows, 2);
+    }
+
+    [Theory]
+    [InlineData("ISNULL(r, 5) = 5", 50.0)]
+    [InlineData("ISNULL(r, 5.9) = 5", 50.0)]
+    [InlineData("ISNULL(r, '5') = 5", 50.0)]
+    [InlineData("ISNULL(r, 5) <> 5", 950.0)]
+    [InlineData("ISNULL(r, 0.9) = 0", 500.0)]
+    [InlineData("ISNULL(r, '0') = 0", 500.0)]
+    public void ConcatenatesAnIsNullReplacementWithTheColumnHistogram(string predicate, double expected)
+    {
+        var options = CardinalityModelOptions.New(170);
+        var statistics = new CatalogStatisticsInfo(
+            "ST_r", false, false, ["r"],
+            Properties: new CatalogStatisticsProperties(1000, 1000, 2, 1000, 0),
+            HistogramStepsRaw:
+            [
+                new CatalogHistogramStep(null, null, 0.0, 200.0, 0.0, 1.0),
+                new CatalogHistogramStep(0, "0", 0.0, 300.0, 0.0, 1.0),
+                new CatalogHistogramStep(10, "10", 90.0, 410.0, 9.0, 10.0),
+            ],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["r"], 1.0 / 11.0, 4.0)]);
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 170 };
+        catalog.AddOrReplace(new CatalogTable(
+            "dbo", "R", CatalogTableKind.Table,
+            [new CatalogColumn("r", Int, true, false, false, false)],
+            [], "ce.sql", 1, RowCount: 1000, Statistics: [statistics]));
+        var sql = $"SELECT r FROM dbo.R WHERE {predicate};";
+        var select = (SelectStatement)((TSqlScript)SqlScriptParser.ParseText("q.sql", sql).Fragment!).Batches[0].Statements[0];
+        var bound = SqlAlgebrizer.Bind(select, catalog);
+        var filter = Assert.IsType<RelSelect>(bound.Root);
         var get = Assert.IsType<RelGet>(filter.Child);
         var stats = EngineStatsState.FromTable(get.Table, get.ColumnBindings, bound.ColRefs, catalog, options);
 

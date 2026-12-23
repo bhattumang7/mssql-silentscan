@@ -22,21 +22,16 @@ internal static class AggregateHistogram
     private const double NormalSteps = 200.0;
     private const double Half = 0.5;
     private const double AlmostOne = 0.9999999;
+    private const int InternalSumOrZeroKind = 8;
+    private const int InternalCountKind = 29;
 
-    public static bool IsSupportedKind(int kind) => kind is AggregateKinds.Min
-        or AggregateKinds.Max
-        or AggregateKinds.Count
-        or AggregateKinds.CountBig
-        or AggregateKinds.Sum
-        or AggregateKinds.Average;
-
-    public static bool NeedsArgumentHistogram(int kind) => kind is not (AggregateKinds.Count or AggregateKinds.CountBig);
+    public static bool NeedsArgumentHistogram(int kind) => kind is not (AggregateKinds.Count or AggregateKinds.CountBig or InternalCountKind);
 
     public static WalkHistogram? Create(AggregateRequest request, WalkHistogram? input)
     {
         ArgumentNullException.ThrowIfNull(request);
         var counting = !NeedsArgumentHistogram(request.Kind);
-        if (!IsSupportedKind(request.Kind) || (input is null && !counting))
+        if (input is null && !counting)
         {
             return null;
         }
@@ -49,7 +44,7 @@ internal static class AggregateHistogram
 
         if ((groups == 1.0 && request.InputRows == 0.0) || (input is not null && NonNullRows(input) <= 0.0))
         {
-            return Empty(request, counting);
+            return Empty(request);
         }
 
         if (input is not null && request.Distinct)
@@ -59,16 +54,17 @@ internal static class AggregateHistogram
 
         if (!counting && groups == request.InputRows)
         {
-            return input!.Discrete == request.Type.Integral ? input : null;
+            return input;
         }
 
         return request.Kind switch
         {
             AggregateKinds.Min => Minimum(request, input!),
             AggregateKinds.Max => Maximum(request, input!),
-            AggregateKinds.Sum => Sum(request, input!),
+            AggregateKinds.Sum or InternalSumOrZeroKind => Sum(request, input!),
             AggregateKinds.Average => Average(request, input!),
-            _ => Count(request),
+            AggregateKinds.Count or AggregateKinds.CountBig or InternalCountKind => Count(request),
+            _ => null,
         };
     }
 
@@ -76,16 +72,19 @@ internal static class AggregateHistogram
 
     private static double NonNullRows(WalkHistogram input) => Clamp(input.TotalRows - input.NullRows);
 
-    private static WalkHistogram? Empty(AggregateRequest request, bool counting)
+    private static WalkHistogram? Empty(AggregateRequest request)
     {
         var builder = new Builder(request.Type);
-        if (!counting)
+        switch (request.Kind)
         {
-            builder.Nulls(request.Groups);
-            return builder.Build();
+            case AggregateKinds.Min or AggregateKinds.Max or AggregateKinds.Sum or AggregateKinds.Average:
+                builder.Nulls(request.Groups);
+                return builder.Build();
+            case AggregateKinds.Count or AggregateKinds.CountBig or InternalSumOrZeroKind or InternalCountKind:
+                return builder.ConvertedValue(0.0, request.Groups) ? builder.Build() : null;
+            default:
+                return builder.Build();
         }
-
-        return builder.ConvertedValue(0.0, request.Groups) ? builder.Build() : null;
     }
 
     private static WalkHistogram? Count(AggregateRequest request)
@@ -95,9 +94,10 @@ internal static class AggregateHistogram
         var mean = Clamp(rows / groups);
         var variance = Clamp(mean * Math.Max(0.0, Clamp(Clamp(groups - 1.0) / groups)));
         var excess = Clamp(rows - groups);
-        if (variance > 0.0 && excess > BinomialRowLimit)
+        var most = Clamp(Clamp(1.0 + rows) - groups);
+        if (variance > 0.0 && Clamp(most - 1.0) > BinomialRowLimit)
         {
-            return Normal(request, new NormalShape(mean, variance, 1.0, Clamp(1.0 + excess), true, false));
+            return Normal(request, new NormalShape(mean, variance, 1.0, most, true, false));
         }
 
         var builder = new Builder(request.Type);

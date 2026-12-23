@@ -1,7 +1,9 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
 
@@ -22,9 +24,10 @@ public static class QueryNormalizer
         current = PushDownPredicates(current, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
-        if (catalog?.CompatibilityLevel >= FirstCompatibilityLevelWithAntiSemiReduction)
+        if (catalog is not null
+            && (StatementHints.CompatibilityLevelOverride([.. hints ?? []], catalog.EngineMajorVersion) ?? catalog.CompatibilityLevel) >= FirstCompatibilityLevelWithAntiSemiReduction)
         {
-            current = ReduceToAntiSemiJoins(current, colTable);
+            current = ReduceToAntiSemiJoins(current, colTable.JoinOrderForced || OuterJoinDelay.HasJoinHint(current), colTable);
         }
 
         if (literals == LiteralBinding.SimpleParameterized
@@ -49,6 +52,7 @@ public static class QueryNormalizer
 
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
         current = UnusedAggregateRemoval.Apply(current, colTable);
+        current = UnreadOneRowRemoval.Apply(current, colTable);
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
         current = SimplifyRedundantOps(current, colTable);
         return OuterJoinDelay.Apply(current, colTable);
@@ -67,12 +71,12 @@ public static class QueryNormalizer
                     if (conj is ScaSubquery { Kind: SubqueryKind.Exists } existsSub)
                     {
                         var sub = LowerSubqueries(existsSub.Subquery, colTable);
-                        child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftSemi, colTable), colTable);
+                        child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftSemi, colTable, []), colTable);
                     }
                     else if (conj is ScaSubquery { Kind: SubqueryKind.NotExists } notExistsSub)
                     {
                         var sub = LowerSubqueries(notExistsSub.Subquery, colTable);
-                        child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftAntiSemi, colTable), colTable);
+                        child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftAntiSemi, colTable, []), colTable);
                     }
                     else if (conj is ScaSubquery { Kind: SubqueryKind.In, LeftExpr: ScaColRef leftCol } inSub)
                     {
@@ -82,8 +86,7 @@ public static class QueryNormalizer
                         if (rightCols.Count == 1)
                         {
                             var pred = new JoinColPredicate(leftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
-                            var isCorr = !subProps.OuterRefs.IsEmpty;
-                            child = PushBelowInnerJoins(child, new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList.Of(pred), IsApply: isCorr), colTable);
+                            child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftSemi, colTable, [pred]), colTable);
                         }
                         else
                         {
@@ -101,14 +104,15 @@ public static class QueryNormalizer
                             var isNullAware = !childProps.NotNullCols.Contains(notInLeftCol.ColRef)
                                 || !subProps.NotNullCols.Contains(rightCols[0]);
                             var pred = new JoinColPredicate(notInLeftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
-                            var isCorr = !subProps.OuterRefs.IsEmpty;
-                            var antiJoin = new RelJoin(
-                                child,
-                                sub,
-                                JoinKind.LeftAntiSemi,
-                                EquatableList.Of(pred),
-                                IsApply: isCorr,
-                                IsNullAware: isNullAware);
+                            var antiJoin = isNullAware
+                                ? new RelJoin(
+                                    child,
+                                    sub,
+                                    JoinKind.LeftAntiSemi,
+                                    EquatableList.Of(pred),
+                                    IsApply: !subProps.OuterRefs.IsEmpty,
+                                    IsNullAware: true)
+                                : BuildExistenceJoin(child, sub, JoinKind.LeftAntiSemi, colTable, [pred]);
                             child = PushBelowInnerJoins(child, antiJoin, colTable);
                         }
                         else
@@ -202,7 +206,7 @@ public static class QueryNormalizer
         var leftCols = LogicalPropertyDeriver.Derive(join.Left, colTable).OutputCols;
         var pulled = new List<JoinColPredicate>();
         var spanning = new List<ScalarOp>();
-        var inner = PullCorrelatedComparisons(join.Right, leftCols, colTable, pulled, spanning);
+        var inner = PullCorrelatedComparisons(join.Right, leftCols, colTable, false, pulled, spanning);
         if (pulled.Count == 0 || spanning.Count > 0)
         {
             return join;
@@ -235,23 +239,38 @@ public static class QueryNormalizer
         return project with { Child = child, OutputCols = EquatableList.From(outputs) };
     }
 
-    private static RelJoin BuildExistenceJoin(RelOp outer, RelOp sub, JoinKind kind, ColRefTable colTable)
+    private static RelJoin BuildExistenceJoin(RelOp outer, RelOp sub, JoinKind kind, ColRefTable colTable, List<JoinColPredicate> comparisons)
     {
         var outerCols = LogicalPropertyDeriver.Derive(outer, colTable).OutputCols;
+        var compared = ColRefSet.From(comparisons.Select(p => p.RightCol));
+        var input = PruneExistenceProjections(sub, compared);
         var pulled = new List<JoinColPredicate>();
         var spanning = new List<ScalarOp>();
-        var inner = PullCorrelatedComparisons(sub, outerCols, colTable, pulled, spanning);
-        var residual = pulled.Count == 0 && spanning.Count == 1 && (spanning[0] is ScaComp || IsNullCheckedDisjunction(spanning[0])) ? spanning[0] : null;
-        if (residual is null && spanning.Count > 0)
+        var inner = PullCorrelatedComparisons(input, outerCols, colTable, true, pulled, spanning);
+        if (spanning.Any(EngineImplementationPromise.ContainsSubquery)
+            || LogicalPropertyDeriver.Derive(inner, colTable).OuterRefs.Overlaps(outerCols))
         {
             pulled.Clear();
-            inner = sub;
+            spanning.Clear();
+            inner = input;
         }
 
-        var required = ColRefSet.From(pulled.Select(p => p.RightCol));
-        inner = PruneExistenceProjections(inner, residual is null ? required : required.Union(residual.UsedColRefs()));
+        var residual = spanning.Count == 0 ? null : CombineConjuncts(spanning);
+        var required = compared.Union(ColRefSet.From(pulled.Select(p => p.RightCol)));
+        if (residual is not null)
+        {
+            required = required.Union(residual.UsedColRefs().Except(outerCols));
+        }
+
+        inner = PruneExistenceProjections(inner, required);
+        if (inner is RelProject project && (pulled.Count > 0 || residual is not null))
+        {
+            var available = LogicalPropertyDeriver.Derive(project.Child, colTable).OutputCols;
+            inner = ExposeColumns(inner, required.ToList().Where(available.Contains).ToList());
+        }
+
         var isCorrelated = !LogicalPropertyDeriver.Derive(inner, colTable).OuterRefs.IsEmpty;
-        return new RelJoin(outer, inner, kind, EquatableList.From(pulled), residual, IsApply: isCorrelated);
+        return new RelJoin(outer, inner, kind, EquatableList.From(comparisons.Concat(pulled)), residual, IsApply: isCorrelated);
     }
 
     private static RelOp PruneExistenceProjections(RelOp op, ColRefSet required)
@@ -285,17 +304,22 @@ public static class QueryNormalizer
         }
     }
 
-    private static bool IsNullCheckedDisjunction(ScalarOp predicate) =>
-        predicate is ScaLogical { Operator: LogicalBoolOp.Or }
-        && ScalarOp.FlattenDisjuncts(predicate).All(leaf => leaf is ScaComp or ScaIsNull { IsNotNull: false })
-        && ScalarOp.FlattenDisjuncts(predicate).Any(leaf => leaf is ScaIsNull);
-
-    private static RelOp PullCorrelatedComparisons(RelOp sub, ColRefSet outerCols, ColRefTable colTable, List<JoinColPredicate> pulled, List<ScalarOp> spanning)
+    private static RelOp PullCorrelatedComparisons(RelOp sub, ColRefSet outerCols, ColRefTable colTable, bool everyReference, List<JoinColPredicate> pulled, List<ScalarOp> spanning)
     {
         if (sub is RelProject project)
         {
-            var newChild = PullCorrelatedComparisons(project.Child, outerCols, colTable, pulled, spanning);
+            if (everyReference && project.Assignments.Any(a => a.Expression.UsedColRefs().Overlaps(outerCols)))
+            {
+                return sub;
+            }
+
+            var newChild = PullCorrelatedComparisons(project.Child, outerCols, colTable, everyReference, pulled, spanning);
             return ReferenceEquals(newChild, project.Child) ? sub : project with { Child = newChild };
+        }
+
+        if (everyReference && sub is RelJoin { Kind: JoinKind.Inner, IsApply: false, IsNullAware: false } join)
+        {
+            return PullCorrelatedJoinConditions(join, outerCols, colTable, pulled, spanning);
         }
 
         if (sub is not RelSelect select)
@@ -303,45 +327,107 @@ public static class QueryNormalizer
             return sub;
         }
 
-        var innerCols = LogicalPropertyDeriver.Derive(select.Child, colTable).OutputCols;
+        var child = everyReference
+            ? PullCorrelatedComparisons(select.Child, outerCols, colTable, everyReference, pulled, spanning)
+            : select.Child;
+        var innerCols = LogicalPropertyDeriver.Derive(child, colTable).OutputCols;
         var remaining = new List<ScalarOp>();
         var any = false;
         foreach (var conj in SplitConjuncts(select.Predicate))
         {
-            if (conj is ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp)
+            if (TryPullConjunct(conj, outerCols, innerCols, everyReference, pulled, spanning))
             {
-                if (outerCols.Contains(lCol.ColRef) && innerCols.Contains(rCol.ColRef))
-                {
-                    pulled.Add(new JoinColPredicate(lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe));
-                    any = true;
-                    continue;
-                }
-
-                if (outerCols.Contains(rCol.ColRef) && innerCols.Contains(lCol.ColRef))
-                {
-                    pulled.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe));
-                    any = true;
-                    continue;
-                }
-            }
-
-            var used = conj.UsedColRefs();
-            if (used.Overlaps(outerCols) && used.Overlaps(innerCols))
-            {
-                spanning.Add(conj);
                 any = true;
-                continue;
             }
-
-            remaining.Add(conj);
+            else
+            {
+                remaining.Add(conj);
+            }
         }
 
         if (!any)
         {
-            return sub;
+            return ReferenceEquals(child, select.Child) ? sub : select with { Child = child };
         }
 
-        return remaining.Count == 0 ? select.Child : new RelSelect(select.Child, CombineConjuncts(remaining));
+        return remaining.Count == 0 ? child : new RelSelect(child, CombineConjuncts(remaining));
+    }
+
+    private static RelJoin PullCorrelatedJoinConditions(RelJoin join, ColRefSet outerCols, ColRefTable colTable, List<JoinColPredicate> pulled, List<ScalarOp> spanning)
+    {
+        var left = PullCorrelatedComparisons(join.Left, outerCols, colTable, true, pulled, spanning);
+        var right = PullCorrelatedComparisons(join.Right, outerCols, colTable, true, pulled, spanning);
+        var innerCols = LogicalPropertyDeriver.Derive(left, colTable).OutputCols
+            .Union(LogicalPropertyDeriver.Derive(right, colTable).OutputCols);
+        var comparisons = new List<JoinColPredicate>();
+        var moved = false;
+        foreach (var comparison in join.Predicates)
+        {
+            if (outerCols.Contains(comparison.LeftCol) || outerCols.Contains(comparison.RightCol))
+            {
+                var condition = new ScaComp(comparison.Operator, new ScaColRef(comparison.LeftCol), new ScaColRef(comparison.RightCol), comparison.IsNullSafeEqual);
+                moved |= TryPullConjunct(condition, outerCols, innerCols, true, pulled, spanning);
+            }
+            else
+            {
+                comparisons.Add(comparison);
+            }
+        }
+
+        var remaining = new List<ScalarOp>();
+        foreach (var conj in join.ResidualPredicate is { } residual ? SplitConjuncts(residual) : [])
+        {
+            if (TryPullConjunct(conj, outerCols, innerCols, true, pulled, spanning))
+            {
+                moved = true;
+            }
+            else
+            {
+                remaining.Add(conj);
+            }
+        }
+
+        if (!moved)
+        {
+            return ReferenceEquals(left, join.Left) && ReferenceEquals(right, join.Right)
+                ? join
+                : join with { Left = left, Right = right };
+        }
+
+        return join with
+        {
+            Left = left,
+            Right = right,
+            Predicates = EquatableList.From(comparisons),
+            ResidualPredicate = remaining.Count == 0 ? null : CombineConjuncts(remaining),
+        };
+    }
+
+    private static bool TryPullConjunct(ScalarOp conj, ColRefSet outerCols, ColRefSet innerCols, bool everyReference, List<JoinColPredicate> pulled, List<ScalarOp> spanning)
+    {
+        if (conj is ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp)
+        {
+            if (outerCols.Contains(lCol.ColRef) && innerCols.Contains(rCol.ColRef))
+            {
+                pulled.Add(new JoinColPredicate(lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe));
+                return true;
+            }
+
+            if (outerCols.Contains(rCol.ColRef) && innerCols.Contains(lCol.ColRef))
+            {
+                pulled.Add(new JoinColPredicate(rCol.ColRef, lCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe));
+                return true;
+            }
+        }
+
+        var used = conj.UsedColRefs();
+        if (used.Overlaps(outerCols) && (everyReference || used.Overlaps(innerCols)))
+        {
+            spanning.Add(conj);
+            return true;
+        }
+
+        return false;
     }
 
     private static RelOp SimplifyOuterJoins(RelOp op, ColRefTable colTable) =>
@@ -465,47 +551,76 @@ public static class QueryNormalizer
         }
     }
 
-    private const int FirstCompatibilityLevelWithAntiSemiReduction = 170;
+    internal const int FirstCompatibilityLevelWithAntiSemiReduction = 170;
 
-    private static RelOp ReduceToAntiSemiJoins(RelOp op, ColRefTable colTable) => op switch
+    private static RelOp ReduceToAntiSemiJoins(RelOp op, bool orderForced, ColRefTable colTable) => op switch
     {
-        RelSelect select => ReduceToAntiSemiJoin(select with { Child = ReduceToAntiSemiJoins(select.Child, colTable) }, colTable),
-        RelProject project => project with { Child = ReduceToAntiSemiJoins(project.Child, colTable) },
-        RelGroupBy groupBy => groupBy with { Child = ReduceToAntiSemiJoins(groupBy.Child, colTable) },
-        RelSort sort => sort with { Child = ReduceToAntiSemiJoins(sort.Child, colTable) },
-        RelTop top => top with { Child = ReduceToAntiSemiJoins(top.Child, colTable) },
-        RelSequenceProject sequence => sequence with { Child = ReduceToAntiSemiJoins(sequence.Child, colTable) },
-        RelJoin join => join with { Left = ReduceToAntiSemiJoins(join.Left, colTable), Right = ReduceToAntiSemiJoins(join.Right, colTable) },
-        RelUnionAll union => union with { Left = ReduceToAntiSemiJoins(union.Left, colTable), Right = ReduceToAntiSemiJoins(union.Right, colTable) },
+        RelSelect select => ReduceToAntiSemiJoin(select with { Child = ReduceToAntiSemiJoins(select.Child, orderForced, colTable) }, orderForced, colTable),
+        RelProject project => project with { Child = ReduceToAntiSemiJoins(project.Child, orderForced, colTable) },
+        RelGroupBy groupBy => groupBy with { Child = ReduceToAntiSemiJoins(groupBy.Child, orderForced, colTable) },
+        RelSort sort => sort with { Child = ReduceToAntiSemiJoins(sort.Child, orderForced, colTable) },
+        RelTop top => top with { Child = ReduceToAntiSemiJoins(top.Child, orderForced, colTable) },
+        RelSequenceProject sequence => sequence with { Child = ReduceToAntiSemiJoins(sequence.Child, orderForced, colTable) },
+        RelJoin join => join with { Left = ReduceToAntiSemiJoins(join.Left, orderForced, colTable), Right = ReduceToAntiSemiJoins(join.Right, orderForced, colTable) },
+        RelUnionAll union => union with { Left = ReduceToAntiSemiJoins(union.Left, orderForced, colTable), Right = ReduceToAntiSemiJoins(union.Right, orderForced, colTable) },
         _ => op,
     };
 
-    private static RelOp ReduceToAntiSemiJoin(RelSelect select, ColRefTable colTable)
+    private static RelOp ReduceToAntiSemiJoin(RelSelect select, bool orderForced, ColRefTable colTable)
     {
-        if (select.Child is not RelJoin { Kind: JoinKind.LeftOuter } join)
+        if (select.Child is not RelJoin { Kind: JoinKind.LeftOuter or JoinKind.RightOuter, IsApply: false } join
+            || (orderForced && join.Kind == JoinKind.RightOuter))
         {
             return select;
         }
 
-        var rightProps = LogicalPropertyDeriver.Derive(join.Right, colTable);
-        var neverNullWhenMatched = rightProps.NotNullCols.Union(CollectJoinConditionRejected(join, rightProps.OutputCols, isLeft: false));
-        var conjuncts = SplitConjuncts(select.Predicate);
-        var remaining = conjuncts
-            .Where(conjunct => conjunct is not ScaIsNull { IsNotNull: false, Child: ScaColRef column }
-                || !rightProps.OutputCols.Contains(column.ColRef)
-                || !neverNullWhenMatched.Contains(column.ColRef))
-            .ToList();
-        if (remaining.Count == conjuncts.Count)
+        var rightOuter = join.Kind == JoinKind.RightOuter;
+        var extendedProps = LogicalPropertyDeriver.Derive(rightOuter ? join.Left : join.Right, colTable);
+        var tested = new List<ColRefId>();
+        var remaining = new List<ScalarOp>();
+        foreach (var conjunct in SplitConjuncts(select.Predicate))
+        {
+            if (NullTestedColumn(conjunct) is { } column && extendedProps.OutputCols.Contains(column))
+            {
+                tested.Add(column);
+            }
+            else
+            {
+                remaining.Add(conjunct);
+            }
+        }
+
+        var neverNullWhenMatched = extendedProps.NotNullCols.Union(CollectJoinConditionRejected(join, extendedProps.OutputCols, isLeft: rightOuter));
+        if (!tested.Exists(neverNullWhenMatched.Contains))
         {
             return select;
         }
 
         var joinOutputCols = EquatableList.From(LogicalPropertyDeriver.Derive(join, colTable).OutputCols.ToList());
-        var antiJoin = join with { Kind = JoinKind.LeftAntiSemi };
+        var unhinted = join with { Hint = JoinHint.None, ReplacedHint = join.Hint == JoinHint.None ? join.ReplacedHint : join.Hint };
+        var antiJoin = rightOuter
+            ? unhinted with
+            {
+                Kind = JoinKind.LeftAntiSemi,
+                Left = join.Right,
+                Right = join.Left,
+                Predicates = EquatableList.From(join.Predicates
+                    .Select(p => new JoinColPredicate(p.RightCol, p.LeftCol, ScalarOp.FlipComparison(p.Operator), p.IsNullSafeEqual))
+                    .ToList()),
+            }
+            : unhinted with { Kind = JoinKind.LeftAntiSemi };
         var reduced = ProjectEmptySideAsNulls(
-            antiJoin, LogicalPropertyDeriver.Derive(antiJoin, colTable), rightProps, joinOutputCols, colTable);
+            antiJoin, LogicalPropertyDeriver.Derive(antiJoin, colTable), extendedProps, joinOutputCols, colTable);
         return remaining.Count == 0 ? reduced : new RelSelect(reduced, CombineConjuncts(remaining));
     }
+
+    private static ColRefId? NullTestedColumn(ScalarOp conjunct) => conjunct switch
+    {
+        ScaIsNull { IsNotNull: false, Child: ScaColRef column } => column.ColRef,
+        ScaComp { IsNullSafe: true, Operator: ComparisonOperator.Equal, Left: ScaColRef column, Right: ScaConst { IsNull: true } } => column.ColRef,
+        ScaComp { IsNullSafe: true, Operator: ComparisonOperator.Equal, Left: ScaConst { IsNull: true }, Right: ScaColRef column } => column.ColRef,
+        _ => null,
+    };
 
     private static ColRefSet CollectJoinConditionRejected(RelJoin join, ColRefSet sideCols, bool isLeft)
     {
@@ -775,7 +890,7 @@ public static class QueryNormalizer
             case RelGroupBy gb:
             {
                 var child = FoldContradictions(gb.Child, colTable, catalog);
-                if (IsEmptyOp(child, colTable) && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
+                if (IsEmptyOp(child, colTable) && (gb.GroupByCols.Count > 0 || gb.EmptyGroupingList) && !gb.HasGroupingSets)
                 {
                     return EmptyConstTable(props.OutputCols);
                 }
@@ -1366,6 +1481,7 @@ public static class QueryNormalizer
         var keepAbove = new List<ScalarOp>();
         var keepResidual = new List<ScalarOp>();
         var promotedJoinPreds = new List<JoinColPredicate>(join.Predicates);
+        var spanningAbove = new List<ScalarOp>();
 
         foreach (var c in aboveConjuncts)
         {
@@ -1377,7 +1493,11 @@ public static class QueryNormalizer
             {
                 if (!RouteInnerJoinConjunct(c, new ConjunctSides(inLeft, inRight), leftProps.OutputCols, rightProps.OutputCols, leftPush, rightPush, promotedJoinPreds))
                 {
-                    keepAbove.Add(c);
+                    var joins = !join.IsApply
+                        && used.Overlaps(leftProps.OutputCols)
+                        && used.Overlaps(rightProps.OutputCols)
+                        && !EngineImplementationPromise.ContainsSubquery(c);
+                    (joins ? spanningAbove : keepAbove).Add(c);
                 }
             }
             else if (join.Kind is JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi && inLeft && !inRight)
@@ -1409,7 +1529,11 @@ public static class QueryNormalizer
                         keepResidual.Add(r);
                     }
                 }
-                else if (join.Kind == JoinKind.LeftOuter && inRight && !inLeft && IsSafeProjectExpressionForPushdown(r))
+                else if (join.Kind is JoinKind.LeftSemi && inLeft && !inRight && IsSafeProjectExpressionForPushdown(r))
+                {
+                    leftPush.Add(r);
+                }
+                else if (join.Kind is JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi && inRight && !inLeft && IsSafeProjectExpressionForPushdown(r))
                 {
                     rightPush.Add(r);
                 }
@@ -1428,6 +1552,7 @@ public static class QueryNormalizer
             keepResidual.Add(join.ResidualPredicate);
         }
 
+        keepResidual.AddRange(spanningAbove);
         var newLeft = leftPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Left, CombineConjuncts(leftPush)), colTable) : join.Left;
         var newRight = rightPush.Count > 0 ? PushDownPredicates(new RelSelect(join.Right, CombineConjuncts(rightPush)), colTable) : join.Right;
         var newJoin = join with

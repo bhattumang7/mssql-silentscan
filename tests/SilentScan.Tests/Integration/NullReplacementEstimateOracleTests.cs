@@ -57,6 +57,8 @@ public sealed class NullReplacementEstimateOracleTests(NullReplacementEstimateDa
         "c = 0", "c IS NULL", "c = 0 OR c IS NULL", "COALESCE(c, 0) = 0", "COALESCE(c, 0) = 5",
         "ISNULL(c, d) = 5", "COALESCE(c, d, 0) = 5", "5 < ISNULL(c, 0)",
         "ISNULL(c, 0) IN (0, 5)", "ISNULL(c, 0) BETWEEN 1 AND 5", "COALESCE(c, 0) BETWEEN 1 AND 5",
+        "ISNULL(c, 0.9) = 0", "ISNULL(c, 5.9) = 5", "ISNULL(c, '7') = 7",
+        "ISNULL(c, 7) = 7", "ISNULL(c, '5') = 5", "ISNULL(c, 1.5) > 1", "ISNULL(s, 5) = '5'",
         "CASE WHEN c = 0 THEN 100 WHEN c = 5 THEN 200 ELSE 300 END = 200",
         "CASE WHEN c = 0 THEN 100 WHEN c = 5 THEN 200 ELSE 300 END = 300",
         "CASE c WHEN 0 THEN 100 WHEN 5 THEN 200 ELSE c END = 3",

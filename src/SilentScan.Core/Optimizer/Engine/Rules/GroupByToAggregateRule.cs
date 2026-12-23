@@ -4,9 +4,18 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
-public sealed class GroupByToAggregateRule : IEngineRule
+public enum GroupByAlgorithm
+{
+    Stream,
+    Hash,
+    DistinctSort,
+}
+
+public sealed class GroupByToAggregateRule(GroupByAlgorithm algorithm) : IEngineRule
 {
     public int RuleId { get; set; }
+
+    public GroupByAlgorithm Algorithm => algorithm;
 
     public string Name => "GroupByToAggregate";
 
@@ -14,10 +23,15 @@ public sealed class GroupByToAggregateRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => algorithm switch
+    {
+        GroupByAlgorithm.Stream => EngineImplementationPromise.ForStreamAggregate(expr, context),
+        GroupByAlgorithm.Hash => EngineImplementationPromise.ForHashAggregate(expr, context),
+        _ => EngineImplementationPromise.ForDistinctSort(expr, context),
+    };
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
-        expr.Op is RelGroupBy && expr.ChildGroupIds.Count == 1;
+        expr.Op is RelGroupBy && expr.ChildGroupIds.Count == 1 && !UnionArms.DistinctOverConcatDisabled(expr, context.Memo);
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -36,7 +50,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
         var childContext = LoopJoinChildContext.Rebind(
             context.RequiredProperties.Context, !childGroup.Properties.OuterRefs.IsEmpty);
         var streamRowGoal = StreamAggregateChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows);
-        if (!context.ForceHashGroup)
+        if (algorithm == GroupByAlgorithm.Stream && (!context.ForceHashGroup || gb.GroupByCols.Count == 0))
         {
             if (gb.GroupByCols.Count > 1 && !parallel)
             {
@@ -99,7 +113,8 @@ public sealed class GroupByToAggregateRule : IEngineRule
             }
         }
 
-        if (!context.ForceHashGroup
+        if (algorithm == GroupByAlgorithm.DistinctSort
+            && !context.ForceHashGroup
             && !gb.HasAggregateExpressions
             && !gb.HasGroupingSets
             && gb.GroupByCols.Count > 0
@@ -130,7 +145,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             }
         }
 
-        if (gb.GroupByCols.Count > 0 && !context.ForceOrderGroup)
+        if (algorithm == GroupByAlgorithm.Hash && gb.GroupByCols.Count > 0 && !context.ForceOrderGroup)
         {
             var flowDistinctGoal = !gb.HasAggregateExpressions
                 ? FlowDistinctChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows)

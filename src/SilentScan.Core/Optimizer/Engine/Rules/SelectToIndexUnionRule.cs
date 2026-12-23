@@ -16,7 +16,8 @@ public sealed class SelectToIndexUnionRule : IEngineRule
 
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
+        expr.Op is RelSelect ? EngineImplementationPromise.ForIndexStrategy(expr) : EngineImplementationPromise.IndexStrategy;
 
     public static int MaxOrArms(int compatibilityLevel) => compatibilityLevel >= 160 ? 100 : 64;
 

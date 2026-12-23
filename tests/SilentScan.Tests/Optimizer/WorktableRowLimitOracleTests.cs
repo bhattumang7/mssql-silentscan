@@ -20,6 +20,9 @@ public sealed class WorktableRowLimitOracleTests : OracleTestFixture
         CREATE TABLE dbo.w4(A int NOT NULL PRIMARY KEY CLUSTERED, F char(8000) NOT NULL, V1 varchar(100) NOT NULL, V2 varchar(100) NOT NULL, V3 varchar(100) NOT NULL);
         CREATE TABLE dbo.t(A int NOT NULL PRIMARY KEY CLUSTERED, B int NOT NULL, C int NOT NULL);
         CREATE TABLE dbo.w5(A int NOT NULL PRIMARY KEY CLUSTERED, X char(8000) NOT NULL, Y char(49) NOT NULL);
+        CREATE TABLE dbo.w6(A int NOT NULL PRIMARY KEY CLUSTERED, X char(8000) NOT NULL, Y char(41) NOT NULL);
+        CREATE TABLE dbo.w7(A int NOT NULL PRIMARY KEY CLUSTERED, X char(8000) NOT NULL, Y char(42) NOT NULL);
+        CREATE TABLE dbo.w8(A int NOT NULL PRIMARY KEY CLUSTERED, X char(8000) NOT NULL, Y char(48) NOT NULL);
         CREATE TABLE dbo.m1(K int NOT NULL, X char(8000) NOT NULL, Y char(45) NOT NULL);
         CREATE TABLE dbo.m2(K int NOT NULL, P char(8000) NOT NULL, Q char(45) NOT NULL);
         """;
@@ -34,6 +37,10 @@ public sealed class WorktableRowLimitOracleTests : OracleTestFixture
         "SELECT F, V1, V2, V3 FROM dbo.w4 ORDER BY V1 OPTION (ROBUST PLAN);",
         "SELECT CAST(A AS char(5000)) AS P, CAST(B AS char(5000)) AS Q FROM dbo.t ORDER BY C;",
         "SELECT A, X, Y, SUM(A) OVER (ORDER BY A RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM dbo.w5;",
+        "SELECT A, X, Y, SUM(A) OVER (ORDER BY A ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM dbo.w6;",
+        "SELECT A, X, Y, SUM(A) OVER (ORDER BY A ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM dbo.w7;",
+        "SELECT A, X, Y, SUM(A) OVER (ORDER BY A) FROM dbo.w5;",
+        "SELECT A, X, Y, SUM(A) OVER (ORDER BY A) FROM dbo.w8;",
         "SELECT x.X, x.Y, y.P, y.Q FROM dbo.m1 x FULL JOIN dbo.m2 y ON x.K = y.K OPTION (MERGE JOIN);",
     ];
 

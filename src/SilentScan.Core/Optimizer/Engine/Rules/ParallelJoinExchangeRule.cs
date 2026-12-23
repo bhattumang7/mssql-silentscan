@@ -17,7 +17,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
-        JoinImplementationPromise.ForHash(JoinOf(expr.Op)!, expr, context) - 1;
+        JoinImplementationPromise.ForHash(JoinOf(expr.Op)!, expr, context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         JoinOf(expr.Op) is { } join

@@ -1,4 +1,5 @@
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine;
@@ -12,11 +13,12 @@ public static class JoinImplementationPromise
     private const double LargeHashProbeRows = 10_000.0;
     private const int InnerLoopsJoinPromise = 49;
     private const double MaxPagesCached = 128.0;
+    private const int BitmapAdjustedCompatibilityLevel = 170;
 
     public static int SizeBase(double firstRows, double secondRows)
     {
         var bucket = Math.Ceiling(Math.Log(Math.Max(firstRows, secondRows) + 1.0));
-        bucket = double.IsNaN(bucket) ? 0.0 : Math.Clamp(bucket, LowestBucket, HighestBucket);
+        bucket = double.IsNaN(bucket) ? LowestBucket : Math.Clamp(bucket, LowestBucket, HighestBucket);
         return (int)((HighestBucket - bucket) * 10.0) + 200;
     }
 
@@ -88,22 +90,44 @@ public static class JoinImplementationPromise
     {
         var join = (RelJoin)expr.Op;
         return IsDisabledBySide(join.Kind, context.DisableLeftJoins, context.DisableRightJoins)
+            || EngineImplementationPromise.ContainsSubquery(join.ResidualPredicate)
             ? 0
             : Merge(context.Memo.GetGroup(expr.ChildGroupIds[0]).EstimatedRows, context.Memo.GetGroup(expr.ChildGroupIds[1]).EstimatedRows);
     }
 
     public static int ForHash(RelJoin join, EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (IsDisabledBySide(join.Kind, context.DisableLeftJoins, context.DisableRightJoins))
+        if (IsDisabledBySide(join.Kind, context.DisableLeftJoins, context.DisableRightJoins)
+            || EngineImplementationPromise.ContainsSubquery(join.ResidualPredicate))
         {
             return 0;
         }
 
         var buildRows = context.Memo.GetGroup(expr.ChildGroupIds[0]).EstimatedRows;
         var probeRows = context.Memo.GetGroup(expr.ChildGroupIds[1]).EstimatedRows;
-        var degreeOfParallelism = context.RequiredProperties.Parallel ? Math.Max(1, context.CostContext.EffectiveDop) : 1;
         var mirrored = expr.Op is RelJoin && HasMirror(join, context);
-        return SkipsMirroredHash(mirrored, buildRows, probeRows, degreeOfParallelism) ? 0 : Hash(buildRows, probeRows);
+        return SkipsMirroredBuild(mirrored, expr, context, buildRows, probeRows) ? 0 : Hash(buildRows, probeRows);
+    }
+
+    private static bool SkipsMirroredBuild(bool mirrored, EngineGroupExpr expr, EngineRuleContext context, double buildRows, double probeRows)
+    {
+        if (!mirrored)
+        {
+            return false;
+        }
+
+        var degreeOfParallelism = context.RequiredProperties.PreferBatchMode ? Math.Max(1, context.CostContext.EffectiveDop) : 1;
+        var compatibilityLevel = context.CeOptions.EffectiveCompatibilityLevel;
+        var bitmaps = context.RequiredProperties.Bitmaps;
+        if (compatibilityLevel >= BitmapAdjustedCompatibilityLevel && !bitmaps.Equals(BitmapContext.Empty))
+        {
+            var buildTables = context.BaseGets(expr.ChildGroupIds[0]).ConvertAll(static get => get.OutputCols[0]);
+            var probeTables = context.BaseGets(expr.ChildGroupIds[1]).ConvertAll(static get => get.OutputCols[0]);
+            buildRows *= bitmaps.Inherit(buildTables, probeTables, false, compatibilityLevel).Factor;
+            probeRows *= bitmaps.Inherit(probeTables, buildTables, false, compatibilityLevel).Factor;
+        }
+
+        return SkipsMirroredHash(mirrored, buildRows, probeRows, degreeOfParallelism);
     }
 
     private static bool HasMirror(RelJoin join, EngineRuleContext context) =>

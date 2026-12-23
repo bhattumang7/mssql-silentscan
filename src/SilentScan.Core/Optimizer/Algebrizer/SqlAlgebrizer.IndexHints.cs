@@ -11,7 +11,7 @@ public static partial class SqlAlgebrizer
 
     private static LogGetTableHints? ResolveTableHints(NamedTableReference named, CatalogTable table, AlgebrizerContext ctx)
     {
-        var hints = ExtractTableHints(named.TableHints, named.TableSampleClause is not null);
+        var hints = ExtractTableHints(named.TableHints, named.TableSampleClause);
         if (named.TableHints is not { Count: > 0 })
         {
             return hints;

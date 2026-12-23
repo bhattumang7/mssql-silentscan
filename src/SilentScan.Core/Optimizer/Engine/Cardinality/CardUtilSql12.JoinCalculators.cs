@@ -7,6 +7,8 @@ internal sealed class SimpleJoinWithDistinctCountsCalculator(
     bool useDistinctCounts,
     Func<int, bool, double> cardDistinct) : ISelectivityCalculator
 {
+    public double RedundantFilterAdjustment { get; init; } = 1.0;
+
     public bool TryCalculate(out double probability)
     {
         var distinct = new double[2];
@@ -49,7 +51,9 @@ internal sealed class SimpleJoinWithDistinctCountsCalculator(
             }
         }
 
-        probability = useDistinctCounts && !filtering ? Math.Min(matches, 1.0) : matches;
+        probability = useDistinctCounts && !filtering
+            ? EngineHistogramJoinWalk.Clamp(Math.Min(matches, 1.0) * RedundantFilterAdjustment)
+            : matches;
         return true;
     }
 
@@ -62,6 +66,8 @@ internal sealed class SimpleJoinWithDistinctCountsCalculator(
 
 internal sealed class SimpleJoinCalculator(int joinType, double first, double second) : ISelectivityCalculator
 {
+    public double RedundantFilterAdjustment { get; init; } = 1.0;
+
     public bool TryCalculate(out double probability)
     {
         if (JoinUtility.FilteringJoin(joinType))
@@ -73,6 +79,11 @@ internal sealed class SimpleJoinCalculator(int joinType, double first, double se
         var product = EngineHistogramJoinWalk.Clamp(first * second);
         var larger = second > first ? second : first;
         probability = product <= 0.0 ? 1.0 : Math.Clamp(EngineHistogramJoinWalk.Clamp(larger / product), 0.0, 1.0);
+        if (probability < 1.0)
+        {
+            probability = Math.Clamp(EngineHistogramJoinWalk.Clamp(probability * RedundantFilterAdjustment), 0.0, 1.0);
+        }
+
         return true;
     }
 

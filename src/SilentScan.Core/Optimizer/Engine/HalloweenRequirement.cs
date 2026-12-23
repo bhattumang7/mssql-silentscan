@@ -255,6 +255,8 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
             PhysicalOperatorKind.NestedLoopsJoin when node.Children.Count == 2 => LoopJoin(node),
             PhysicalOperatorKind.HashJoin when node.Children.Count == 2 && node.Details.AdaptiveThresholdRows is null => HashJoin(node),
             PhysicalOperatorKind.MergeJoin when node.Children.Count == 2 => Join(node, rewindsInner: false),
+            PhysicalOperatorKind.HashUnion => UnionInputs(node, buildBlocks: !node.Details.IsCorrelatedJoin && (Required.State & HalloweenState.Impossible) == 0),
+            PhysicalOperatorKind.MergeUnion => UnionInputs(node, buildBlocks: false),
             PhysicalOperatorKind.Filter
                 or PhysicalOperatorKind.StreamAggregate
                 or PhysicalOperatorKind.WindowAggregate
@@ -313,6 +315,7 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
 
     private bool HasBlockingOperator(PhysicalPlanNode node) =>
         (node.Kind == PhysicalOperatorKind.HashJoin && node.Children.Count == 2 && ReadsTarget(node.Children[0]))
+        || (node.Kind == PhysicalOperatorKind.HashUnion && ReadsTarget(node.Children[0]))
         || node.Kind is PhysicalOperatorKind.Sort or PhysicalOperatorKind.HashAggregate
         || (node.Kind == PhysicalOperatorKind.Top && ReturnsOneRow(node))
         || node.Children.Any(HasBlockingOperator);
@@ -411,6 +414,17 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
         return Blocking(node.Children[0]) is { } build && Derive(node.Children[1]) is { } probe
             ? Union(build, probe)
             : null;
+    }
+
+    private HalloweenProtection? UnionInputs(PhysicalPlanNode node, bool buildBlocks)
+    {
+        var delivered = buildBlocks ? Blocking(node.Children[0]) : Derive(node.Children[0]);
+        for (var i = 1; i < node.Children.Count && delivered is not null; i++)
+        {
+            delivered = Derive(node.Children[i]) is { } next ? Union(delivered, next) : null;
+        }
+
+        return delivered;
     }
 
     private static HalloweenProtection Union(HalloweenProtection first, HalloweenProtection second)

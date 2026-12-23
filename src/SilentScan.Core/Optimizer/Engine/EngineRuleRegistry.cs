@@ -21,7 +21,7 @@ public sealed class EngineRuleRegistry
         var list = new List<IEngineRule>();
         foreach (var rule in _rules)
         {
-            if (rule.Kind == kind && (rule.Stages & stage) != 0 && rule.Matches(expr, context))
+            if (rule.Kind == kind && (rule.Stages & stage) != 0 && !EngineRuleIds.IsSwitchedOff(rule, context.Memo.JoinRulesOff) && rule.Matches(expr, context))
             {
                 list.Add(rule);
             }
@@ -33,15 +33,17 @@ public sealed class EngineRuleRegistry
 
     public IReadOnlyList<(EngineGroupExpr Expr, IEngineRule Rule)> GetImplementationMoves(IReadOnlyList<EngineGroupExpr> expressions, EngineStages stage, EngineRuleContext context)
     {
-        var engineMoves = new List<ImplementationMove>();
-        var otherMoves = new List<ImplementationMove>();
+        var moves = new List<ImplementationMove>();
+        var offersEnforcers = true;
         foreach (var expr in expressions.Reverse())
         {
             var join = expr.Op as RelJoin;
-            var listed = new List<(int Id, ImplementationMove Move)>();
+            var listed = new List<(int Id, int Promise, IEngineRule? Rule)>();
             foreach (var rule in _rules)
             {
-                if (rule.Kind != EngineRuleKind.Implementation || (rule.Stages & stage) == 0)
+                if (rule.Kind != EngineRuleKind.Implementation
+                    || (rule.Stages & stage) == 0
+                    || EngineRuleIds.IsSwitchedOff(rule, context.Memo.JoinRulesOff))
                 {
                     continue;
                 }
@@ -53,55 +55,43 @@ public sealed class EngineRuleRegistry
                 }
 
                 var promise = rule.Promise(expr, context);
-                if (promise <= 0)
+                if (promise > 0)
                 {
-                    continue;
-                }
-
-                var move = new ImplementationMove(expr, matches ? rule : null, promise);
-                if (join is not null && EngineRuleIds.ForJoin(rule, join) is { } id)
-                {
-                    listed.Add((id, move));
-                }
-                else
-                {
-                    otherMoves.Add(move);
+                    listed.Add((EngineRuleIds.ForImplementation(rule, expr, context), promise, matches ? rule : null));
                 }
             }
 
-            if (join is not null)
-            {
-                listed.AddRange(EngineRuleIds.IdxLookups(expr, join, context)
-                    .Select(lookup => (lookup.Id, new ImplementationMove(expr, null, lookup.Promise))));
-            }
-
-            engineMoves.AddRange(listed.OrderBy(static entry => entry.Id).Select(static entry => entry.Move));
+            listed.AddRange(EngineRuleIds.WithoutSubstitute(expr, stage, context, offersEnforcers)
+                .Select(static entry => (entry.Id, entry.Promise, (IEngineRule?)null)));
+            AddMoves(moves, expr, listed);
+            offersEnforcers = false;
         }
 
-        MoveSorter.Sort(engineMoves, static move => (false, move.Promise));
-        return InPromiseOrder(engineMoves, otherMoves.OrderByDescending(static move => move.Promise).ToList());
+        MoveSorter.Sort(moves, static move => (false, move.Promise));
+        return moves.SelectMany(static move => move.Rules.Select(rule => (move.Expr, rule))).ToList();
     }
 
-    private static List<(EngineGroupExpr Expr, IEngineRule Rule)> InPromiseOrder(List<ImplementationMove> first, List<ImplementationMove> second)
+    private static void AddMoves(List<ImplementationMove> moves, EngineGroupExpr expr, List<(int Id, int Promise, IEngineRule? Rule)> listed)
     {
-        var moves = new List<(EngineGroupExpr Expr, IEngineRule Rule)>(first.Count + second.Count);
-        var i = 0;
-        var j = 0;
-        while (i < first.Count || j < second.Count)
+        var lastId = 0;
+        ImplementationMove? last = null;
+        foreach (var (id, promise, rule) in listed.OrderBy(static entry => entry.Id))
         {
-            var move = j >= second.Count || (i < first.Count && first[i].Promise >= second[j].Promise)
-                ? first[i++]
-                : second[j++];
-            if (move.Rule is { } rule)
+            if (last is null || id != lastId || promise != last.Promise)
             {
-                moves.Add((move.Expr, rule));
+                last = new ImplementationMove(expr, promise, []);
+                lastId = id;
+                moves.Add(last);
+            }
+
+            if (rule is not null)
+            {
+                last.Rules.Add(rule);
             }
         }
-
-        return moves;
     }
 
-    private readonly record struct ImplementationMove(EngineGroupExpr Expr, IEngineRule? Rule, int Promise);
+    private sealed record ImplementationMove(EngineGroupExpr Expr, int Promise, List<IEngineRule> Rules);
 
     public static EngineRuleRegistry CreateDefault()
     {
@@ -128,6 +118,7 @@ public sealed class EngineRuleRegistry
         registry.Register(new SimplifyJoinWithEmptyRule());
 
         registry.Register(new ConstTableScanRule());
+        registry.Register(new ProbeFilterScanRule());
         registry.Register(new GetToScanRule());
         registry.Register(new SelectToFilteredIndexSeekRule());
         registry.Register(new SelectToIndexSeekRule());
@@ -138,11 +129,13 @@ public sealed class EngineRuleRegistry
         registry.Register(new ParallelJoinExchangeRule());
         registry.Register(new AdaptiveJoinRule());
         registry.Register(new JoinToMergeJoinRule());
-        registry.Register(new GroupByToAggregateRule());
         registry.Register(new LocalGlobalAggregateRule());
-        registry.Register(new SequenceProjectToWindowRule());
-        registry.Register(new WindowSortElisionRule());
+        registry.Register(new GroupByToAggregateRule(GroupByAlgorithm.Stream));
+        registry.Register(new GroupByToAggregateRule(GroupByAlgorithm.Hash));
+        registry.Register(new GroupByToAggregateRule(GroupByAlgorithm.DistinctSort));
         registry.Register(new BatchModeWindowRule());
+        registry.Register(new WindowSortElisionRule());
+        registry.Register(new SequenceProjectToWindowRule());
         registry.Register(new SpoolToPhysicalSpoolRule());
         registry.Register(new TopOverSortToTopNSortRule());
         registry.Register(new TopToPhysicalTopRule());
@@ -152,8 +145,9 @@ public sealed class EngineRuleRegistry
         registry.Register(new UnionArmsToConcatRule());
         registry.Register(new JoinIdxToHashJoinRule());
         registry.Register(new JoinIdxToMergeJoinRule());
-        registry.Register(new ProbeFilterScanRule());
         registry.Register(new SemiJoinToInnerOverDistinctRule());
+        registry.Register(new UnionToHashUnionRule());
+        registry.Register(new UnionToMergeUnionRule());
 
         return registry;
     }

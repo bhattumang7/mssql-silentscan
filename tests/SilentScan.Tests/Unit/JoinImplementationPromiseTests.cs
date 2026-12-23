@@ -9,6 +9,7 @@ public sealed class JoinImplementationPromiseTests
     [InlineData(1.0, 1.0, 450)]
     [InlineData(500.0, 10.0, 430)]
     [InlineData(1e20, 1.0, 200)]
+    [InlineData(double.NaN, 1.0, 450)]
     public void SizeBaseFallsWithTheLargerInput(double first, double second, int expected) =>
         Assert.Equal(expected, JoinImplementationPromise.SizeBase(first, second));
 

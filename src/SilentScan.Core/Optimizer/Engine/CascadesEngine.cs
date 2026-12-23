@@ -106,6 +106,7 @@ public static class CascadesEngine
             costContext = costContext with { BatchModeEnabled = false, ColumnstoreBatchModeEnabled = false };
         }
 
+        memo.UnionForms = Rules.UnionArms.FromHints(effectiveHints);
         var forceHash = HasJoinHint(effectiveHints, OptimizerHintKind.HashJoin);
         var forceMerge = HasJoinHint(effectiveHints, OptimizerHintKind.MergeJoin);
         var forceLoop = HasJoinHint(effectiveHints, OptimizerHintKind.LoopJoin);
@@ -185,7 +186,7 @@ public static class CascadesEngine
 
             var preferred = parallelForced && parallel != bestIsParallel
                 ? parallel
-                : bestPlan is null || Replaces(bestPlan, candidate, rootSerialReq);
+                : bestPlan is null || Replaces(bestPlan.Node, candidate.Node, rootSerialReq);
             if (bestPlan is null || preferred)
             {
                 bestPlan = candidate;
@@ -195,6 +196,11 @@ public static class CascadesEngine
         }
 
         bool TraceFlagOn(int flag) => traceFlags.Contains(flag) || catalog?.EnabledGlobalTraceFlags?.Contains(flag) == true;
+
+        var joinHintNamed = forceLoop || forceMerge || forceHash;
+        memo.JoinRulesOff = ((joinHintNamed && !forceLoop) || TraceFlagOn(9165) ? JoinRuleGroups.Loop : JoinRuleGroups.None)
+            | ((joinHintNamed && !forceMerge) || TraceFlagOn(8743) ? JoinRuleGroups.Merge : JoinRuleGroups.None)
+            | ((joinHintNamed && !forceHash) || TraceFlagOn(9164) ? JoinRuleGroups.Hash : JoinRuleGroups.None);
 
         SearchSwitches WithJoinSides(SearchSwitches switches) => switches with
         {
@@ -282,7 +288,8 @@ public static class CascadesEngine
                 ErrorNumber = bestPlan is not null || colRefs.SearchDeclined
                     ? null
                     : memo.RowLimit.ErrorNumber
-                        ?? (colRefs.HintsForceSearch && SearchIsComplete(rootOp, HintedTables(rootOp))
+                        ?? (memo.UnionFormForced
+                            || colRefs.HintsForceSearch && SearchIsComplete(rootOp, HintedTables(rootOp))
                             || (forceHash || forceMerge) && !forceLoop && HasKeylessInnerJoin(rootOp)
                                 ? IndexHintResolution.HintsBlockPlan
                                 : null),
@@ -573,8 +580,8 @@ public static class CascadesEngine
                                 continue;
                             }
 
-                            var candidateCost = enforced.Node.Cost.SubtreeCost;
-                            if (best is null ? candidateCost < bestCost || Repeats(required) : Replaces(best, enforced, required))
+                            var candidateCost = CostToGoal(enforced.Node, required);
+                            if (best is null ? candidateCost <= bestCost || Repeats(required) : Replaces(best.Node, enforced.Node, required))
                             {
                                 best = enforced;
                                 bestCost = candidateCost;
@@ -646,20 +653,17 @@ public static class CascadesEngine
     private static bool Repeats(RequiredProperties required) =>
         required.Context is { } context && context.GoalRewinds + context.GoalRebinds > 0.0;
 
-    private static bool Replaces(DeliveredPlan incumbent, DeliveredPlan candidate, RequiredProperties required)
-    {
-        if (incumbent.Node is { IsBatchMode: false, Cost.Lines: { } held }
-            && candidate.Node is { IsBatchMode: false, Cost.Lines: { } offered })
-        {
-            var rewinds = required.Context?.GoalRewinds ?? 0.0;
-            var rebinds = required.Context?.GoalRebinds ?? 0.0;
-            return BestPlanComparison.ReplacesIncumbent(
-                held.TotalToGoal(required.RowGoal, rewinds, rebinds),
-                offered.TotalToGoal(required.RowGoal, rewinds, rebinds));
-        }
+    private static double CostToGoal(PhysicalPlanNode node, RequiredProperties required) =>
+        node is { IsBatchMode: false, Cost.Lines: { } lines }
+            ? lines.TotalToGoal(required.RowGoal, required.Context?.GoalRewinds ?? 0.0, required.Context?.GoalRebinds ?? 0.0)
+            : node.Cost.SubtreeCost;
 
-        return BestPlanComparison.ReplacesIncumbent(incumbent.Node.Cost.SubtreeCost, candidate.Node.Cost.SubtreeCost);
-    }
+    internal static bool Replaces(PhysicalPlanNode incumbent, PhysicalPlanNode candidate, RequiredProperties required) =>
+        !Repeats(required) || (HasCostLines(incumbent) && HasCostLines(candidate))
+            ? BestPlanComparison.ReplacesIncumbent(CostToGoal(incumbent, required), CostToGoal(candidate, required))
+            : BestPlanComparison.ReplacesIncumbent(incumbent.Cost.SubtreeCost, candidate.Cost.SubtreeCost);
+
+    private static bool HasCostLines(PhysicalPlanNode node) => node is { IsBatchMode: false, Cost.Lines: not null };
 
     private static string? FindUnmodeledReason(RelOp op) => op switch
     {
@@ -760,7 +764,7 @@ public static class CascadesEngine
 
     private static IEnumerable<JoinHint> LocalJoinHints(RelOp op) => op switch
     {
-        RelJoin j => LocalJoinHints(j.Left).Concat(LocalJoinHints(j.Right)).Concat(j.Hint == JoinHint.None ? [] : [j.Hint]),
+        RelJoin j => LocalJoinHints(j.Left).Concat(LocalJoinHints(j.Right)).Concat(new[] { j.Hint, j.ReplacedHint }.Where(hint => hint != JoinHint.None)),
         RelSelect s => LocalJoinHints(s.Child),
         RelProject p => LocalJoinHints(p.Child),
         RelSort so => LocalJoinHints(so.Child),

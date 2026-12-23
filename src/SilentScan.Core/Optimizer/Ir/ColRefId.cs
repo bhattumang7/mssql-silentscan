@@ -27,7 +27,10 @@ public sealed record ColRefMetadata(
     CatalogTable? BaseTable = null,
     string? BaseColumnName = null,
     ScalarOp? DefiningExpression = null,
-    ScaAggFunc? WindowCall = null);
+    ScaAggFunc? WindowCall = null)
+{
+    public int TableReference { get; init; }
+}
 
 public sealed record MergeProbeSides(ColRefSet Target, ColRefSet Source, bool ProbesTarget, bool ProbesSource)
 {
@@ -47,6 +50,12 @@ public sealed record MergeProbeSides(ColRefSet Target, ColRefSet Source, bool Pr
 public sealed class ColRefTable
 {
     private readonly List<ColRefMetadata> _entries = [];
+
+    private readonly HashSet<string> _referenceColumns = new(StringComparer.OrdinalIgnoreCase);
+
+    private (CatalogTable Table, string? Alias)? _referenceSource;
+
+    private int _references;
 
     public int Count => _entries.Count;
 
@@ -77,7 +86,18 @@ public sealed class ColRefTable
         var debugName = string.IsNullOrEmpty(alias)
             ? $"{table.QualifiedName}.{column.Name}"
             : $"{alias}.{column.Name}";
-        _entries.Add(new ColRefMetadata(id, debugName, column.Type, column.IsNullable, table, column.Name));
+        if (_referenceSource is not { } source
+            || !ReferenceEquals(source.Table, table)
+            || !string.Equals(source.Alias, alias, StringComparison.Ordinal)
+            || _referenceColumns.Contains(column.Name))
+        {
+            _referenceSource = (table, alias);
+            _referenceColumns.Clear();
+            _references++;
+        }
+
+        _referenceColumns.Add(column.Name);
+        _entries.Add(new ColRefMetadata(id, debugName, column.Type, column.IsNullable, table, column.Name) { TableReference = _references });
         return id;
     }
 

@@ -13,7 +13,7 @@ public sealed class SortToPhysicalSortRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSort && expr.ChildGroupIds.Count == 1;

@@ -14,7 +14,7 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 18;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {

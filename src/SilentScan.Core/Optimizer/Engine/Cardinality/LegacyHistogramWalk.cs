@@ -246,6 +246,56 @@ internal sealed class LegacyHistogramWalk
             NullRows * factor);
     }
 
+    public LegacyHistogramWalk? ReplacingNulls(object value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        if (NullRows <= 0.0 || KeyFor(value) is not { } found)
+        {
+            return null;
+        }
+
+        var key = found with { Raw = value };
+        var steps = _steps.ToList();
+        var minimum = _minimum;
+        var nulls = new Step(key, 0.0, NullRows, 1.0);
+        if (steps[^1].Upper.CompareTo(key) < 0)
+        {
+            steps.Add(nulls);
+        }
+        else if (minimum.CompareTo(key) > 0)
+        {
+            steps.Insert(0, nulls);
+            minimum = key;
+        }
+        else
+        {
+            var index = 0;
+            while (steps[index].Upper.CompareTo(key) < 0)
+            {
+                index++;
+            }
+
+            var step = steps[index];
+            if (step.Upper.CompareTo(key) == 0)
+            {
+                steps[index] = step with { EqualRows = step.EqualRows + NullRows };
+            }
+            else
+            {
+                if (step.RangeRows > 0.0)
+                {
+                    var below = Fraction(index > 0 ? steps[index - 1].Upper : minimum, key, step.Upper) * step.RangeRows;
+                    nulls = nulls with { RangeRows = below, AverageRangeRows = step.AverageRangeRows };
+                    steps[index] = step with { RangeRows = step.RangeRows - below };
+                }
+
+                steps.Insert(index, nulls);
+            }
+        }
+
+        return new LegacyHistogramWalk(minimum, _minimumIncluded, steps);
+    }
+
     public LegacyHistogramWalk? Shifted(long delta)
     {
         if (_minimum.IsText || _steps.Any(static step => step.Upper.Raw is not (byte or short or int or long)))

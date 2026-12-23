@@ -17,7 +17,11 @@ internal sealed record JoinCollection(
 
     public double RightUnmatched { get; init; }
 
-    public bool IsOuter => Kind != JoinKind.Inner;
+    public bool IsOuter => Kind is JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter;
+
+    public bool IsSemi => Kind is JoinKind.LeftSemi or JoinKind.RightSemi;
+
+    public int ExposedSide => Kind == JoinKind.RightSemi ? 1 : 0;
 
     public double InnerRows => Math.Max(0.0, Rows - LeftUnmatched - RightUnmatched);
 
@@ -28,7 +32,7 @@ internal sealed record JoinCollection(
     public double Unmatched(int side) => side == 0 ? LeftUnmatched : RightUnmatched;
 }
 
-internal static class JoinCollectionDistinct
+internal static partial class JoinCollectionDistinct
 {
     private const int RowsTolerance = 9;
 
@@ -38,7 +42,10 @@ internal static class JoinCollectionDistinct
 
     private const int TwoColumns = 2;
 
-    private sealed record Input(bool UseContext, EngineDistinctContext Shares, Dictionary<ColRefId, double> Restrictions);
+    private sealed record Input(bool UseContext, EngineDistinctContext Shares, Dictionary<ColRefId, double> Restrictions)
+    {
+        public bool ForDistinct { get; init; } = true;
+    }
 
     private sealed record Node(ColRefSet Covered, Func<Input, double> Value);
 
@@ -96,6 +103,16 @@ internal static class JoinCollectionDistinct
 
     public static double? TryEstimate(EngineStatsState state, IReadOnlyList<ColRefId> columns, bool useContext, CardinalityModelOptions options)
     {
+        if (options.Estimator == CardinalityEstimator.New && AntiFilterDistinct(state, columns, useContext, options) is { } filtered)
+        {
+            return filtered;
+        }
+
+        if (options.Estimator == CardinalityEstimator.New && FilteredJoinDistinct(state, columns, useContext, options) is { } overFilter)
+        {
+            return overFilter;
+        }
+
         if (options.Estimator != CardinalityEstimator.New || Of(state) is not { } collection)
         {
             return null;
@@ -114,9 +131,177 @@ internal static class JoinCollectionDistinct
                 return null;
             }
 
+            return NodeDistinct(collection, node, new Input(useContext, new EngineDistinctContext(), []), options);
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return null;
+        }
+    }
+
+    private static double NodeDistinct(JoinCollection join, Node node, Input input, CardinalityModelOptions options)
+    {
+        var value = node.Value(input);
+        return value > 0.0 ? value : Repair(join, value, node.Covered, input, options);
+    }
+
+    private static double? FilteredJoinDistinct(EngineStatsState state, IReadOnlyList<ColRefId> columns, bool useContext, CardinalityModelOptions options)
+    {
+        if (state.JoinShape?.Filtered is not { } filtered
+            || Math.Round(filtered.Rows - state.RowCount, RowsTolerance) != 0.0
+            || Of(filtered.Join) is not { } collection)
+        {
+            return null;
+        }
+
+        var requested = ColRefSet.From(columns.Where(c => !state.Constraints.IsConstant(c)));
+        if (requested.IsEmpty || requested.ToList().Exists(filtered.Local.Contains))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (PlanJoin(collection, requested, 0, options) is not { } node)
+            {
+                return null;
+            }
+
             var input = new Input(useContext, new EngineDistinctContext(), []);
-            var value = node.Value(input);
-            return value > 0.0 ? value : Repair(collection, value, node.Covered, input, options);
+            if (useContext)
+            {
+                input.Shares.AddSelectivity(
+                    collection.Left.ColumnStats.Keys.Concat(collection.Right.ColumnStats.Keys).ToHashSet(),
+                    collection.Rows > 0.0 ? EngineHistogramJoinWalk.Clamp(filtered.Rows / collection.Rows) : 0.0);
+            }
+
+            var child = NodeDistinct(collection, node, input, options);
+            var card = CardForColumns(collection, requested, input, options);
+            var ambient = useContext
+                ? Math.Min(card, filtered.Rows)
+                : CardinalityConstants.ApplyRowFloor(card, options.DisableOneRowFloor);
+            return GroupByAndTopCardinalityEstimator.CombineDistinctCounts(ambient, [child], options);
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return null;
+        }
+    }
+
+    private static double? AntiFilterDistinct(EngineStatsState state, IReadOnlyList<ColRefId> columns, bool useContext, CardinalityModelOptions options)
+    {
+        if (state.JoinShape?.AntiFilter is not { } anti
+            || Math.Round(anti.Rows - state.RowCount, RowsTolerance) != 0.0)
+        {
+            return null;
+        }
+
+        var requested = ColRefSet.From(columns.Where(c => !state.Constraints.IsConstant(c)));
+        if (requested.IsEmpty || !requested.ToList().TrueForAll(anti.Exposed.ColumnStats.ContainsKey))
+        {
+            return null;
+        }
+
+        ColRefId? joinColumn = null;
+        AntiColumnEstimate? estimate = null;
+        if (anti.Edge is { } edge && requested.ToList().Contains(edge.LeftCol) && SupportsAntiColumn(anti.Exposed, edge.LeftCol))
+        {
+            estimate = AntiColumnDistinct(anti, edge, useContext, options);
+            if (estimate is null)
+            {
+                return null;
+            }
+
+            joinColumn = edge.LeftCol;
+        }
+
+        var joinColumnAlone = joinColumn is not null && requested.ToList().Count == 1;
+        if (!joinColumnAlone
+            && (!anti.Exposed.IsFilteredLeaf || anti.Exposed.JoinShape is not null || JoinCeCalculator.HasDistinctFilter(anti.Exposed)))
+        {
+            return null;
+        }
+
+        if (requested.ToList().Exists(c => anti.Exposed.ColumnStats[c].IsUnique))
+        {
+            return anti.Rows;
+        }
+
+        var side = new FilteredDistinctSide(
+            JoinCeCalculator.LeafSide(anti.Exposed) with { Cardinality = anti.Exposed.RowCount },
+            anti.Rows,
+            joinColumn is { } local ? ColRefSet.From([local]) : ColRefSet.Empty,
+            _ => estimate?.Selectivity,
+            (_, _) => estimate?.Distinct);
+        var plan = joinColumnAlone
+            ? new FilteredDistinctPlan(requested, null, null, requested)
+            : CardUtilSql12.PlanFilteredDistinct(side, requested, 0);
+        return plan is null
+            ? null
+            : CardUtilSql12.CardDistinct(
+                DistinctPlanKind.Collection,
+                useContext,
+                side.Cardinality,
+                () => CardUtilSql12.FilterCardForColumns(side, requested, useContext),
+                () => CardUtilSql12.FilteredDistinct(side, plan, requested, useContext, options));
+    }
+
+    private sealed record AntiColumnEstimate(double Selectivity, double Distinct);
+
+    private static bool SupportsAntiColumn(EngineStatsState exposed, ColRefId column) =>
+        exposed.ColumnStats.TryGetValue(column, out var info)
+        && info.SourceTable is not null
+        && Interpolates(JoinCeCalculator.ColumnType(info));
+
+    private static AntiColumnEstimate? AntiColumnDistinct(AntiSemiFilter anti, JoinColPredicate edge, bool useContext, CardinalityModelOptions options)
+    {
+        if (anti.Other is not { } other
+            || edge is not { Operator: ComparisonOperator.Equal, IsNullSafeEqual: false }
+            || EngineHistogramJoinWalk.CmpCode(edge.Operator) is not { } cmp
+            || !anti.Exposed.ColumnStats.TryGetValue(edge.LeftCol, out var info)
+            || !other.ColumnStats.TryGetValue(edge.RightCol, out var otherInfo)
+            || JoinCeCalculator.ColumnType(info)?.Category != JoinCeCalculator.ColumnType(otherInfo)?.Category)
+        {
+            return null;
+        }
+
+        try
+        {
+            var level = options.IntervalTranslationLevel;
+            var saved = JoinCeCalculator.JoinInputHistogram(otherInfo, other, edge.RightCol, true, level);
+            var child = JoinCeCalculator.JoinInputHistogram(info, anti.Exposed, edge.LeftCol, false, level);
+            if (saved is null || child is null)
+            {
+                return null;
+            }
+
+            WalkHistogram opposite = saved;
+
+            WalkHistogram? Truncate(WalkHistogram histogram) => EngineHistogramJoinWalk.JoinOutput(
+                histogram, opposite, cmp, options.AssumeJoinPredicateDependsOnFilters, options.HistogramWalker, HistogramJoinKind.Anti);
+
+            if (Truncate(child) is not { } own)
+            {
+                return null;
+            }
+
+            var overall = anti.Exposed.RowCount > 0.0 ? EngineHistogramJoinWalk.Clamp(anti.Rows / anti.Exposed.RowCount) : 0.0;
+            var selectivity = child.TotalRows > 0.0 ? EngineHistogramJoinWalk.Clamp(own.TotalRows / child.TotalRows) : 0.0;
+            if (!useContext)
+            {
+                return new AntiColumnEstimate(selectivity, own.TotalDistinct);
+            }
+
+            var share = selectivity > 0.0 ? Math.Min(EngineHistogramJoinWalk.Clamp(overall / selectivity), 1.0) : overall;
+            var sampled = JoinCeCalculator.JoinInputHistogram(info, anti.Exposed, edge.LeftCol, true, level);
+            if (sampled is not null && share < 1.0)
+            {
+                sampled = sampled.Munged(share);
+            }
+
+            return sampled is null || Truncate(sampled) is not { } truncated
+                ? null
+                : new AntiColumnEstimate(selectivity, truncated.TotalDistinct);
         }
         catch (UnmodeledEstimateException)
         {
@@ -677,7 +862,7 @@ internal static class JoinCollectionDistinct
             return Math.Max(floor, combined - reduced);
         }
 
-        var density = combined > 0.0 ? EngineHistogramJoinWalk.Clamp(filtered / combined) : 0.0;
+        var density = EngineHistogramJoinWalk.Clamp(filtered / combined);
         if (matched > 0.0)
         {
             values.Add(CardUtilSql12.CardDistinctMunged(filtered, combined, density, matched));
@@ -812,7 +997,13 @@ internal static class JoinCollectionDistinct
         return values;
     }
 
-    private static Input WithShare(JoinCollection join, int side, Input input, List<int> excluded, CardinalityModelOptions options)
+    private static Input WithShare(
+        JoinCollection join,
+        int side,
+        Input input,
+        List<int> excluded,
+        CardinalityModelOptions options,
+        EngineDistinctContext? incoming = null)
     {
         if (!input.UseContext)
         {
@@ -826,7 +1017,7 @@ internal static class JoinCollectionDistinct
         }
 
         var shares = input.Shares.Copy();
-        JoinCeCalculator.CollectSideShares(join.Left, join.Right, EquatableList.From(remaining), side == 0, join.InnerRows, shares, options);
+        JoinCeCalculator.CollectSideShares(join.Left, join.Right, EquatableList.From(remaining), side == 0, join.InnerRows, shares, options, incoming);
         return input with { Shares = shares };
     }
 
@@ -881,7 +1072,7 @@ internal static class JoinCollectionDistinct
 
     private static double? EdgeDistinct(JoinCollection join, int edge, int number, Input input, CardinalityModelOptions options)
     {
-        var side = number == BothSides ? 0 : number;
+        var side = number == BothSides ? join.ExposedSide : number;
         return KnownDistinct(join, edge, number, input)
             ?? CollectionHistogramDistinct(join, edge, side, input, options)
             ?? ColumnDistinct(join.Side(side), End(join, edge, side), input, options);
@@ -890,7 +1081,9 @@ internal static class JoinCollectionDistinct
     private static double? CollectionHistogramDistinct(JoinCollection join, int edge, int side, Input input, CardinalityModelOptions options)
     {
         List<int> shared = [.. Enumerable.Range(0, BothSides).Where(s => join.Kind == JoinKind.FullOuter || !join.Preserves(s))];
-        return JoinHistogramDistinct(join, edge, side, input, shared, options);
+        return JoinHistogramDistinct(join, edge, side, input, shared, options) is { } distinct
+            ? CardUtilSql12.CardDistinctFromHistogram(join.Rows, distinct)
+            : null;
     }
 
     private static double? JoinHistogramDistinct(
@@ -919,10 +1112,13 @@ internal static class JoinCollectionDistinct
 
         using var order = HistogramEvaluator.UseStringOrder(JoinCeCalculator.ColumnType(info));
         var dependent = options.AssumeJoinPredicateDependsOnFilters;
-        var shares = shared.Aggregate(input, (current, s) => WithShare(join, s, current, [edge], options)).Shares;
-        var munge = input.UseContext || dependent;
-        var own = JoinCeCalculator.JoinInputHistogram(info, join.Side(side), column, munge, options.IntervalTranslationLevel);
-        var opposite = JoinCeCalculator.JoinInputHistogram(otherInfo, join.Side(1 - side), other, munge, options.IntervalTranslationLevel);
+        var shares = shared.Aggregate(input, (current, s) => WithShare(join, s, current, [edge], options, input.Shares)).Shares;
+        bool Munge(int number) => input.UseContext
+            || dependent
+            || (join.IsSemi && number != join.ExposedSide)
+            || join.Preserves(number);
+        var own = JoinCeCalculator.JoinInputHistogram(info, join.Side(side), column, Munge(side), options.IntervalTranslationLevel);
+        var opposite = JoinCeCalculator.JoinInputHistogram(otherInfo, join.Side(1 - side), other, Munge(1 - side), options.IntervalTranslationLevel);
         if (input.UseContext)
         {
             own = own?.Munged(shares.Selectivity(column));
@@ -938,14 +1134,14 @@ internal static class JoinCollectionDistinct
                 cmp,
                 dependent,
                 options.HistogramWalker,
-                HistogramJoinKind.Inner,
+                join.IsSemi ? HistogramJoinKind.Semi : HistogramJoinKind.Inner,
                 false,
                 false) is not { } joined)
         {
             return null;
         }
 
-        return Math.Max(Math.Min(1.0, join.Rows), joined.CardDistinctMunged(1.0));
+        return input.UseContext ? joined.TotalDistinct : joined.TotalDistinctUpper;
     }
 
     private static double? ColumnDistinct(EngineStatsState state, ColRefId column, Input input, CardinalityModelOptions options)
@@ -975,7 +1171,7 @@ internal static class JoinCollectionDistinct
             ?? GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(
                 CardForColumns(
                     join,
-                    ColRefSet.From([End(join, single.Edge, single.Number == BothSides ? 0 : single.Number)]),
+                    ColRefSet.From([End(join, single.Edge, single.Number == BothSides ? join.ExposedSide : single.Number)]),
                     input,
                     options),
                 1);
@@ -1002,7 +1198,7 @@ internal static class JoinCollectionDistinct
         var value = distincts.Min();
         if (input.UseContext && value > 0.0)
         {
-            var adjusted = WithShare(join, 1, WithShare(join, 0, input, edges, options), edges, options);
+            var adjusted = WithShare(join, 1, WithShare(join, 0, input, edges, options), edges, options, input.Shares);
             var contextual = WithEdgeDistincts(join, Numbered(edges, BothSides), input, adjusted, false, options);
             for (var side = 0; side < 2; side++)
             {
@@ -1026,11 +1222,13 @@ internal static class JoinCollectionDistinct
     private static double OuterCardForColumns(JoinCollection join, ColRefSet columns, Input input, CardinalityModelOptions options)
     {
         var perSide = new[] { ColRefSet.Empty, ColRefSet.Empty };
+        var edgeAsked = false;
         foreach (var column in columns.ToList())
         {
             if (FindEdge(join, column) is { } found)
             {
                 perSide[found.Side] = perSide[found.Side].Add(column);
+                edgeAsked = true;
             }
             else if (join.Left.ColumnStats.ContainsKey(column))
             {
@@ -1044,17 +1242,18 @@ internal static class JoinCollectionDistinct
 
         var sided = Enumerable.Range(0, BothSides).Where(s => !perSide[s].IsEmpty).ToList();
         var value = 1.0;
-        if (sided.Count == 1)
+        var twoSided = sided.Count == BothSides || (edgeAsked && !input.ForDistinct);
+        if (!twoSided && sided.Count == 1)
         {
             var side = sided[0];
             var context = join.Preserves(side) ? input : WithShare(join, side, input, [], options);
             value = StateCardForColumns(join.Side(side), perSide[side], context, options);
-            if (value <= 0.0 && join.Preserves(side))
+            if (input.ForDistinct && value <= 0.0 && join.Preserves(1 - side))
             {
                 value = Math.Min(1.0, join.Rows);
             }
         }
-        else if (sided.Count == BothSides)
+        else if (twoSided)
         {
             var matched = join.InnerRows;
             var unmatched = 0.0;
@@ -1114,7 +1313,7 @@ internal static class JoinCollectionDistinct
         }
 
         double value;
-        if (used[0] && used[1])
+        if ((used[0] && used[1]) || (equivalence && !input.ForDistinct))
         {
             value = join.Rows;
             if (value == 0.0)
@@ -1149,7 +1348,7 @@ internal static class JoinCollectionDistinct
         }
         else if (equivalence)
         {
-            var both = WithShare(join, 1, WithShare(join, 0, input, [], options), [], options);
+            var both = WithShare(join, 1, WithShare(join, 0, input, [], options), [], options, input.Shares);
             value = Math.Min(
                 StateCardForColumns(join.Left, perSide[0], both, options),
                 StateCardForColumns(join.Right, perSide[1], both, options));
@@ -1165,6 +1364,23 @@ internal static class JoinCollectionDistinct
         }
 
         return CardinalityConstants.ApplyRowFloor(value, options.DisableOneRowFloor);
+    }
+
+    internal static double? SimpleJoinCardForColumns(EngineStatsState state, ColRefSet columns, CardinalityModelOptions options, bool useContext = false)
+    {
+        if (Of(state) is not { } collection)
+        {
+            return null;
+        }
+
+        try
+        {
+            return CardForColumns(collection, columns, new Input(useContext, new EngineDistinctContext(), []) { ForDistinct = false }, options);
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return null;
+        }
     }
 
     private static double StateCardForColumns(EngineStatsState state, ColRefSet columns, Input input, CardinalityModelOptions options)

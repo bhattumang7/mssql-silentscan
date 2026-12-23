@@ -2544,6 +2544,38 @@ public sealed class CascadesOptimizerUnitTests
         return QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
     }
 
+    [Fact]
+    public void WinnerComparison_UsesCostToGoalForBothPlans()
+    {
+        var lines = OptCostLines.FromTotals(5.0, 5.0, 0.0, 0.0, 0.0, 0.0, 10.0, new CpuIo(5.0, 0.0));
+        var required = RequiredProperties.AnySerial;
+        var incumbent = new PhysicalPlanNode(PhysicalOperatorKind.HashJoin, "row", 10.0, 8, new OperatorCost(0.0, 0.0, 1.0, Lines: lines), []);
+        var candidate = new PhysicalPlanNode(PhysicalOperatorKind.HashJoin, "batch", 10.0, 8, new OperatorCost(0.0, 0.0, 3.0), []) { IsBatchMode = true };
+
+        Assert.True(CascadesEngine.Replaces(incumbent, candidate, required));
+        Assert.False(CascadesEngine.Replaces(candidate, incumbent, required));
+    }
+
+    [Fact]
+    public void WinnerComparison_UsesOneExecutionWhenARepeatedPlanHasNoCostLines()
+    {
+        var lines = OptCostLines.FromTotals(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 10.0, new CpuIo(1.0, 0.0));
+        var repeated = RequiredProperties.AnySerial with { Context = new LoopJoinContext { GoalRewinds = 9.0 } };
+        var seek = new PhysicalPlanNode(PhysicalOperatorKind.IndexSeek, "seek", 10.0, 8, new OperatorCost(0.0, 0.0, 1.0, Lines: lines), []);
+        var scan = new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "scan", 10.0, 8, new OperatorCost(0.0, 0.0, 3.0), []);
+
+        Assert.False(CascadesEngine.Replaces(seek, scan, repeated));
+        Assert.True(CascadesEngine.Replaces(scan, seek, repeated));
+    }
+
+    [Fact]
+    public void CostToGoal_SaturatesAtTheLargestCost()
+    {
+        var lines = OptCostLines.FromTotals(5.0, 5.0, 5.0, 5.0, 0.0, 0.0, 10.0, new CpuIo(5.0, 0.0));
+
+        Assert.Equal(double.MaxValue, lines.TotalToGoal(0.0, double.MaxValue, 0.0));
+    }
+
     private static PhysicalPlanNode? FindNode(PhysicalPlanNode node, PhysicalOperatorKind kind)
     {
         if (node.Kind == kind)

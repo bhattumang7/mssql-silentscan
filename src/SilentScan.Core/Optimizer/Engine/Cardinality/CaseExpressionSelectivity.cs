@@ -1,4 +1,5 @@
 using System.Globalization;
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
@@ -36,7 +37,9 @@ internal static partial class CaseExpressionSelectivity
             return TryBetween(stats, between, colRefs, options, out selectivity);
         }
 
-        if (options.Estimator == CardinalityEstimator.New && TryConcatenated(stats, predicate, colRefs, options, out selectivity))
+        if (options.Estimator == CardinalityEstimator.New
+            && (TryConcatenated(stats, predicate, colRefs, options, out selectivity)
+                || TryConcatenatedReplacement(stats, predicate, colRefs, options, out selectivity)))
         {
             return true;
         }
@@ -281,10 +284,23 @@ internal static partial class CaseExpressionSelectivity
         }
     }
 
-    private static ScalarOp Replacement(Context context, List<ScalarOp> arguments) =>
-        arguments[1] is ScaConst { IsNull: false } constant
-            ? constant with { Value = Truncated(constant.Value!, ComparedType(arguments[0], context.ColRefs)) }
-            : arguments[1];
+    private static ScalarOp Replacement(Context context, List<ScalarOp> arguments)
+    {
+        if (arguments[1] is not ScaConst { IsNull: false } constant)
+        {
+            return arguments[1];
+        }
+
+        var type = ComparedType(arguments[0], context.ColRefs);
+        return context.Options.Estimator == CardinalityEstimator.New && FailsIntegerConversion(constant.Value!, type)
+            ? constant
+            : constant with { Value = ReplacementOfType(constant.Value!, type) };
+    }
+
+    private static bool FailsIntegerConversion(object value, SqlType? type) =>
+        value is string text
+        && type is { Category: SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt }
+        && !long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
 
     private static double? Current(Context context, ScalarOp expression)
     {
@@ -504,15 +520,96 @@ internal static partial class CaseExpressionSelectivity
             return 0.0;
         }
 
-        return context.Predicate.OnConstant(Truncated(replacement.Value!, ComparedType(column, context.ColRefs)))
+        if (NullsReplaced(context, column.ColRef, replacement.Value!) is { } replaced)
+        {
+            return Selectivity(context with { Stats = context.Stats.WithColumns([replaced]) }, [context.Predicate.OnColumn(column)]);
+        }
+
+        return context.Predicate.OnConstant(ReplacementOfType(replacement.Value!, ComparedType(column, context.ColRefs)))
             ? onColumn + Selectivity(context, [new ScaIsNull(column, false)])
             : onColumn;
     }
 
-    private static object Truncated(object value, SqlType? type) =>
-        value is string text && type is { IsStringFamily: true, IsMax: false, Length: { } length } && text.Length > length
-            ? text[..length]
-            : value;
+    private static ColRefStatInfo? NullsReplaced(Context context, ColRefId column, object replacement)
+    {
+        var info = context.Stats.ColumnStats[column];
+        var type = ComparedType(new ScaColRef(column), context.ColRefs);
+        var value = ReplacementOfType(replacement, type);
+        if (value is string text && IsTemporal(type) && ToDate(text) is { } moment)
+        {
+            value = moment;
+        }
+
+        if (info.LeadingStats is not { } statistic || ReplacedSteps(context.Stats, info, statistic, value) is not { } steps)
+        {
+            return null;
+        }
+
+        return info with
+        {
+            LeadingStats = statistic with { HistogramStepsRaw = steps, UniqueColumnRebuild = false },
+            NullFraction = 0.0,
+            IsUnique = false,
+        };
+    }
+
+    private static List<CatalogHistogramStep>? ReplacedSteps(EngineStatsState stats, ColRefStatInfo info, CatalogStatisticsInfo statistic, object value)
+    {
+        if (statistic.HistogramSteps.All(static step => step.RangeHighKey is null))
+        {
+            var nullRows = statistic.HistogramSteps.Sum(static step => step.RangeRows + step.EqualRows);
+            return nullRows > 0.0
+                ? [new CatalogHistogramStep(value, Convert.ToString(value, CultureInfo.InvariantCulture), 0.0, nullRows, 0.0, 1.0)]
+                : null;
+        }
+
+        return JoinCeCalculator.LoadLegacyStatistic(info, statistic, stats.BaseRowCount, null) is { } loaded
+            && LegacyKeyDensity.IsRobust(stats.BaseRowCount, loaded.Histogram.StepCount)
+                ? loaded.Histogram.ReplacingNulls(value)?.ToSteps()
+                : null;
+    }
+
+    private static object ReplacementOfType(object value, SqlType? type)
+    {
+        if (type is null)
+        {
+            return value;
+        }
+
+        if (type.IsStringFamily)
+        {
+            var written = value is byte or short or int or long or decimal ? Convert.ToString(value, CultureInfo.InvariantCulture)! : value;
+            return written is string text && type is { IsMax: false, Length: { } length } && text.Length > length
+                ? text[..length]
+                : written;
+        }
+
+        decimal number;
+        switch (value)
+        {
+            case byte or short or int or long or decimal:
+                number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                break;
+            case double or float when Math.Abs(Convert.ToDouble(value, CultureInfo.InvariantCulture)) < 7.9e27:
+                number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                break;
+            case string written when decimal.TryParse(written, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed):
+                number = parsed;
+                break;
+            default:
+                return value;
+        }
+
+        return type.Category switch
+        {
+            SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                when Math.Abs(number) < long.MaxValue => (object)(long)Math.Truncate(number),
+            SqlTypeCategory.Bit => number == 0m ? 0L : 1L,
+            SqlTypeCategory.Decimal => Math.Round(number, Math.Clamp(type.Scale ?? 0, 0, 28), MidpointRounding.AwayFromZero),
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => Math.Round(number, 4, MidpointRounding.AwayFromZero),
+            _ => value,
+        };
+    }
 
     private static List<(double Fraction, ScalarOp? When, ScalarOp Result)> Arms(Context context, Conditional node)
     {

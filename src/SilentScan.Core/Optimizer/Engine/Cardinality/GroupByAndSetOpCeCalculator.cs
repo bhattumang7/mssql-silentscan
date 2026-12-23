@@ -19,6 +19,15 @@ public static class GroupByAndSetOpCeCalculator
         ArgumentNullException.ThrowIfNull(groupByCols);
         ArgumentNullException.ThrowIfNull(options);
 
+        if (childStats.FilteredOuterJoin is { } filteredJoin
+            && (groupByCols.Any(column => !childStats.ColumnStats.ContainsKey(column) && filteredJoin.ColumnStats.ContainsKey(column))
+                || (options.EffectiveCompatibilityLevel < Algebrizer.QueryNormalizer.FirstCompatibilityLevelWithAntiSemiReduction
+                    && groupByCols.Count > 0
+                    && groupByCols.All(filteredJoin.ColumnStats.ContainsKey))))
+        {
+            childStats = filteredJoin;
+        }
+
         if (hasGroupingSets)
         {
             if (groupingSets is null)
@@ -45,6 +54,14 @@ public static class GroupByAndSetOpCeCalculator
         else if (options.Estimator == CardinalityEstimator.Legacy && groupByCols.All(c => childStats.Constraints.IsConstant(c)))
         {
             estGroups = 1.0;
+        }
+        else if (WithoutComputedConstants(childStats, groupByCols, options) is { } varying)
+        {
+            estGroups = varying.Count == 0 ? 1.0 : EstimateGroupBy(childStats, varying, false, options).EstimatedRows;
+        }
+        else if (UnionCollectionDistinct(childStats, groupByCols, options) is { } unionCollectionDistinct)
+        {
+            estGroups = unionCollectionDistinct;
         }
         else if (JoinCeCalculator.UsesCollectionDistinct(childStats, groupByCols, options))
         {
@@ -122,6 +139,67 @@ public static class GroupByAndSetOpCeCalculator
         }
 
         return (estGroups, output);
+    }
+
+    private static double? UnionCollectionDistinct(
+        EngineStatsState childStats,
+        IReadOnlyList<ColRefId> groupByCols,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.New
+            || childStats.UnionInputs is not { } union
+            || Math.Abs(childStats.RowCount - (union.Left.RowCount + union.Right.RowCount)) > 1e-6 * Math.Max(1.0, childStats.RowCount)
+            || groupByCols.Any(column => union.Mappings.All(m => m.OutputCol != column)))
+        {
+            return null;
+        }
+
+        var requested = groupByCols.Where(column => !childStats.Constraints.IsConstant(column))
+            .Distinct()
+            .OrderBy(static column => column.Value)
+            .ToList();
+        var arms = new List<(EngineStatsState Stats, List<ColRefId> Columns)>();
+        AddUnionInputs(childStats, requested, arms);
+        if (JoinCollectionDistinct.UnionDistinct(
+            childStats.RowCount,
+            requested,
+            arms.Select(static arm => new UnionDistinctArm(arm.Stats, arm.Columns)).ToList(),
+            options) is { } collected)
+        {
+            return collected;
+        }
+
+        if (groupByCols.Count < 2)
+        {
+            return null;
+        }
+
+        var inputs = new List<(EngineStatsState Stats, List<ColRefId> Columns)>();
+        AddUnionInputs(childStats, [.. groupByCols], inputs);
+        if (inputs.Exists(static input => input.Columns.Exists(column =>
+            !input.Stats.ColumnStats.ContainsKey(column) && !input.Stats.Constraints.IsConstant(column))))
+        {
+            return null;
+        }
+
+        var distincts = inputs.Select(input => EstimateGroupBy(input.Stats, input.Columns, false, options).EstimatedRows).ToList();
+        return GroupByAndTopCardinalityEstimator.EstimateUnionDistinct(distincts, childStats.RowCount, options);
+    }
+
+    private static List<ColRefId>? WithoutComputedConstants(
+        EngineStatsState childStats,
+        IReadOnlyList<ColRefId> groupByCols,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.New)
+        {
+            return null;
+        }
+
+        var varying = groupByCols
+            .Where(column => childStats.ColumnStats.ContainsKey(column) || !childStats.Constraints.IsConstant(column))
+            .ToList();
+        return varying.Count < groupByCols.Count ? varying : null;
     }
 
     private static double BoundUnionFromBelow(

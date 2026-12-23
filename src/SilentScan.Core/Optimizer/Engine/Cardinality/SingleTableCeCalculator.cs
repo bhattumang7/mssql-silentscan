@@ -267,7 +267,14 @@ public static class SingleTableCeCalculator
 
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            conjuncts = conjuncts.Select(conjunct => LegacyRevertedComparison.Apply(conjunct, stats, colRefs)).ToList();
+            conjuncts = conjuncts
+                .SelectMany(static conjunct => conjunct is ScaInList { IsNot: true, Column: ScaColRef } list
+                        && list.Values.Any(static value => value is ScaParam)
+                        && list.Values.All(static value => value is ScaParam or ScaConst { IsNull: false })
+                    ? (IEnumerable<ScalarOp>)ExpandInList(list).Children
+                    : [conjunct])
+                .Select(conjunct => LegacyRevertedComparison.Apply(conjunct, stats, colRefs))
+                .ToList();
         }
 
         var fullPredicate = conjuncts.Count == 1
@@ -296,10 +303,23 @@ public static class SingleTableCeCalculator
         var selectivities = new List<double>(conjuncts.Count);
         var kept = new List<ScalarOp>(conjuncts.Count);
         var sourcedColumns = new HashSet<ColRefId>();
+        var counted = new List<(ScalarOp Conjunct, double Alone)>();
         for (var i = 0; i < conjuncts.Count; i++)
         {
             if (consumed.Contains(i))
             {
+                continue;
+            }
+
+            if (options.Estimator == CardinalityEstimator.Legacy
+                && !TryGetSourcedColumn(conjuncts[i], delivery, out _, out _)
+                && !summaryGroups.ContainsKey(i)
+                && !exclusionGroups.ContainsKey(i)
+                && !rangeGroups.ContainsKey(i)
+                && !expressionGroups.ContainsKey(i)
+                && IsCountedGuess(stats, conjuncts[i], colRefs, options))
+            {
+                counted.Add((conjuncts[i], EvaluateSingle(stats, conjuncts[i], colRefs, options)));
                 continue;
             }
 
@@ -372,9 +392,7 @@ public static class SingleTableCeCalculator
                     continue;
                 }
 
-                selectivities.Add(options.Estimator == CardinalityEstimator.Legacy
-                    ? GuessedColumnsSelectivity(stats.BaseRowCount, excluded.Points)
-                    : ExcludedPointsGuess(excluded.Points));
+                selectivities.Add(ExcludedPointsGuess(excluded.Points));
                 kept.Add(conjuncts[i]);
                 continue;
             }
@@ -407,8 +425,17 @@ public static class SingleTableCeCalculator
             kept.Add(conjuncts[i]);
         }
 
+        var countedGuess = counted.Count == 0
+            ? 1.0
+            : GuessedColumnsSelectivity(stats.AggregateInput?.Groups ?? stats.GuessRows ?? stats.RowCount, counted.Count);
         if (delivery.InUse)
         {
+            if (counted.Count > 0)
+            {
+                selectivities.Add(countedGuess);
+                kept.Add(counted[0].Conjunct);
+            }
+
             if (options.FilterStrategy == FilterCombinationStrategy.MinSelectivity)
             {
                 return CombineMinimumBesideFilteredStat(selectivities, kept, delivery);
@@ -417,17 +444,126 @@ public static class SingleTableCeCalculator
             return CombineBesideFilteredStat(selectivities, stats, kept, delivery.FilterSelectivity, options);
         }
 
-        if (kept.Count == 0)
+        var combined = kept.Count switch
         {
-            return 1.0;
+            0 => 1.0,
+            1 => selectivities[0],
+            _ => CombineConjunctSelectivities(selectivities, stats, kept, options),
+        };
+        if (counted.Count == 0)
+        {
+            return combined;
         }
 
-        if (kept.Count == 1)
+        var smallestAlone = counted.Select(static entry => entry.Alone).Concat(selectivities).Min();
+        return CardinalityConstants.ClampSelectivity(Math.Min(combined * countedGuess, smallestAlone));
+    }
+
+    private static bool IsCountedGuess(
+        EngineStatsState stats,
+        ScalarOp conjunct,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (conjunct is ScaLogical { Operator: LogicalBoolOp.Not, Children: [ScaComp negated] }
+            && ComparesAColumnWithAnUnknownValue(stats, negated, colRefs))
         {
-            return selectivities[0];
+            conjunct = negated with { Operator = NegatedComparison(negated.Operator) };
         }
 
-        return CombineConjunctSelectivities(selectivities, stats, kept, options);
+        if (conjunct is not ScaComp { Operator: ComparisonOperator.Equal or ComparisonOperator.NotEqual } comparison
+            || comparison is { Operator: ComparisonOperator.NotEqual, IsNullSafe: true })
+        {
+            return false;
+        }
+
+        var (operand, other) = comparison switch
+        {
+            { Right: ScaConst { IsNull: false } or ScaParam } => (comparison.Left, comparison.Right),
+            { Left: ScaConst { IsNull: false } or ScaParam } => (comparison.Right, comparison.Left),
+            { Left: ScaColRef left, Right: ScaColRef right } when IsOuterReferenceComparison(stats, left.ColRef, right.ColRef, colRefs, byInstance: true) =>
+                stats.ColumnStats.ContainsKey(left.ColRef)
+                    ? (comparison.Left, (ScalarOp)new ScaParam(string.Empty, null))
+                    : (comparison.Right, new ScaParam(string.Empty, null)),
+            _ => ((ScalarOp?)null, comparison.Right),
+        };
+        if (operand is null)
+        {
+            return false;
+        }
+
+        if (stats.AggregateInput is not null && AggregateFilterEstimate.TrySelectivity(stats, conjunct, colRefs, options, out _))
+        {
+            return other is ScaParam;
+        }
+
+        return IsGuessedOperand(stats, operand, other, comparison.Operator, colRefs, options);
+    }
+
+    private static bool IsGuessedOperand(
+        EngineStatsState stats,
+        ScalarOp operand,
+        ScalarOp other,
+        ComparisonOperator op,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        if (operand is ScaColRef column)
+        {
+            var isBit = column.ColRef.Value >= 0 && column.ColRef.Value < colRefs.Count
+                && colRefs.All[column.ColRef.Value].Type is { Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit };
+            return !isBit
+                && (!stats.ColumnStats.ContainsKey(column.ColRef) || (other is ScaParam && op == ComparisonOperator.NotEqual));
+        }
+
+        if (op == ComparisonOperator.NotEqual
+            && (HiddenOperand(operand) is not null
+                || (operand is ScaConvert { Child: ScaColRef converted } convert && IsStringColumnConvertedAway(converted.ColRef, convert, colRefs))))
+        {
+            return true;
+        }
+
+        var constant = other as ScaConst;
+        if (operand is ScaConvert { MeasuredDensity: false, Child: ScaColRef kept } keptConvert && KeepsHistogramThrough(kept.ColRef, keptConvert, colRefs))
+        {
+            return IsGuessedOperand(stats, kept, other, op, colRefs, options);
+        }
+
+        if (operand is ScaIntrinsic function)
+        {
+            if (IntrinsicStatsInfo.PreservedColumn(function, colRefs) is { } preserved)
+            {
+                return IsGuessedOperand(stats, new ScaColRef(preserved), other, op, colRefs, options);
+            }
+
+            if (function.UsedColRefs().IsEmpty
+                || (IntrinsicStatsInfo.IsNumericCheck(function) && constant?.Value is long or int)
+                || (constant is not null && IntrinsicStatsInfo.BoundedRange(function) is { } range
+                    && EngineFunctionalHistogram.TryRangeSelectivity(range.Low, range.High, [(op, constant.Value)], options, out _))
+                || (constant?.Value is { } compared
+                    && EngineFunctionalHistogram.TrySelectivity(stats, function, [(op, compared)], colRefs, options, out _))
+                || CaseExpressionSelectivity.TrySelectivity(stats, new ScaComp(op, operand, other, false), colRefs, options, out _))
+            {
+                return false;
+            }
+
+            return IntrinsicStatsInfo.BoundedRange(function) is not null
+                || IntrinsicStatsInfo.IsNotMonotone(function)
+                || LegacyFunctionHistogram.Refuses(function, colRefs)
+                || (constant is not null
+                    && (EngineFunctionalHistogram.IsMonotone(function, colRefs) || function.FunctionName is "DATEADD"));
+        }
+
+        if (operand is not ScaArithmetic computed
+            || constant?.Value is not { } value
+            || EngineFunctionalHistogram.TrySelectivity(stats, computed, [(op, value)], colRefs, options, out _))
+        {
+            return false;
+        }
+
+        return op != ComparisonOperator.Equal
+            || EngineFunctionalHistogram.LegacyDroppedHistogramColumn(computed, colRefs) is not { } dropped
+            || !stats.ColumnStats.ContainsKey(dropped);
     }
 
     private static bool TryGetSourcedColumn(ScalarOp conjunct, FilteredStatsDelivery delivery, out ColRefId column, out FilteredColumnSource source)
@@ -902,7 +1038,11 @@ public static class SingleTableCeCalculator
             }
 
             case ScaIsNull { Child: ScaColRef colRef } isNull:
-                return EvaluateNullPredicate(stats, colRef.ColRef, isNull.IsNotNull);
+                return options is { Estimator: CardinalityEstimator.New, EffectiveCompatibilityLevel: < 170 }
+                    && stats.ColumnStats.TryGetValue(colRef.ColRef, out var tested)
+                    && tested.NullsFromOneOuterJoinOnly
+                        ? isNull.IsNotNull ? 1.0 - tested.NullFraction : tested.NullFraction
+                        : EvaluateNullPredicate(stats, colRef.ColRef, isNull.IsNotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
                 return EvaluateComparison(stats, lCol.ColRef, new ComparisonTerm(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe), colRefs, options);
@@ -916,10 +1056,16 @@ public static class SingleTableCeCalculator
             case ScaComp { Left: ScaParam, Right: ScaColRef rCol } cmp:
                 return EvaluateParameterComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe, colRefs, options);
 
-            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp when IsOuterReferenceComparison(stats, lCol.ColRef, rCol.ColRef, colRefs):
+            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp when IsOuterReferenceComparison(stats, lCol.ColRef, rCol.ColRef, colRefs, options.Estimator == CardinalityEstimator.Legacy):
                 return stats.ColumnStats.ContainsKey(lCol.ColRef)
                     ? EvaluateParameterComparison(stats, lCol.ColRef, cmp.Operator, cmp.IsNullSafe, colRefs, options)
                     : EvaluateParameterComparison(stats, rCol.ColRef, ScalarOp.FlipComparison(cmp.Operator), cmp.IsNullSafe, colRefs, options);
+
+            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol, Operator: ComparisonOperator.Equal or ComparisonOperator.NotEqual } cmp
+                when options.Estimator == CardinalityEstimator.Legacy && lCol.ColRef != rCol.ColRef
+                    && IsBitColumn(colRefs, lCol.ColRef) && IsBitColumn(colRefs, rCol.ColRef):
+                var bitEquality = LegacyBitEquality(stats, colRefs, lCol.ColRef, rCol.ColRef);
+                return CardinalityConstants.ClampSelectivity(cmp.Operator == ComparisonOperator.Equal ? bitEquality : 1.0 - bitEquality);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe, options);
@@ -963,8 +1109,17 @@ public static class SingleTableCeCalculator
                     out var mappedSelectivity):
                 return mappedSelectivity;
 
+            case ScaComp { Left: ScaConvert { MeasuredDensity: false, Child: ScaColRef converted } convert, Right: ScaConst { IsNull: false } or ScaParam } cmp
+                when options.Estimator == CardinalityEstimator.Legacy && KeepsHistogramThrough(converted.ColRef, convert, colRefs):
+                return ComparisonOverKeptHistogram(stats, converted.ColRef, convert, cmp.Operator, cmp.Right, cmp.IsNullSafe, colRefs, options);
+
+            case ScaComp { Left: ScaConst { IsNull: false } or ScaParam, Right: ScaConvert { MeasuredDensity: false, Child: ScaColRef converted } convert } cmp
+                when options.Estimator == CardinalityEstimator.Legacy && KeepsHistogramThrough(converted.ColRef, convert, colRefs):
+                return ComparisonOverKeptHistogram(stats, converted.ColRef, convert, ScalarOp.FlipComparison(cmp.Operator), cmp.Left, cmp.IsNullSafe, colRefs, options);
+
             case ScaComp { Left: ScaConvert { Child: ScaColRef converted } convert, Right: ScaConst or ScaParam } cmp
-                when convert.IsImplicit || IsStringColumnConvertedAway(converted.ColRef, convert, colRefs):
+                when convert.IsImplicit || IsStringColumnConvertedAway(converted.ColRef, convert, colRefs)
+                    || (options.Estimator == CardinalityEstimator.Legacy && convert.Flavor is null && !KeepsHistogramThrough(converted.ColRef, convert, colRefs)):
                 return ConvertedColumnSelectivity(stats, converted.ColRef, cmp.Operator, cmp.Right is ScaConst, convert.MeasuredDensity, colRefs, options);
 
             case ScaComp { Left: ScaIntrinsic function, Right: ScaConst { IsNull: false } } cmp
@@ -999,6 +1154,32 @@ public static class SingleTableCeCalculator
                 return options.Estimator == CardinalityEstimator.Legacy
                     ? LegacyExpressionPairGuess(cmp.Operator)
                     : DefaultSelectivityForOperator(cmp.Operator);
+
+            case ScaBetween { Column: ScaConvert { MeasuredDensity: false, Child: ScaColRef converted } convert, Low: ScaConst { IsNull: false } low, High: ScaConst { IsNull: false } high } between
+                when options.Estimator == CardinalityEstimator.Legacy && KeepsHistogramThrough(converted.ColRef, convert, colRefs):
+                return EvaluateSingle(
+                    stats,
+                    between with
+                    {
+                        Column = converted,
+                        Low = ComparisonConstantConversion.ToColumnType(low, convert.TargetType),
+                        High = ComparisonConstantConversion.ToColumnType(high, convert.TargetType),
+                    },
+                    colRefs,
+                    options);
+
+            case ScaInList { Column: ScaConvert { MeasuredDensity: false, Child: ScaColRef converted } convert } list
+                when options.Estimator == CardinalityEstimator.Legacy && KeepsHistogramThrough(converted.ColRef, convert, colRefs)
+                    && list.Values.All(static value => value is ScaConst { IsNull: false }):
+                return EvaluateSingle(
+                    stats,
+                    list with
+                    {
+                        Column = converted,
+                        Values = EquatableList.From(list.Values.Select(value => (ScalarOp)ComparisonConstantConversion.ToColumnType((ScaConst)value, convert.TargetType))),
+                    },
+                    colRefs,
+                    options);
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
                 return EvaluateBetween(stats, btwCol.ColRef, low.Value, high.Value, btw.IsNot, colRefs, options);
@@ -1108,6 +1289,40 @@ public static class SingleTableCeCalculator
         _ => false,
     };
 
+    private static bool KeepsHistogramThrough(ColRefId column, ScaConvert convert, ColRefTable colRefs) =>
+        convert.Flavor is null && colRefs.Get(column).Type is { } source && LegacyConvertedColumn.KeepsHistogram(source, convert.TargetType);
+
+    private static double ComparisonOverKeptHistogram(
+        EngineStatsState stats,
+        ColRefId column,
+        ScaConvert convert,
+        ComparisonOperator op,
+        ScalarOp other,
+        bool isNullSafe,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        var compared = other is ScaConst constant
+            ? ComparisonConstantConversion.ToColumnType(constant, convert.TargetType)
+            : other;
+        var source = colRefs.Get(column).Type!;
+        if (stats.ColumnStats.TryGetValue(column, out var info) && info.LeadingStats is { } statistic)
+        {
+            if (other is ScaParam && LegacyConvertedColumn.IsSingleValued(statistic, out var onlyNulls))
+            {
+                return onlyNulls ? 0.0 : LegacyExpressionPairGuess(op);
+            }
+
+            var converted = LegacyConvertedColumn.Converted(statistic, source, convert.TargetType);
+            if (!ReferenceEquals(converted, statistic))
+            {
+                stats = stats.WithColumns([info with { LeadingStats = converted }]);
+            }
+        }
+
+        return EvaluateSingle(stats, new ScaComp(op, new ScaColRef(column), compared, isNullSafe), colRefs, options);
+    }
+
     private static double ConvertedColumnSelectivity(
         EngineStatsState stats,
         ColRefId colRef,
@@ -1171,20 +1386,6 @@ public static class SingleTableCeCalculator
         var groups = new Dictionary<int, (int Leader, int Points)>();
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            var guessed = new List<int>();
-            for (var i = 0; i < conjuncts.Count; i++)
-            {
-                if (conjuncts[i] is ScaComp { Operator: ComparisonOperator.NotEqual, Left: { } operand, Right: ScaConst or ScaParam } && HiddenOperand(operand) is not null)
-                {
-                    guessed.Add(i);
-                }
-            }
-
-            foreach (var index in guessed)
-            {
-                groups[index] = (guessed[0], guessed.Count);
-            }
-
             return groups;
         }
 
@@ -1303,7 +1504,7 @@ public static class SingleTableCeCalculator
 
     private static double UnmappedExpressionSelectivity(EngineStatsState stats, ComparisonOperator op, CardinalityModelOptions options) =>
         options.Estimator == CardinalityEstimator.Legacy
-            ? FilterCardinalityEstimator.NoStatsComparisonSelectivity(false, false, op, stats.BaseRowCount, options)
+            ? FilterCardinalityEstimator.NoStatsComparisonSelectivity(false, false, op, stats.GuessCard, options)
             : DefaultSelectivityForOperator(op);
 
     private static double LegacyExpressionPairGuess(ComparisonOperator op) => op switch
@@ -1740,6 +1941,13 @@ public static class SingleTableCeCalculator
     {
         if (stats.NullExtendedColumns.Contains(colRef))
         {
+            if (stats.ColumnStats.TryGetValue(colRef, out var joined)
+                && (joined.LegacyJoined?.Histogram ?? joined.LegacyPassed?.Histogram) is { TotalRows: > 0.0 } histogram)
+            {
+                var nullShare = CardinalityConstants.ClampSelectivity(histogram.NullRows / histogram.TotalRows);
+                return isNotNull ? CardinalityConstants.ClampSelectivity(1.0 - nullShare) : nullShare;
+            }
+
             if (!stats.KeyedNullExtendedColumns.Contains(colRef) || !stats.ColumnStats.TryGetValue(colRef, out var extendedInfo))
             {
                 throw new UnmodeledEstimateException("A null test on a column that an outer join null-extends is not modelled.");
@@ -1786,7 +1994,7 @@ public static class SingleTableCeCalculator
             var meta = colRef.Value >= 0 && colRef.Value < colRefs.Count ? colRefs.All[colRef.Value] : null;
             var isBit = meta?.Type is { Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit };
             return FilterCardinalityEstimator.NoStatsComparisonSelectivity(
-                isBit, meta?.IsNullable ?? false, op, stats.BaseRowCount, options);
+                isBit, meta?.IsNullable ?? false, op, stats.GuessCard, options);
         }
 
         if (info.IsUnique && op == ComparisonOperator.Equal)
@@ -1852,7 +2060,7 @@ public static class SingleTableCeCalculator
         return DefaultSelectivityForOperator(op);
     }
 
-    private static bool IsOuterReferenceComparison(EngineStatsState stats, ColRefId left, ColRefId right, ColRefTable colRefs)
+    private static bool IsOuterReferenceComparison(EngineStatsState stats, ColRefId left, ColRefId right, ColRefTable colRefs, bool byInstance)
     {
         if (left.Value < 0 || right.Value < 0 || left.Value >= colRefs.Count || right.Value >= colRefs.Count)
         {
@@ -1863,9 +2071,18 @@ public static class SingleTableCeCalculator
         var rightTable = colRefs.All[right.Value].BaseTable;
         return leftTable is not null
             && rightTable is not null
-            && !ReferenceEquals(leftTable, rightTable)
+            && (!ReferenceEquals(leftTable, rightTable) || (byInstance && colRefs.All[left.Value].TableReference != colRefs.All[right.Value].TableReference))
             && stats.ColumnStats.ContainsKey(left) != stats.ColumnStats.ContainsKey(right);
     }
+
+    private static bool IsBitColumn(ColRefTable colRefs, ColRefId colRef) =>
+        colRef.Value >= 0 && colRef.Value < colRefs.Count
+        && colRefs.All[colRef.Value].Type is { Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit };
+
+    private static double LegacyBitEquality(EngineStatsState stats, ColRefTable colRefs, params ColRefId[] columns) =>
+        columns.Any(column => colRefs.All[column.Value].IsNullable || stats.NullExtendedColumns.Contains(column))
+            ? CardinalityConstants.NullableBitEqual
+            : CardinalityConstants.BitEqual;
 
     private static double EvaluateSameTableColComparison(
         EngineStatsState stats,
@@ -1887,14 +2104,9 @@ public static class SingleTableCeCalculator
 
         if (options.Estimator == CardinalityEstimator.Legacy)
         {
-            if (!stats.IsFilteredLeaf
-                || !stats.ColumnStats.TryGetValue(leftCol, out var left)
-                || !stats.ColumnStats.TryGetValue(rightCol, out var right))
-            {
-                throw new UnmodeledEstimateException("A comparison of two columns of one table is not modelled for the legacy cardinality estimator.");
-            }
-
-            return LegacyColumnComparisonGuess(stats, left, right, op, isNullSafe);
+            return stats.ColumnStats.TryGetValue(leftCol, out var left) && stats.ColumnStats.TryGetValue(rightCol, out var right)
+                ? LegacyColumnComparisonGuess(stats, left, right, op, isNullSafe)
+                : DefaultSelectivityForOperator(op);
         }
 
         return DefaultSelectivityForOperator(op);
@@ -2007,7 +2219,7 @@ public static class SingleTableCeCalculator
             && values.Count >= 2
             && values.All(static value => value is ScaParam))
         {
-            return GuessedColumnsSelectivity(stats.BaseRowCount, values.Count);
+            return GuessedColumnsSelectivity(stats.GuessCard, values.Count);
         }
 
         var seenConsts = new HashSet<object?>();
@@ -2374,35 +2586,6 @@ public static class SingleTableCeCalculator
             return FilterCardinalityEstimator.CombineAnd(nonEqSels, options);
         }
 
-        if (options.Estimator == CardinalityEstimator.Legacy)
-        {
-            var noStatsEqCount = 0;
-            var otherSels = new List<double>(selectivities.Count);
-            for (var i = 0; i < conjuncts.Count; i++)
-            {
-                var col = conjuncts[i] switch
-                {
-                    ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaConst } => l.ColRef,
-                    ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConst, Right: ScaColRef r } => r.ColRef,
-                    _ => (ColRefId?)null,
-                };
-                if (col.HasValue && !stats.ColumnStats.ContainsKey(col.Value))
-                {
-                    noStatsEqCount++;
-                }
-                else
-                {
-                    otherSels.Add(selectivities[i]);
-                }
-            }
-
-            if (noStatsEqCount >= 2)
-            {
-                otherSels.Add(FilterCardinalityEstimator.LegacyGuessedEqualitySelectivity(noStatsEqCount, stats.BaseRowCount));
-                return FilterCardinalityEstimator.CombineAnd(otherSels, options);
-            }
-        }
-
         return FilterCardinalityEstimator.CombineAnd(selectivities, options);
     }
 
@@ -2420,7 +2603,7 @@ public static class SingleTableCeCalculator
         comparison switch
         {
             { Left: ScaColRef, Right: ScaParam } or { Left: ScaParam, Right: ScaColRef } => true,
-            { Left: ScaColRef left, Right: ScaColRef right } => IsOuterReferenceComparison(stats, left.ColRef, right.ColRef, colRefs),
+            { Left: ScaColRef left, Right: ScaColRef right } => IsOuterReferenceComparison(stats, left.ColRef, right.ColRef, colRefs, byInstance: true),
             _ => false,
         };
 
@@ -2450,9 +2633,16 @@ public static class SingleTableCeCalculator
         }
 
         if (options.Estimator == CardinalityEstimator.Legacy
+            && op == ComparisonOperator.NotEqual
+            && IsBitColumn(colRefs, colRef))
+        {
+            return CardinalityConstants.ClampSelectivity(1.0 - LegacyBitEquality(stats, colRefs, colRef));
+        }
+
+        if (options.Estimator == CardinalityEstimator.Legacy
             && op != ComparisonOperator.Equal
             && stats.ColumnStats.TryGetValue(colRef, out var compared)
-            && AggregateFilterEstimate.LegacyUnknownShare(op, isNullSafe ? 1.0 : 1.0 - compared.NullFraction, stats.BaseRowCount) is { } guessed)
+            && AggregateFilterEstimate.LegacyUnknownShare(op, isNullSafe ? 1.0 : 1.0 - compared.NullFraction, stats.GuessCard) is { } guessed)
         {
             return guessed;
         }
@@ -2462,7 +2652,7 @@ public static class SingleTableCeCalculator
             var meta = colRef.Value >= 0 && colRef.Value < colRefs.Count ? colRefs.All[colRef.Value] : null;
             var isBit = meta?.Type is { Category: SilentScan.Core.TypeInference.SqlTypeCategory.Bit };
             return FilterCardinalityEstimator.NoStatsComparisonSelectivity(
-                isBit, meta?.IsNullable ?? false, op, stats.BaseRowCount, options);
+                isBit, meta?.IsNullable ?? false, op, stats.GuessCard, options);
         }
 
         if (op is ComparisonOperator.Equal or ComparisonOperator.NotEqual)

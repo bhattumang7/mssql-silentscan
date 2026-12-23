@@ -18,7 +18,14 @@ internal sealed record SemiSimpleJoinRequest(
     Func<int, ScalarOp, ISelectivityCalculator?> PlanOneSidedPredicate,
     Func<int, DistinctPlan, bool, double> CardDistinct,
     long AvailableStackBytes,
-    IEngineErrorSink Errors);
+    IEngineErrorSink Errors)
+{
+    public Func<int, ColRefSet, double?>? ChildCardForColumns { get; init; }
+
+    public Func<ColRefId, ColRefId, double>? RedundantFilterAdjustment { get; init; }
+
+    public Func<double>? SelfJoinFilterAdjustment { get; init; }
+}
 
 internal static partial class CardUtilSql12
 {
@@ -148,11 +155,14 @@ internal static partial class CardUtilSql12
         for (var i = 0; i < 2; i++)
         {
             counts[i] = columns.Overlaps(request.Sides[i].OutputColumns)
-                ? request.Sides[i].Cardinality
+                ? request.ChildCardForColumns?.Invoke(i, columns.Intersect(request.Sides[i].OutputColumns)) ?? request.Sides[i].Cardinality
                 : Math.Min(1.0, request.Sides[i].Cardinality);
         }
 
-        return new SimpleJoinCalculator(request.JoinType, counts[0], counts[1]);
+        return new SimpleJoinCalculator(request.JoinType, counts[0], counts[1])
+        {
+            RedundantFilterAdjustment = request.SelfJoinFilterAdjustment?.Invoke() ?? 1.0,
+        };
     }
 
     private static SimpleJoinWithDistinctCountsCalculator? PlanSimpleJoinEstimateWithDistinctCounts(
@@ -218,10 +228,16 @@ internal static partial class CardUtilSql12
             plans[i] = PlanDistinctCount(sides[i], columns[i], 0, request.AvailableStackBytes, request.Errors)!;
         }
 
+        var adjustment = columns[0].Count == 1 && columns[1].Count == 1
+            ? request.RedundantFilterAdjustment?.Invoke(columns[0].ToList()[0], columns[1].ToList()[0]) ?? 1.0
+            : 1.0;
         return new SimpleJoinWithDistinctCountsCalculator(
             request.JoinType,
             request.UseDistinctCounts,
-            (side, useContext) => request.CardDistinct(side, plans[side], useContext));
+            (side, useContext) => request.CardDistinct(side, plans[side], useContext))
+        {
+            RedundantFilterAdjustment = adjustment,
+        };
     }
 
     private static ScaComp? ComparisonOfNullCheckedDisjunction(ScaLogical disjunction, ref ColRefSet requiredColumns)

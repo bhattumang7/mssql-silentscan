@@ -419,6 +419,85 @@ internal static class LegacyMultiColumnDensity
         return stats.LegacyDensities is null ? info.ColumnName : LegacyJoinDensity.Key(column);
     }
 
+    internal static (double Predicate, double Distinct) Correlated(
+        EngineStatsState stats,
+        ColRefId column,
+        IReadOnlyList<ColRefId> filteredColumns,
+        double selectivity)
+    {
+        if (SideOf(stats) is not { } side || GroupKey(stats, column) is not { } key)
+        {
+            return (selectivity, 1.0);
+        }
+
+        var filtered = filteredColumns.Select(c => GroupKey(stats, c)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var histograms = filtered.ToDictionary(static name => name, _ => selectivity, StringComparer.OrdinalIgnoreCase);
+        (double Unmatched, double InSet, int Set)? best = null;
+        var matched = Array.Empty<bool>();
+        for (var i = 0; i < side.Group.Count; i++)
+        {
+            var set = side.Group.ColumnsOf(i);
+            if (set.Count < 2 || !string.Equals(set[0], key, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var width = Math.Min(set.Count, MostSetColumns);
+            matched = new bool[set.Count];
+            var matches = 0;
+            foreach (var name in filtered)
+            {
+                for (var j = width - 1; j >= 0; j--)
+                {
+                    if (string.Equals(set[j], name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched[j] = true;
+                        matches++;
+                        break;
+                    }
+                }
+            }
+
+            var (unmatched, inSet) = Correlate(filtered, matched, set, histograms, matches, selectivity);
+            if (best is not { } previous || unmatched > previous.Unmatched)
+            {
+                best = (unmatched, inSet, i);
+            }
+        }
+
+        if (best is not { } chosen)
+        {
+            return (selectivity, 1.0);
+        }
+
+        var constants = stats.ColumnStats.Keys
+            .Where(c => stats.Constraints.IsConstant(c))
+            .Select(c => GroupKey(stats, c))
+            .OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var columns = side.Group.ColumnsOf(chosen.Set);
+        var frequencies = side.Group.ValuesOf(chosen.Set);
+        var factor = 1.0;
+        for (var k = Math.Min(columns.Count, MostSetColumns) - 1; k >= 1; k--)
+        {
+            if (frequencies[k] <= 0.0 || frequencies[k - 1] <= 0.0)
+            {
+                continue;
+            }
+
+            if (constants.Contains(columns[k]))
+            {
+                factor = factor * frequencies[k] / frequencies[k - 1];
+            }
+            else if (k < matched.Length && matched[k])
+            {
+                factor *= Math.Max(frequencies[k] / frequencies[k - 1], chosen.InSet);
+            }
+        }
+
+        return (chosen.Unmatched, factor);
+    }
+
     internal static Side? SideOf(EngineStatsState stats)
     {
         if (stats.LegacyDensities is { } joined)
@@ -471,10 +550,7 @@ internal static class LegacyMultiColumnDensity
         var histograms = HistogramSelectivities(stats);
         for (var i = 0; i < sets.Count; i++)
         {
-            if (!Rescale(sets[i], frequencies[i], filtered, constant, histograms, selectivity, stats.BaseRowCount))
-            {
-                return null;
-            }
+            Rescale(sets[i], frequencies[i], filtered, constant, histograms, selectivity, stats.BaseRowCount);
         }
 
         return new Side(new DensityGroup(sets, frequencies), stats.RowCount);
@@ -494,7 +570,7 @@ internal static class LegacyMultiColumnDensity
         return histograms;
     }
 
-    private static (double Unmatched, double InSet)? Correlate(
+    private static (double Unmatched, double InSet) Correlate(
         List<string> filtered,
         bool[] matched,
         IReadOnlyList<string> set,
@@ -505,13 +581,6 @@ internal static class LegacyMultiColumnDensity
         if (matches == 0)
         {
             return (selectivity, 1.0);
-        }
-
-        if (!filtered.TrueForAll(histograms.ContainsKey))
-        {
-            return matches < filtered.Count && filtered.Count > 1
-                ? null
-                : (1.0, Math.Pow(selectivity, 1.0 / matches));
         }
 
         var product = 1.0;
@@ -538,7 +607,7 @@ internal static class LegacyMultiColumnDensity
             Math.Pow(product * Math.Pow(share, matches - withHistogram), 1.0 / matches));
     }
 
-    internal static bool Rescale(
+    internal static void Rescale(
         IReadOnlyList<string> set,
         double[] frequencies,
         List<string> filtered,
@@ -563,12 +632,7 @@ internal static class LegacyMultiColumnDensity
             }
         }
 
-        if (Correlate(filtered, matched, set, histograms, matches, selectivity) is not { } correlated)
-        {
-            return false;
-        }
-
-        var (unmatched, inSet) = correlated;
+        var (unmatched, inSet) = Correlate(filtered, matched, set, histograms, matches, selectivity);
         var factor = 1.0;
         for (var k = set.Count - 1; k >= 1; k--)
         {
@@ -598,7 +662,5 @@ internal static class LegacyMultiColumnDensity
                 frequencies[k] = LegacyHistogramWalk.UpdatedAverage(rows, frequencies[k], after / rows);
             }
         }
-
-        return true;
     }
 }

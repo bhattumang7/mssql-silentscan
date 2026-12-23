@@ -120,6 +120,19 @@ public sealed class ConvertedLiteralEstimateOracleTests(ConvertedLiteralEstimate
     }
 
     [Theory]
+    [InlineData("CAST(n AS DECIMAL(10,2)) = 5")]
+    [InlineData("CONVERT(DECIMAL(10,2), n) > 50.5")]
+    [InlineData("CAST(n AS FLOAT) = 5")]
+    [InlineData("CAST(dc AS FLOAT) = 1.25")]
+    [InlineData("CAST(f AS DECIMAL(10,0)) = 3")]
+    [InlineData("CAST(f AS INT) = 3")]
+    [InlineData("CAST(n AS DECIMAL(10,2)) BETWEEN 5 AND 10")]
+    [InlineData("CAST(n AS VARCHAR(10)) = '5'")]
+    [InlineData("CAST(v AS VARCHAR(20)) = '5'")]
+    public async Task LegacyExplicitConversionOfAColumnMatchesTheServer(string predicate) =>
+        await ConvertedLiteralEstimatesMatchTheServer(predicate, legacy: true);
+
+    [Theory]
     [InlineData("LEN(v) = 2", false, false)]
     [InlineData("LEN(v) = 2", true, false)]
     [InlineData("UPPER(v) = '5'", false, false)]

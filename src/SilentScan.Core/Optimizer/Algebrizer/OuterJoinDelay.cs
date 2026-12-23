@@ -16,7 +16,7 @@ internal static class OuterJoinDelay
 
     internal static bool HasJoinHint(RelOp op) => op switch
     {
-        RelJoin join => join.Hint != JoinHint.None || HasJoinHint(join.Left) || HasJoinHint(join.Right),
+        RelJoin join => join.Hint != JoinHint.None || join.ReplacedHint != JoinHint.None || HasJoinHint(join.Left) || HasJoinHint(join.Right),
         RelSelect select => HasJoinHint(select.Child),
         RelProject project => HasJoinHint(project.Child),
         RelGroupBy groupBy => HasJoinHint(groupBy.Child),

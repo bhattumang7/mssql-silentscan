@@ -19,7 +19,14 @@ public sealed class JoinToMergeJoinRule : IEngineRule
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
-        JoinImplementationPromise.ForMerge(expr, context);
+        IsKeylessFull(expr, context)
+            ? EngineImplementationPromise.Default
+            : JoinImplementationPromise.ForMerge(expr, context);
+
+    internal static bool IsKeylessFull(EngineGroupExpr expr, EngineRuleContext context) =>
+        expr.Op is RelJoin { IsApply: false } join
+        && expr.ChildGroupIds.Count == 2
+        && IsKeylessFullJoin(join, context.Memo.GetGroup(expr.ChildGroupIds[0]), context.Memo.GetGroup(expr.ChildGroupIds[1]), context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {

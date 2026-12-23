@@ -68,7 +68,7 @@ public static class JoinEliminator
                 var childDuplicateInsensible = (!gb.HasAggregateExpressions || gb.AllAggregatesInvariantToDuplicates) && !gb.HasGroupingSets;
                 var child = EliminateWithRequired(gb.Child, req, colTable, catalog, childDuplicateInsensible);
 
-                if (child is RelConstTableGet { RowCount: 0 } && gb.GroupByCols.Count > 0 && !gb.HasGroupingSets)
+                if (child is RelConstTableGet { RowCount: 0 } && (gb.GroupByCols.Count > 0 || gb.EmptyGroupingList) && !gb.HasGroupingSets)
                 {
                     return new RelConstTableGet(0, gb.OutputCols);
                 }
@@ -447,7 +447,7 @@ public static class JoinEliminator
         "GET_FILESTREAM_TRANSACTION_CONTEXT",
     };
 
-    private static bool IsDeterministicProjectItem(ScalarOp expression) => !Flatten(expression).Any(IsPerRowNonDeterministic);
+    internal static bool IsDeterministicProjectItem(ScalarOp expression) => !Flatten(expression).Any(IsPerRowNonDeterministic);
 
     private static bool IsPerRowNonDeterministic(ScalarOp node) => node switch
     {

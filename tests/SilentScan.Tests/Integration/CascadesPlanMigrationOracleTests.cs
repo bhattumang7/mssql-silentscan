@@ -2559,6 +2559,16 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
     [InlineData("SELECT a.Id, b.Req FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL;", 170, true)]
     [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.K IS NULL;", 170, false)]
     [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL;", 160, false)]
+    [InlineData("SELECT a.Id FROM dbo.AntiR b RIGHT JOIN dbo.AntiL a ON a.Id = b.Id WHERE b.Id IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiR b RIGHT JOIN dbo.AntiL a ON a.Id = b.Id WHERE b.Id IS NULL OPTION (FORCE ORDER);", 170, false)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL OPTION (FORCE ORDER);", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiR b RIGHT HASH JOIN dbo.AntiL a ON a.Id = b.Id WHERE b.Id IS NULL;", 170, false)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT HASH JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL AND b.K IS NULL;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL AND a.K = 1;", 170, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL OR a.K = 5;", 170, false)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));", 160, true)]
+    [InlineData("SELECT a.Id FROM dbo.AntiL a LEFT JOIN dbo.AntiR b ON a.Id = b.Id WHERE b.Id IS NULL OPTION (USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_160'));", 170, false)]
     public async Task OuterJoinKeptOnlyForUnmatchedRows_IsNormalizedToAntiSemiJoin_MatchingSqlServer(string sql, int compatibilityLevel, bool antiSemi)
     {
         await new ScriptDeployer(Options).DeployAsync(
@@ -2580,7 +2590,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Equal(antiSemi, plan.Contains("Anti Semi Join", StringComparison.Ordinal));
 
         var bound = SqlAlgebrizer.Bind(ParseSelect(sql), catalog);
-        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, hints: bound.QueryHints);
         Assert.Equal(antiSemi, ContainsAntiSemiJoin(normalized));
     }
 

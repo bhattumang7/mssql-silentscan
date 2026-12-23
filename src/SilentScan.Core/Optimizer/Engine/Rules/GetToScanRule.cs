@@ -1,3 +1,4 @@
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
@@ -6,6 +7,9 @@ namespace SilentScan.Core.Optimizer.Engine.Rules;
 
 public sealed class GetToScanRule : IEngineRule
 {
+    private const int SampledIndexScanCompatibilityLevel = 150;
+    private const ulong DirtyReadWords = TableHintState.NoLockFlag | TableHintState.ReadUncommittedFlag;
+
     public int RuleId { get; set; }
 
     public string Name => "GetToScan";
@@ -14,7 +18,7 @@ public sealed class GetToScanRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelGet get && get.TableHints?.ForceSeek != true;
@@ -51,14 +55,25 @@ public sealed class GetToScanRule : IEngineRule
         OperatorCost BTreeScanCost(double pages) => goalFollowsCostLines
             ? HeapScanCostModel.Cost(HeapScanShape.Range, totalRows, pages, ctx.EstimatedPagesCached, rows, rowGoal)
             : OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, pages, isSeek: hasRowGoal, ctx);
+        var computed = ComputedOutputs(get);
+        OperatorCost UnderComputed(OperatorCost cost, CatalogIndex? index) =>
+            computed.Exists(column => index is null
+                || !index.KeyColumns.Concat(index.IncludedColumns).Contains(column, StringComparer.OrdinalIgnoreCase))
+                ? OperatorCostModel.CostComputeScalar(cost, effectiveRows, ctx)
+                : cost;
 
         var clustered = table.Indexes.FirstOrDefault(i => i.IsClustered && EngineAccessHelper.IsBTreeIndex(i));
         var clusteredColumnstore = table.Indexes.FirstOrDefault(i => i.IsClustered && i.IsColumnstore && !i.IsDisabled);
+        var refusesIndexScans = clusteredColumnstore is null
+            && context.CeOptions.EffectiveCompatibilityLevel < SampledIndexScanCompatibilityLevel
+            && !context.CeOptions.QueryOptimizerHotfixesEnabled
+            && get.TableHints is { FullSample: true } sampled
+            && (sampled.LockWords & DirtyReadWords) != 0;
         if (clustered is not null && EngineAccessHelper.IsScanAllowedByHints(clustered, get.TableHints))
         {
             var cPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, clustered, totalPages));
-            var cost = BTreeScanCost(cPages);
-            var order = EngineAccessHelper.GetIndexOrder(clustered, get.ColumnBindings);
+            var cost = UnderComputed(BTreeScanCost(cPages), clustered);
+            var order = refusesIndexScans ? EquatableList<ColRefSortKey>.Empty : EngineAccessHelper.GetIndexOrder(clustered, get.ColumnBindings);
             var node = new PhysicalPlanNode(
                 PhysicalOperatorKind.ClusteredIndexScan,
                 $"Clustered Index Scan ({clustered.Name ?? table.QualifiedName})",
@@ -78,7 +93,7 @@ public sealed class GetToScanRule : IEngineRule
             && (get.TableHints?.ForcedIndexes is not { Count: > 0 } || get.TableHints.Resolved is { Heap: true, Indexes.Count: 0 }))
         {
             var useVectors = !parallel && table.PartitionSchemeName is null;
-            var cost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, totalPages, isSeek: hasRowGoal, ctx);
+            var cost = UnderComputed(OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, totalPages, isSeek: hasRowGoal, ctx), null);
             PhysicalPlanNode? alternate = null;
             if (useVectors)
             {
@@ -86,8 +101,8 @@ public sealed class GetToScanRule : IEngineRule
                 var rangeCost = HeapScanCostModel.Cost(HeapScanShape.Range, totalRows, totalPages, ctx.EstimatedPagesCached, rows, goal);
                 var tableScanCost = HeapScanCostModel.Cost(HeapScanShape.TableScan, totalRows, totalPages, ctx.EstimatedPagesCached, rows, goal);
                 var trivialHeap = context.Stage == EngineStages.TrivialPlan && table.Indexes.Count == 0;
-                cost = trivialHeap ? tableScanCost : rangeCost;
-                var other = trivialHeap ? rangeCost : tableScanCost;
+                cost = UnderComputed(trivialHeap ? tableScanCost : rangeCost, null);
+                var other = UnderComputed(trivialHeap ? rangeCost : tableScanCost, null);
                 alternate = new PhysicalPlanNode(
                     PhysicalOperatorKind.TableScan,
                     $"Table Scan ({table.QualifiedName})",
@@ -119,7 +134,7 @@ public sealed class GetToScanRule : IEngineRule
 
         foreach (var cs in table.Indexes)
         {
-            if (!cs.IsColumnstore || cs.IsDisabled || cs.IsFiltered || !EngineAccessHelper.IsScanAllowedByHints(cs, get.TableHints))
+            if (refusesIndexScans || !cs.IsColumnstore || cs.IsDisabled || cs.IsFiltered || !EngineAccessHelper.IsScanAllowedByHints(cs, get.TableHints))
             {
                 continue;
             }
@@ -143,7 +158,7 @@ public sealed class GetToScanRule : IEngineRule
                 $"{csLabel} ({cs.Name ?? table.QualifiedName})",
                 rows,
                 group.AverageRowBytes,
-                csCost,
+                UnderComputed(csCost, cs),
                 [],
                 new PhysicalPlanMetadata(table, cs))
             {
@@ -157,7 +172,7 @@ public sealed class GetToScanRule : IEngineRule
 
         foreach (var nci in table.Indexes)
         {
-            if (nci.IsClustered || nci.IsFiltered || !EngineAccessHelper.IsBTreeIndex(nci))
+            if (refusesIndexScans || nci.IsClustered || nci.IsFiltered || !EngineAccessHelper.IsBTreeIndex(nci))
             {
                 continue;
             }
@@ -168,7 +183,7 @@ public sealed class GetToScanRule : IEngineRule
             }
 
             var nciPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, nci, totalPages));
-            var cost = BTreeScanCost(nciPages);
+            var cost = UnderComputed(BTreeScanCost(nciPages), nci);
             var order = EngineAccessHelper.GetIndexOrder(nci, get.ColumnBindings);
             var covers = EngineAccessHelper.IndexCovers(table, nci, get.OutputCols, context.Memo.ColRefs);
             if (!covers)
@@ -239,4 +254,14 @@ public sealed class GetToScanRule : IEngineRule
                 new DeliveredPlan(node, order, ColRefSet.Empty, parallel, IsBatchMode: false));
         }
     }
+
+    private static List<string> ComputedOutputs(RelGet get) =>
+    [
+        .. get.ColumnBindings
+            .Where(binding => get.OutputCols.Contains(binding.ColRef)
+                && get.Table.Columns.Any(column => column.IsComputed
+                    && !column.IsPersisted
+                    && string.Equals(column.Name, binding.ColumnName, StringComparison.OrdinalIgnoreCase)))
+            .Select(static binding => binding.ColumnName),
+    ];
 }

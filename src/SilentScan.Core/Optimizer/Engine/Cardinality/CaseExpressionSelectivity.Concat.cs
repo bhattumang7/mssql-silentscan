@@ -69,6 +69,90 @@ internal static partial class CaseExpressionSelectivity
         }
     }
 
+    private static bool TryConcatenatedReplacement(
+        EngineStatsState stats,
+        ScalarOp predicate,
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        ScalarOp expression;
+        List<(ComparisonOperator Operator, object Value)> terms;
+        var negated = false;
+        switch (predicate)
+        {
+            case ScaComp { IsNullSafe: false, Right: ScaConst { IsNull: false, Value: { } value } } comparison:
+                expression = comparison.Left;
+                terms = [(comparison.Operator, value)];
+                break;
+            case ScaComp { IsNullSafe: false, Left: ScaConst { IsNull: false, Value: { } value } } comparison:
+                expression = comparison.Right;
+                terms = [(ScalarOp.FlipComparison(comparison.Operator), value)];
+                break;
+            case ScaInList list when list.Values.All(static item => item is ScaConst { IsNull: false, Value: not null }):
+                expression = list.Column;
+                terms = [.. list.Values.Select(static item => (ComparisonOperator.Equal, ((ScaConst)item).Value!))];
+                negated = list.IsNot;
+                break;
+            default:
+                return false;
+        }
+
+        if (expression is not ScaIntrinsic { Arguments: [ScaColRef, ScaConst { IsNull: false }] } function
+            || !IsIsNull(function)
+            || !terms.TrueForAll(static term => term.Value is byte or short or int or long or decimal))
+        {
+            return false;
+        }
+
+        if (terms is [(ComparisonOperator.NotEqual, var excluded)])
+        {
+            terms = [(ComparisonOperator.Equal, excluded)];
+            negated = true;
+        }
+
+        var elements = new List<IntervalElement>();
+        foreach (var (operation, value) in terms)
+        {
+            int? code = operation switch
+            {
+                ComparisonOperator.Equal => EngineHistogramIntervalFilter.Equal,
+                ComparisonOperator.LessThan => EngineHistogramIntervalFilter.LessThan,
+                ComparisonOperator.LessThanOrEqual => EngineHistogramIntervalFilter.LessThanOrEqual,
+                ComparisonOperator.GreaterThan => EngineHistogramIntervalFilter.GreaterThan,
+                ComparisonOperator.GreaterThanOrEqual => EngineHistogramIntervalFilter.GreaterThanOrEqual,
+                _ => null,
+            };
+            if (code is not { } known)
+            {
+                return false;
+            }
+
+            elements.Add(new IntervalElement(value, known));
+        }
+
+        var context = new Context(stats, colRefs, options, new Predicate(static column => column, static _ => false, false));
+        try
+        {
+            var leaves = new List<Leaves>();
+            CollectLeaves(context, expression, [], 1.0, leaves);
+            if (ConcatenatedHistogram(context, leaves, null) is not { TotalRows: > 0.0 } histogram)
+            {
+                return false;
+            }
+
+            var matched = FilteredShare(histogram, elements, options);
+            var nonNull = (histogram.TotalRows - histogram.NullRows) / histogram.TotalRows;
+            selectivity = CardinalityConstants.ClampSelectivity(negated ? nonNull - matched : matched);
+            return true;
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return false;
+        }
+    }
+
     private static void CollectLeaves(Context context, ScalarOp expression, List<ScalarOp> path, double scale, List<Leaves> leaves)
     {
         var reached = new List<ScalarOp>(path);

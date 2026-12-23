@@ -200,9 +200,6 @@ public sealed class HistogramJoinWalkOracleTests(HistogramJoinWalkDatabase datab
     }
 
     [Theory]
-    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Z IS NULL")]
-    [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE u.Z IS NULL")]
-    [InlineData("SELECT 1 AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE u.Z IS NULL")]
     [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y IS NULL")]
     [InlineData("SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Y IS NULL AND a.Z < 10")]
     [InlineData("SELECT 1 AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE u.Y IS NULL")]
@@ -218,6 +215,22 @@ public sealed class HistogramJoinWalkOracleTests(HistogramJoinWalkDatabase datab
         Assert.True(server > 0.0);
         var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(170)));
         Assert.Contains("not modelled", declined.Message);
+    }
+
+    [Theory]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Z IS NULL")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE u.Z IS NULL")]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE u.Z IS NULL")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE u.Z IS NULL")]
+    [InlineData(160, "SELECT 1 AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE u.Z IS NULL")]
+    public async Task NullFilterOnNonJoinColumnMatchesServerAtTheDatabaseLevel(int level, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        catalog.CompatibilityLevel = level;
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}'));");
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(level));
+        Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision) - 1e-6, server * (1.0 + ShowplanRelativePrecision) + 1e-6);
     }
 
     public static TheoryData<string, string, bool> FilteredPendingQueries()

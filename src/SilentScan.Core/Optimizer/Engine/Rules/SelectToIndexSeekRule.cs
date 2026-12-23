@@ -24,7 +24,10 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
     public Action<IndexStrategyDriverResult>? PlansBuilt { get; set; }
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 15;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
+        expr.Op is not RelSelect select || !EngineImplementationPromise.ContainsSubquery(select.Predicate)
+            ? EngineImplementationPromise.IndexStrategy
+            : EngineImplementationPromise.SelectToFilter(expr, context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSelect && expr.ChildGroupIds.Count == 1;

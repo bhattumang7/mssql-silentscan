@@ -184,6 +184,19 @@ public sealed class LegacyMultiColumnDensityTests
     }
 
     [Fact]
+    public void APartialMatchWithoutColumnSelectivitiesSharesTheSelectivityBetweenTheColumns()
+    {
+        string[] set = ["w", "x"];
+        List<string> filtered = ["x", "z"];
+        double[] frequencies = [100.0, 10.0];
+
+        LegacyMultiColumnDensity.Rescale(set, frequencies, filtered, [], [], 0.04, 10_000.0);
+
+        Assert.Equal(LegacyHistogramWalk.UpdatedAverage(10_000.0, 20.0, 0.2), frequencies[0], 9);
+        Assert.Equal(LegacyHistogramWalk.UpdatedAverage(10_000.0, 10.0, 0.2), frequencies[1], 9);
+    }
+
+    [Fact]
     public void InnerJoinReducesTheContainingSideAndMultipliesItsFrequencies()
     {
         var colRefs = new ColRefTable();
@@ -205,6 +218,93 @@ public sealed class LegacyMultiColumnDensityTests
         Assert.Equal(400.0, group.ValuesOf(0)[1], 6);
         Assert.Equal(4000.0, group.ValuesOf(1)[0], 6);
     }
+
+    [Theory]
+    [InlineData("SELECT b.z FROM dbo.DnA a LEFT JOIN dbo.DnD b ON a.x = b.x GROUP BY b.z", 6.0)]
+    [InlineData("SELECT b.x, b.y FROM dbo.DnA a LEFT JOIN dbo.DnD b ON a.x = b.x WHERE b.x IS NULL GROUP BY b.x, b.y", 11.0)]
+    [InlineData("SELECT b.z FROM dbo.DnA a FULL JOIN dbo.DnD b ON a.x = b.x GROUP BY b.z", 6.0)]
+    [InlineData("SELECT 1 AS c FROM dbo.DnA a LEFT JOIN dbo.DnD b ON a.x = b.x WHERE b.y IS NULL", 5000.0)]
+    [InlineData("SELECT 1 AS c FROM dbo.DnD b RIGHT JOIN dbo.DnA a ON a.x = b.x WHERE b.y IS NULL", 5000.0)]
+    [InlineData("SELECT 1 AS c FROM dbo.DnA a FULL JOIN dbo.DnD b ON a.x = b.x WHERE b.y IS NULL", 5000.0)]
+    [InlineData("SELECT 1 AS c FROM dbo.DnA a LEFT JOIN dbo.DnD b ON a.x = b.x WHERE b.y IS NULL OR a.z = 3", 33571.428571)]
+    public void OuterJoinNullRowsReachNullTestsAndColumnsOutsideTheJoin(string sql, double expected)
+    {
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(PairTable("DnA", 10_000, 100, 7));
+        catalog.AddOrReplace(PairTable("DnD", 2_000, 50, 5) with
+        {
+            Statistics = [Single("x", 2_000, 50), Single("y", 2_000, 10), Single("z", 2_000, 5)],
+        });
+
+        var rows = Integration.JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(170));
+
+        Assert.True(Math.Abs(rows - expected) <= expected * 2e-5, $"{sql} expected={expected} ours={rows}");
+    }
+
+    [Fact]
+    public void BelowLevel170TheGroupingAfterANullTestReadsTheFilteredOuterJoin()
+    {
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(PairTable("DnA", 10_000, 100, 7));
+        catalog.AddOrReplace(PairTable("DnD", 2_000, 50, 5) with
+        {
+            Statistics = [Single("x", 2_000, 50), Single("y", 2_000, 10), Single("z", 2_000, 5)],
+        });
+
+        var rows = Integration.JoinEstimateParityOracleTests.OurJoinRows(
+            "SELECT b.x, b.y FROM dbo.DnA a LEFT JOIN dbo.DnD b ON a.x = b.x WHERE b.x IS NULL GROUP BY b.x, b.y",
+            catalog,
+            CardinalityModelOptions.New(160));
+
+        Assert.InRange(rows, 9.0, 11.000001);
+    }
+
+    [Fact]
+    public void FullJoinOfTwoSteppedHistogramsAddsTheUnmatchedRowsOfBothSides()
+    {
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(SteppedTable(
+            "OhA",
+            10_000,
+            100,
+            [new(0L, "0", 0.0, 100.0, 0.0, 1.0), .. Enumerable.Range(1, 49).Select(i => Step(2 * i, 100.0)), new(99L, "99", 0.0, 100.0, 0.0, 1.0)]));
+        catalog.AddOrReplace(SteppedTable(
+            "OhE",
+            2_000,
+            50,
+            [new(75L, "75", 0.0, 40.0, 0.0, 1.0), .. Enumerable.Range(0, 24).Select(i => Step(77 + (2 * i), 40.0)), new(124L, "124", 0.0, 40.0, 0.0, 1.0)]));
+
+        var rows = Integration.JoinEstimateParityOracleTests.OurJoinRows(
+            "SELECT a.x, b.x FROM dbo.OhA a FULL JOIN dbo.OhE b ON a.x = b.x",
+            catalog,
+            CardinalityModelOptions.Legacy(160));
+
+        Assert.True(Math.Abs(rows - 53400.0) <= 53400.0 * 2e-5, $"ours={rows}");
+    }
+
+    private static CatalogHistogramStep Step(int key, double rows) =>
+        new((long)key, key.ToString(System.Globalization.CultureInfo.InvariantCulture), rows, rows, 1.0, rows);
+
+    private static CatalogTable SteppedTable(string name, int rows, int values, List<CatalogHistogramStep> steps) =>
+        new(
+            "dbo",
+            name,
+            CatalogTableKind.Table,
+            [new CatalogColumn("x", new SqlType(SqlTypeCategory.Int), false, false, false, false)],
+            [],
+            "t.sql",
+            1,
+            RowCount: rows,
+            Statistics:
+            [
+                new CatalogStatisticsInfo(
+                    "S_" + name,
+                    false,
+                    false,
+                    ["x"],
+                    HistogramStepsRaw: steps,
+                    DensityVectorRaw: new List<CatalogDensityVectorEntry> { new(["x"], 1.0 / values, 4.0) }),
+            ]);
 
     private static CatalogTable PairTable(string name, int rows, int values, int zValues, bool leadingY = false)
     {

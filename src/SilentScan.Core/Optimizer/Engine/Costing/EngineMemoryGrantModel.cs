@@ -43,6 +43,7 @@ public static class EngineMemoryGrantModel
             }
 
             case PhysicalOperatorKind.HashAggregate:
+            case PhysicalOperatorKind.HashUnion:
             {
                 var grant = MemoryGrantCalculator.EstimateHashGrant(
                     node.EstimatedRows, node.AverageRowBytes, isBatchMode: node.IsBatchMode, isHashJoin: false, dop: dop);

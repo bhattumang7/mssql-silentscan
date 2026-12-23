@@ -13,7 +13,7 @@ public sealed class SequenceProjectToWindowRule : IEngineRule
 
     public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.Search0;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 10;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => EngineImplementationPromise.Default;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSequenceProject && expr.ChildGroupIds.Count == 1;

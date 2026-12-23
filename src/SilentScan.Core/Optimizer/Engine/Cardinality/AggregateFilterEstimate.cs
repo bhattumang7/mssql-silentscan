@@ -644,7 +644,6 @@ internal static class AggregateFilterEstimate
         var aggregate = Aggregate(stats, side, colRefs);
         if (aggregate is null
             || AggregateKinds.Of(aggregate.AggregateName) is not { } kind
-            || !AggregateHistogram.IsSupportedKind(kind)
             || AggregateKeyType.From(ScalarTypeBinder.InferType(aggregate, colRefs)) is not { } type)
         {
             return null;
@@ -653,7 +652,8 @@ internal static class AggregateFilterEstimate
         WalkHistogram? input = null;
         var integralArgument = true;
         if (aggregate.Argument is ScaColRef argument
-            && source.Input.ColumnStats.TryGetValue(argument.ColRef, out var info))
+            && source.Input.ColumnStats.TryGetValue(argument.ColRef, out var info)
+            && (!AggregateHistogram.NeedsArgumentHistogram(kind) || AggregateKeyType.From(ScalarTypeBinder.InferType(argument, colRefs)) is not null))
         {
             input = JoinCeCalculator.JoinInputHistogram(info, source.Input, argument.ColRef, false, options.IntervalTranslationLevel);
             integralArgument = ScalarTypeBinder.InferType(aggregate.Argument, colRefs)?.Category is
