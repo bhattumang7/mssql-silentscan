@@ -69,6 +69,12 @@ public sealed class GbAggBelowUnionAllRule : IEngineRule
                 continue;
             }
 
+            if (context.Memo.GetGroup(leftId).Properties.HasUniqueKey(ColRefSet.From(leftGbCols))
+                && context.Memo.GetGroup(rightId).Properties.HasUniqueKey(ColRefSet.From(rightGbCols)))
+            {
+                continue;
+            }
+
             var leftDummy = new RelConstTableGet(0, EquatableList.From(leftGbCols));
             var rightDummy = new RelConstTableGet(0, EquatableList.From(rightGbCols));
             var leftGb = new RelGroupBy(leftDummy, EquatableList.From(leftGbCols), EquatableList.From(leftGbCols), HasAggregateExpressions: false);

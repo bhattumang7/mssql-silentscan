@@ -60,6 +60,36 @@ internal static class NAryJoinStarExpansion
         return added;
     }
 
+    public static bool HasNAryCluster(RelOp root)
+    {
+        var pending = new Stack<RelOp>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var op = pending.Pop();
+            var inputs = new List<RelOp>();
+            if (IsFlattenable(op))
+            {
+                Flatten(op, inputs, [], []);
+                if (inputs.Count >= MinimumInputs)
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                inputs.AddRange(Children(op));
+            }
+
+            foreach (var input in inputs)
+            {
+                pending.Push(input);
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsFlattenable(RelOp op) =>
         op is RelJoin { Kind: JoinKind.Inner, IsApply: false, IsNullAware: false, Hint: JoinHint.None };
 

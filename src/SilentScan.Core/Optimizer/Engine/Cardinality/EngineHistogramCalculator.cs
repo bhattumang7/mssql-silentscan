@@ -44,7 +44,7 @@ public static class EngineHistogramCalculator
             return rebuilt;
         }
 
-        return HistogramEvaluator.EvaluateInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options);
+        return HistogramEvaluator.EvaluateInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options, columnType);
     }
 
     private static double? TryRebuiltInterval(

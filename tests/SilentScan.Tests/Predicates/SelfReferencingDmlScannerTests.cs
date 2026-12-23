@@ -1,5 +1,6 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
 
@@ -38,6 +39,28 @@ public sealed class SelfReferencingDmlScannerTests
 
         var finding = Assert.Single(findings);
         Assert.Null(finding.PlanProtection);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Id")]
+    public void UpdateOfAUniqueClusteredKeyThatReadsItsTarget_IsProtectedByTheSortAfterTheSplit(string? partitioningColumn)
+    {
+        var parsed = SqlScriptParser.ParseText(
+            "test.sql",
+            $"{Ddl}\nGO\nUPDATE dbo.T SET Id = Id + 100000 WHERE Id IN (SELECT Id FROM dbo.T WHERE Id < 50);");
+        var catalog = CatalogBuilder.Build([parsed]);
+        catalog.AddOrReplace(catalog.Find("dbo.T")! with
+        {
+            RowCount = 20000,
+            DataPageCount = 100,
+            PartitionSchemeName = partitioningColumn is null ? null : "ps",
+            PartitioningColumnName = partitioningColumn,
+        });
+
+        var finding = Assert.Single(SelfReferencingDmlScanner.Scan(parsed, catalog, ViewExpansionMap.Build([], catalog)));
+
+        Assert.Equal(HalloweenOutcome.BlockingOperator, finding.PlanProtection);
     }
 
     [Fact]

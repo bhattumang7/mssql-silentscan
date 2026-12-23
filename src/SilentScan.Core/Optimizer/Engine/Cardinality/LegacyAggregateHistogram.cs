@@ -26,6 +26,7 @@ internal static class LegacyAggregateHistogram
     private const double Half = 0.5;
     private const double AlmostOne = 0.9999999;
     private const double LinearRatio = 0.1;
+    private const double SmallestNormal = 2.2250738585072014E-308;
 
     public static LegacyHistogramWalk? Create(LegacyAggregateRequest request, LegacyHistogramWalk? input)
     {
@@ -73,6 +74,34 @@ internal static class LegacyAggregateHistogram
         };
     }
 
+    public static double DistinctCount(LegacyHistogramWalk input, double card)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var total = input.TotalRows;
+        if (card == 0.0 || total == 0.0)
+        {
+            return card;
+        }
+
+        if (input.StepCount == 0)
+        {
+            var nullRows = Math.Min(input.NullRows, Clamp(total / card));
+            return nullRows == input.NullRows ? card : Clamp(Clamp(nullRows / total) * card);
+        }
+
+        return Clamp(Math.Min(1.0, Clamp(Distinct(input, card).TotalRows / total)) * card);
+    }
+
+    private static double Exponential(double exponent)
+    {
+        if (exponent < Math.Log(SmallestNormal))
+        {
+            return 0.0;
+        }
+
+        return exponent > Math.Log(double.MaxValue) ? double.MaxValue : Math.Exp(exponent);
+    }
+
     private static bool IsCount(int kind) => kind is AggregateKinds.Count
         or CountDistinctKind
         or CountStarBigKind
@@ -101,7 +130,7 @@ internal static class LegacyAggregateHistogram
         return input.Rerowed(steps, Math.Min(scale, input.NullRows));
     }
 
-    private static double CardDistinct(LegacyHistogramWalk input, double card)
+    internal static double CardDistinct(LegacyHistogramWalk input, double card)
     {
         var total = input.TotalRows;
         var sum = 0.0;
@@ -464,7 +493,7 @@ internal static class LegacyAggregateHistogram
         {
             var below = Math.Min(Clamp(cumulative / nonNull), 1.0);
             var rest = Math.Max(0.0, Clamp(Clamp(nonNull - cumulative) / nonNull));
-            return Math.Min(Clamp(Math.Exp(Clamp(-extra * below)) * rest), 1.0);
+            return Math.Min(Clamp(Exponential(Clamp(-extra * below)) * rest), 1.0);
         }
 
         var rows = new List<LegacyAggregateStep>();
@@ -519,14 +548,14 @@ internal static class LegacyAggregateHistogram
         }
 
         var extra = Clamp(Clamp(request.InputRows - groups) / groups);
-        var previous = Math.Min(Clamp(Math.Exp(-extra)), 1.0);
+        var previous = Exponential(-extra);
         var current = 0.0;
         var cumulative = 0.0;
         double UpTo()
         {
             var below = Math.Min(Clamp(cumulative / nonNull), 1.0);
             var rest = Math.Max(0.0, Clamp(1.0 - below));
-            return Math.Min(Clamp(Math.Exp(Clamp(-extra * rest)) * below), 1.0);
+            return Math.Min(Clamp(Exponential(Clamp(-extra * rest)) * below), 1.0);
         }
 
         var rows = new List<LegacyAggregateStep>();

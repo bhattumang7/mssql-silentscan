@@ -351,4 +351,19 @@ public sealed class OperatorCostModelUnitTests
         Assert.Equal(0.0, goaledSort.Children[0].ActiveRowGoal, 4);
         Assert.Equal(scanLeft.Cost.SubtreeCost, goaledSort.Children[0].Cost.SubtreeCost, 6);
     }
+
+    [Fact]
+    public void CostHashJoin_SubtreeAddsThePredicateToTheInputsBeforeTheLocalCost()
+    {
+        var build = OperatorCost.Zero with { SubtreeCost = 0.0045727408 };
+        var probe = OperatorCost.Zero with { SubtreeCost = 0.3 };
+        var cost = OperatorCostModel.CostHashJoin(
+            new JoinChildInput(build, 500, 11),
+            new JoinChildInput(probe, 100000, 11),
+            500,
+            CostModelContext.Serial(),
+            new HashJoinOptions(PredicateUnits: 3.0));
+
+        Assert.Equal((3.0 * CostConstants.ScalarCpuPerUnit) + (0.3 + 0.0045727408) + (cost.CpuCost + cost.IoCost), cost.SubtreeCost);
+    }
 }

@@ -5,6 +5,7 @@ using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Algebrizer;
 
@@ -60,7 +61,7 @@ public sealed record DmlTarget(HalloweenStatementType Statement, CatalogTable Ta
     {
         var comparer = catalog.IdentifierComparer;
         var updates = specification.ActionClauses.Select(static clause => clause.Action).OfType<UpdateMergeAction>().SelectMany(static action => action.SetClauses).ToList();
-        var written = WithWrites(target, updates, catalog);
+        var written = WithWrites(target, updates, null, catalog);
         var columns = target.Table.Columns.ToList();
         var alias = specification.TableAlias?.Value ?? ((NamedTableReference)specification.Target).SchemaObject.BaseIdentifier.Value;
         var equalities = new List<(string Column, ScalarExpression Value)>();
@@ -190,13 +191,14 @@ public sealed record DmlTarget(HalloweenStatementType Statement, CatalogTable Ta
         var inFrom = specification.FromClause is { } from ? SqlAlgebrizer.TargetInFromClause(from, specification.Target) : null;
         var reads = shape.References + (inFrom is null ? 1 : 0);
         var target = Resolve(HalloweenStatementType.Update, inFrom ?? specification.Target, catalog, shape, update.WithCtesAndXmlNamespaces, reads);
-        return target is null ? null : WithWrites(target, specification.SetClauses, catalog);
+        return target is null ? null : WithWrites(target, specification.SetClauses, specification.WhereClause, catalog);
     }
 
-    private static DmlTarget WithWrites(DmlTarget target, IList<SetClause> clauses, DatabaseCatalog catalog)
+    private static DmlTarget WithWrites(DmlTarget target, IList<SetClause> clauses, WhereClause? where, DatabaseCatalog catalog)
     {
         var comparer = catalog.IdentifierComparer;
         var columns = target.Table.Columns.ToList();
+        var fixedColumns = target.Reads == 1 ? FixedByPredicate(target.Table, where?.SearchCondition, columns, comparer) : [];
         var writes = new List<DmlColumnWrite>();
         var names = new HashSet<string>(comparer);
         foreach (var clause in clauses)
@@ -221,7 +223,8 @@ public sealed record DmlTarget(HalloweenStatementType Statement, CatalogTable Ta
             names.Add(columns[ordinal].Name);
             var value = assignment.AssignmentKind == AssignmentKind.Equals ? NewValue(assignment.NewValue) : ConstraintDomain.Unconstrained;
             var constant = assignment.AssignmentKind == AssignmentKind.Equals
-                && (IsConstant(assignment.NewValue) || (target.Reads == 1 && IsItself(assignment.NewValue, columns[ordinal].Name, comparer)));
+                && (IsConstant(assignment.NewValue)
+                    || (target.Reads == 1 && (IsColumn(assignment.NewValue, columns[ordinal].Name, comparer) || IsFixedColumn(assignment.NewValue, fixedColumns))));
             writes.Add(new DmlColumnWrite((uint)(ordinal + 1), value, constant));
         }
 
@@ -245,8 +248,34 @@ public sealed record DmlTarget(HalloweenStatementType Statement, CatalogTable Ta
         _ => false,
     };
 
-    private static bool IsItself(ScalarExpression value, string name, StringComparer comparer) =>
-        value is ColumnReferenceExpression { MultiPartIdentifier: { Count: 1 } identifier } && comparer.Equals(identifier.Identifiers[0].Value, name);
+    private static bool IsColumn(ScalarExpression value, string name, StringComparer comparer) =>
+        value is ColumnReferenceExpression { MultiPartIdentifier: { Count: > 0 } identifier } && comparer.Equals(identifier.Identifiers[^1].Value, name);
+
+    private static bool IsFixedColumn(ScalarExpression value, HashSet<string> fixedColumns) =>
+        value is ColumnReferenceExpression { MultiPartIdentifier: { Count: > 0 } identifier } && fixedColumns.Contains(identifier.Identifiers[^1].Value);
+
+    private static HashSet<string> FixedByPredicate(CatalogTable table, BooleanExpression? condition, List<CatalogColumn> columns, StringComparer comparer)
+    {
+        var equalities = new List<(string Column, ScalarExpression Value)>();
+        CollectLocatorEqualities(condition, table.Name, columns, comparer, equalities);
+        var fixedColumns = new HashSet<string>(comparer);
+        foreach (var (column, value) in equalities)
+        {
+            if (columns.Find(candidate => comparer.Equals(candidate.Name, column)) is { Type: { } type } && ConvertsToColumn(value, type))
+            {
+                fixedColumns.Add(column);
+            }
+        }
+
+        return fixedColumns;
+    }
+
+    private static bool ConvertsToColumn(ScalarExpression value, SqlType column) => value switch
+    {
+        StringLiteral => true,
+        IntegerLiteral => !column.IsStringFamily,
+        _ => false,
+    };
 
     private static ConstraintDomain NewValue(ScalarExpression value) => value switch
     {
@@ -259,7 +288,7 @@ public sealed record DmlTarget(HalloweenStatementType Statement, CatalogTable Ta
         _ => ConstraintDomain.Unconstrained,
     };
 
-    private static bool ReferencesAny(string definition, HashSet<string> names)
+    internal static bool ReferencesAny(string definition, HashSet<string> names)
     {
         var parsed = SqlScriptParser.ParseText("computed column", "SELECT " + definition);
         if (parsed.HasErrors || parsed.Fragment is null)

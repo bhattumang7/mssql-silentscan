@@ -27,25 +27,27 @@ public static class HashJoinCombineCost
         var localFirst = H(input.LocalFirst.Cpu + input.LocalFirst.Io);
         var localLast = H(input.LocalLast.Cpu + input.LocalLast.Io);
 
-        var initialFirst = H(localFirst + H(Initial(build, 0.0) + Initial(probe, rows)));
-        var initialLast = H(localLast + H(Initial(probe, 0.0) + Initial(build, 0.0)));
-        var rewindFirst = H(H(localFirst + Rewind(build, 0.0)) + Rewind(probe, rows));
-        var rewindLast = H(H(Rewind(build, 0.0) + localLast) + Rewind(probe, 0.0));
+        var predicate = input.PredicateCost;
         var buildUnbound = input.RowGoal.BuildUnbound;
         var probeUnbound = input.RowGoal.ProbeUnbound;
-        var rebindFirst = H(H(localFirst + (buildUnbound ? Rebind(build, 0.0) : Rewind(build, 0.0)))
+
+        var initialFirst = H(localFirst + H(predicate + H(Initial(build, 0.0) + Initial(probe, rows))));
+        var initialLast = H(H(predicate + H(Initial(probe, 0.0) + Initial(build, 0.0))) + localLast);
+        var rewindFirst = H(H(localFirst + H(predicate + Rewind(build, 0.0))) + Rewind(probe, rows));
+        var rewindLast = H(H(H(predicate + Rewind(build, 0.0)) + localLast) + Rewind(probe, 0.0));
+        var reboundBuild = buildUnbound ? Rebind(build, 0.0) : Rewind(build, 0.0);
+        var rebindFirst = H(H(localFirst + H(predicate + reboundBuild))
             + (probeUnbound ? Rebind(probe, rows) : Rewind(probe, rows)));
-        var rebindLast = H(H((buildUnbound ? Rebind(build, 0.0) : Rewind(build, 0.0)) + localLast)
+        var rebindLast = H(H(H(predicate + reboundBuild) + localLast)
             + (probeUnbound ? Rebind(probe, 0.0) : Rewind(probe, 0.0)));
 
-        var predicate = input.PredicateCost;
         return OptCostLines.FromTotals(
-            H(predicate + initialFirst),
-            H(predicate + initialLast),
-            H(predicate + rewindFirst),
-            H(predicate + rewindLast),
-            H(predicate + rebindFirst),
-            H(predicate + rebindLast),
+            initialFirst,
+            initialLast,
+            rewindFirst,
+            rewindLast,
+            rebindFirst,
+            rebindLast,
             Math.Max(1.0, input.OutputCard),
             input.LocalLast);
     }

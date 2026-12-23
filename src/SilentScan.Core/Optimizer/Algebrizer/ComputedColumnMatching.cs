@@ -15,24 +15,32 @@ internal static class ComputedColumnMatching
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
 
+        var root = IsNullFunctionFold.Apply(bound.Root, bound.ColRefs);
         var definitions = new Dictionary<ScalarOp, Definition>();
-        foreach (var get in Gets(bound.Root))
+        var folded = new List<KeyValuePair<ScalarOp, Definition>>();
+        foreach (var get in Gets(root))
         {
-            CollectDefinitions(get, bound.ColRefs, definitions);
+            CollectDefinitions(get, bound.ColRefs, definitions, folded);
+        }
+
+        foreach (var (expression, definition) in folded)
+        {
+            definitions.TryAdd(expression, definition);
         }
 
         if (definitions.Count == 0)
         {
-            return bound.Root;
+            return root;
         }
 
         var fate = PredicateLiteralParameterization.Decide(statement, catalog, moduleName);
         var forced = moduleName is null && catalog.IsParameterizationForced;
         var hinted = statement is not SelectStatement { OptimizerHints.Count: 0 };
-        return new Rewriter(definitions, fate, forced, forced && !hinted, bound.ColRefs).Visit(bound.Root);
+        var having = forced && statement is SelectStatement { QueryExpression: QuerySpecification { HavingClause: not null } };
+        return new Rewriter(definitions, fate, forced, forced && !hinted, having, bound.ColRefs).Visit(root);
     }
 
-    private readonly record struct Definition(ColRefId Column, bool HasLiteral, bool KeptUnderForced, bool ParameterizedUnderForced);
+    private readonly record struct Definition(ColRefId Column, bool HasLiteral, bool KeptUnderForced, bool ReadsJsonValue, bool FoldedForm);
 
     private static IEnumerable<RelGet> Gets(RelOp op) => op switch
     {
@@ -49,12 +57,19 @@ internal static class ComputedColumnMatching
         _ => [],
     };
 
-    private static void CollectDefinitions(RelGet get, ColRefTable colRefs, Dictionary<ScalarOp, Definition> definitions)
+    private static void CollectDefinitions(
+        RelGet get,
+        ColRefTable colRefs,
+        Dictionary<ScalarOp, Definition> definitions,
+        List<KeyValuePair<ScalarOp, Definition>> foldedDefinitions)
     {
         var bindings = get.ColumnBindings.ToDictionary(
             static binding => binding.ColumnName,
             static binding => binding.ColRef,
             StringComparer.OrdinalIgnoreCase);
+        var notNull = ColRefSet.From(get.Table.Columns
+            .Where(column => !column.IsNullable && bindings.ContainsKey(column.Name))
+            .Select(column => bindings[column.Name]));
         foreach (var column in get.Table.Columns.Where(column => column.IsComputed && HasStatistics(get.Table, column.Name)))
         {
             if (!bindings.TryGetValue(column.Name, out var id)
@@ -66,27 +81,35 @@ internal static class ComputedColumnMatching
                 continue;
             }
 
-            definitions.TryAdd(
-                Canonical(expression),
-                new Definition(
-                    id,
-                    Nodes(expression).OfType<ScaConst>().Any(),
-                    LiteralsSitInArithmetic(expression),
-                    IsParameterizedWhenForced(expression)));
+            var definition = new Definition(
+                id,
+                HasLiteral(expression),
+                LiteralsSitInArithmetic(expression),
+                Nodes(expression).Any(static node => node is ScaIntrinsic intrinsic && Named(intrinsic, "JSON_VALUE")),
+                FoldedForm: false);
+            definitions.TryAdd(Canonical(expression), definition);
+            var folded = IsNullFunctionFold.Fold(expression, () => notNull);
+            if (!folded.Equals(expression) && folded is not ScaColRef && !folded.UsedColRefs().IsEmpty)
+            {
+                foldedDefinitions.Add(new(Canonical(folded), definition with { FoldedForm = true }));
+            }
         }
     }
 
-    private static bool IsParameterizedWhenForced(ScalarOp node) => node switch
+    private static bool HasLiteral(ScalarOp node) => node switch
     {
-        ScaCase => true,
-        ScaIntrinsic intrinsic => Named(intrinsic, "IIF"),
-        ScaArithmetic arithmetic => arithmetic.Operator == "BitwiseAnd",
-        _ => false,
+        ScaConst constant => DatePartOfKeyword(constant) is null,
+        ScaArithmetic { IsUnary: true, Operator: "Subtract" } negation => HasLiteral(negation.Right),
+        _ => Operands(node).Any(HasLiteral),
     };
+
+    private static int? DatePartOfKeyword(ScaConst constant) =>
+        constant is { Type: null, IsNull: false, Value: string keyword } ? DatePartKeywords.ValueOf(keyword) : null;
 
     private static bool LiteralsSitInArithmetic(ScalarOp node) => node switch
     {
-        ScaConst => false,
+        ScaConst constant => constant.IsNull || DatePartOfKeyword(constant) is not null,
+        ScaIntrinsic intrinsic when Named(intrinsic, "GETCHECKSUM") || Named(intrinsic, "JSON_VALUE") => true,
         ScaArithmetic { Operator: "Add" or "Subtract" or "Multiply" or "Divide" or "Modulo" } arithmetic =>
             (IsConstantOnly(arithmetic.Left) || LiteralsSitInArithmetic(arithmetic.Left))
             && (IsConstantOnly(arithmetic.Right) || LiteralsSitInArithmetic(arithmetic.Right)),
@@ -122,7 +145,7 @@ internal static class ComputedColumnMatching
         }
     }
 
-    private static IEnumerable<ScalarOp> Operands(ScalarOp node) => node switch
+    internal static IEnumerable<ScalarOp> Operands(ScalarOp node) => node switch
     {
         ScaConvert c => [c.Child],
         ScaComp c => [c.Left, c.Right],
@@ -138,7 +161,7 @@ internal static class ComputedColumnMatching
         _ => [],
     };
 
-    private static ScalarOp MapOperands(ScalarOp node, Func<ScalarOp, ScalarOp> map) => node switch
+    internal static ScalarOp MapOperands(ScalarOp node, Func<ScalarOp, ScalarOp> map) => node switch
     {
         ScaConvert c => c with { Child = map(c.Child) },
         ScaComp c => c with { Left = map(c.Left), Right = map(c.Right) },
@@ -169,18 +192,33 @@ internal static class ComputedColumnMatching
         ScaIntrinsic { Arguments: [var text, ScaConst { Value: var start } first, var length] } part
             when Named(part, "SUBSTRING") && Convert.ToString(start, System.Globalization.CultureInfo.InvariantCulture) == "1" =>
             new ScaIntrinsic("SUBSTRING", EquatableList.Of(text, first with { Value = 1L }, length)),
+        ScaConst constant when DatePartOfKeyword(constant) is { } part => constant with { Value = part },
+        ScaIntrinsic { Arguments: [var date] } shorthand when ShorthandDatePart(shorthand) is { } part =>
+            new ScaIntrinsic("DATEPART", EquatableList.Of<ScalarOp>(new ScaConst(part, null, false), date), RejectsNullArguments: false),
         ScaIntrinsic intrinsic => intrinsic with { FunctionName = intrinsic.FunctionName.ToUpperInvariant(), RejectsNullArguments = false },
         ScaCollate collate => collate with { CollationName = collate.CollationName.ToUpperInvariant() },
         var other => other,
     };
 
+    private static int? ShorthandDatePart(ScaIntrinsic intrinsic) =>
+        BuiltinRuleTable.Find(intrinsic.FunctionName, intrinsic.Arguments.Count) is { } entry
+            ? DatePartKeywords.DatePartOfShorthand(entry.Id)
+            : null;
+
     private static bool Named(ScaIntrinsic intrinsic, string name) =>
         intrinsic.FunctionName.Equals(name, StringComparison.OrdinalIgnoreCase);
 
-    private sealed class Rewriter(Dictionary<ScalarOp, Definition> definitions, PredicateLiteralFate fate, bool forced, bool forcedUnhinted, ColRefTable colRefs)
+    private sealed class Rewriter(
+        Dictionary<ScalarOp, Definition> definitions,
+        PredicateLiteralFate fate,
+        bool forced,
+        bool forcedUnhinted,
+        bool havingKeepsLiterals,
+        ColRefTable colRefs)
     {
         public RelOp Visit(RelOp op) => op switch
         {
+            RelSelect { Child: RelGroupBy } select when havingKeepsLiterals => select with { Child = Visit(select.Child), Predicate = Listed(select.Predicate) },
             RelSelect select => select with { Child = Visit(select.Child), Predicate = Predicate(select.Predicate) },
             RelProject project => project with
             {
@@ -206,19 +244,25 @@ internal static class ComputedColumnMatching
         {
             if (definitions.TryGetValue(Canonical(node), out var definition))
             {
-                if (!definition.HasLiteral || fate == PredicateLiteralFate.Kept || (forced && definition.KeptUnderForced))
+                if (definition.FoldedForm)
+                {
+                    colRefs.SearchDeclined = true;
+                }
+                else if (!definition.HasLiteral || fate == PredicateLiteralFate.Kept || (forced && definition.KeptUnderForced))
                 {
                     return new ScaColRef(definition.Column);
                 }
 
-                colRefs.SearchDeclined |= fate == PredicateLiteralFate.Unknown && !(forcedUnhinted && definition.ParameterizedUnderForced);
+                colRefs.SearchDeclined |= fate == PredicateLiteralFate.Unknown && (!forcedUnhinted || definition.ReadsJsonValue);
             }
 
-            return MapOperands(node, Predicate);
+            return forced && node is ScaLike like
+                ? like with { Column = Predicate(like.Column), Pattern = Listed(like.Pattern) }
+                : MapOperands(node, Predicate);
         }
 
         private ScalarOp Listed(ScalarOp node) =>
-            definitions.TryGetValue(Canonical(node), out var definition)
+            definitions.TryGetValue(Canonical(node), out var definition) && !definition.FoldedForm
                 ? new ScaColRef(definition.Column)
                 : MapOperands(node, Listed);
     }

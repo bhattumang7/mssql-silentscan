@@ -89,6 +89,8 @@ public sealed class EngineMemo
 
     public bool ExpandNAryJoins { get; init; } = true;
 
+    internal WorktableRowLimit RowLimit { get; set; } = new(robustPlan: false);
+
     public ColRefTable ColRefs { get; }
 
     public DatabaseCatalog? Catalog { get; }
@@ -685,7 +687,7 @@ public sealed class EngineMemo
                     gb.HasGroupingSets,
                     gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty);
                 (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
-                    child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets);
+                    child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets, IsGroupingKeyed(child, gb), gb.IsUnionDistinct);
                 singleTable = null;
                 avgBytes = GroupByRowBytes(gb) ?? avgBytes;
                 break;
@@ -707,7 +709,7 @@ public sealed class EngineMemo
                     ColRefSet.From(proj.OutputCols),
                     proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList());
                 estRows = child.EstimatedRows;
-                outStats = child.Stats;
+                outStats = ProjectedStats(child.Stats, proj);
                 avgBytes = Math.Max(11, proj.OutputCols.Count * 8);
                 break;
 
@@ -809,11 +811,16 @@ public sealed class EngineMemo
             ColRefSet.From(proj.OutputCols),
             proj.Assignments.Select(a => (a.OutputCol, a.Expression)).ToList());
         var avgBytes = Math.Max(11, proj.OutputCols.Count * 8);
-        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, avgBytes, child.SingleTable, props, child.Stats);
+        var group = CreateGroup(child.TableCount, child.BaseRows, child.EstimatedRows, avgBytes, child.SingleTable, props, ProjectedStats(child.Stats, proj));
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
     }
+
+    private static EngineStatsState ProjectedStats(EngineStatsState input, RelProject project) =>
+        input.WithConstantColumns(ColRefSet.From(project.Assignments
+            .Where(static a => a.Expression is ScaConst { IsNull: true })
+            .Select(static a => a.OutputCol)));
 
     public int InsertPlannedAccess(Rules.RelPlannedAccess access, int sourceGroupId)
     {
@@ -978,11 +985,6 @@ public sealed class EngineMemo
 
     private int InsertJoin(RelJoin join, CardinalityModelOptions ceOptions)
     {
-        if (ExpandNAryJoins && NAryJoinExpansion.TryExpand(this, join, ceOptions, out var expandedGroupId))
-        {
-            return expandedGroupId;
-        }
-
         if (JoinClusterSort.TrySort(this, join, ceOptions, out var sortedGroupId))
         {
             return sortedGroupId;
@@ -1011,13 +1013,16 @@ public sealed class EngineMemo
             gb.AggInputCols is not null ? ColRefSet.From(gb.AggInputCols) : ColRefSet.Empty);
 
         var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
-            child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets);
+            child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets, IsGroupingKeyed(child, gb), gb.IsUnionDistinct);
 
         var group = CreateGroup(child.TableCount, child.BaseRows, estRows, GroupByRowBytes(gb) ?? child.AverageRowBytes, null, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
     }
+
+    private static bool IsGroupingKeyed(EngineGroup child, RelGroupBy gb) =>
+        gb.GroupByCols.Count > 0 && child.Properties.HasUniqueKey(ColRefSet.From(gb.GroupByCols));
 
     private int InsertSort(RelSort sort, CardinalityModelOptions ceOptions)
     {

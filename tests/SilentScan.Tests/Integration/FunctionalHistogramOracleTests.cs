@@ -44,6 +44,17 @@ public sealed class FunctionalHistogramDatabase : IAsyncLifetime
             CREATE STATISTICS S_A ON dbo.FH (A) WITH FULLSCAN;
             CREATE STATISTICS S_M ON dbo.FH (M) WITH FULLSCAN;
             CREATE STATISTICS S_D ON dbo.FH (D) WITH FULLSCAN;
+            GO
+            CREATE TABLE dbo.FC (Id int IDENTITY NOT NULL PRIMARY KEY, n int NOT NULL, d date NOT NULL);
+            GO
+            WITH x AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS r FROM sys.all_columns a CROSS JOIN sys.all_columns b)
+            INSERT dbo.FC (n, d)
+            SELECT CASE WHEN r <= 100 THEN 5 WHEN r <= 300 THEN 10 ELSE 20 END,
+                   CASE WHEN r <= 100 THEN '20200101' WHEN r <= 300 THEN '20200301' ELSE '20210101' END
+            FROM x;
+            GO
+            CREATE STATISTICS S_N ON dbo.FC (n) WITH FULLSCAN;
+            CREATE STATISTICS S_D ON dbo.FC (d) WITH FULLSCAN;
             """,
             _databaseName);
         _catalog = await new LiveCatalogReader(ConnectionString).ReadAsync();
@@ -69,14 +80,14 @@ public sealed class FunctionalHistogramOracleTests(FunctionalHistogramDatabase d
         { 170, "A * 3 = 15", true },
         { 170, "A * 3 < 151", true },
         { 170, "A * -2 = -10", true },
-        { 170, "A * -2 > -101", false },
+        { 170, "A * -2 > -101", true },
         { 170, "A * 0 = 0", true },
         { 170, "A * 0 = 5", true },
-        { 170, "A / 10 = 0", false },
-        { 170, "A / 10 = 5", false },
-        { 170, "A / 10 < 5", false },
-        { 170, "A / 10 BETWEEN 1 AND 20", false },
-        { 170, "A / -10 = -5", false },
+        { 170, "A / 10 = 0", true },
+        { 170, "A / 10 = 5", true },
+        { 170, "A / 10 < 5", true },
+        { 170, "A / 10 BETWEEN 1 AND 20", true },
+        { 170, "A / -10 = -5", true },
         { 170, "100 - A = 95", true },
         { 170, "100 - A < 50", true },
         { 170, "100 - A BETWEEN 0 AND 99", true },
@@ -84,7 +95,7 @@ public sealed class FunctionalHistogramOracleTests(FunctionalHistogramDatabase d
         { 170, "A % 10 = 5", true },
         { 170, "A % 10 < 5", true },
         { 170, "(A + 1) * 2 = 12", true },
-        { 170, "-(A / 10) = -5", false },
+        { 170, "-(A / 10) = -5", true },
         { 170, "M + 0 = 5.25", true },
         { 170, "M + 1 < 10", true },
         { 170, "M * 2 = 10.50", true },
@@ -104,24 +115,24 @@ public sealed class FunctionalHistogramOracleTests(FunctionalHistogramDatabase d
         { 110, "-A < -50", true },
         { 110, "-A BETWEEN -500 AND -5", true },
         { 110, "A * 3 = 15", true },
-        { 110, "A * 3 < 151", false },
+        { 110, "A * 3 < 151", true },
         { 110, "A * -2 = -10", true },
-        { 110, "A * -2 > -101", false },
+        { 110, "A * -2 > -101", true },
         { 110, "A * 0 = 0", true },
         { 110, "A * 0 = 5", true },
-        { 110, "A / 10 = 0", false },
-        { 110, "A / 10 = 5", false },
-        { 110, "A / 10 < 5", false },
-        { 110, "A / 10 BETWEEN 1 AND 20", false },
-        { 110, "A / -10 = -5", false },
+        { 110, "A / 10 = 0", true },
+        { 110, "A / 10 = 5", true },
+        { 110, "A / 10 < 5", true },
+        { 110, "A / 10 BETWEEN 1 AND 20", true },
+        { 110, "A / -10 = -5", true },
         { 110, "100 - A = 95", true },
         { 110, "100 - A < 50", true },
-        { 110, "100 - A BETWEEN 0 AND 99", false },
-        { 110, "100 / A = 20", false },
+        { 110, "100 - A BETWEEN 0 AND 99", true },
+        { 110, "100 / A = 20", true },
         { 110, "A % 10 = 5", true },
         { 110, "A % 10 < 5", true },
         { 110, "(A + 1) * 2 = 12", true },
-        { 110, "-(A / 10) = -5", false },
+        { 110, "-(A / 10) = -5", true },
         { 110, "M + 0 = 5.25", true },
         { 110, "M + 1 < 10", false },
         { 110, "M * 2 = 10.50", true },
@@ -135,11 +146,37 @@ public sealed class FunctionalHistogramOracleTests(FunctionalHistogramDatabase d
         { 110, "DATEADD(month, 1, D) BETWEEN '2020-02-01' AND '2020-03-01'", true },
     };
 
+    public static TheoryData<string> ExclusionAndCombinationPredicates => new()
+    {
+        "YEAR(d) <> 2020",
+        "YEAR(d) <> 2021",
+        "YEAR(d) NOT IN (2020, 2021)",
+        "DATEDIFF(year, d, '20210101') <> 1",
+        "n * 2 <> 20",
+        "ROUND(n, -1) <> 10",
+        "n * 2 NOT IN (10, 40)",
+        "n * 2 = 10 OR n * 2 = 40",
+        "n * 2 > 10 AND n * 2 < 40",
+        "n * 2 >= 20 AND n < 20",
+        "n / 10 = 1",
+        "n / 10 <> 1",
+        "n / 10 NOT IN (0, 2)",
+        "n = 10 AND n * 2 > 100",
+        "n * 2 = 10 OR n * 2 = 40 OR d = '20210101'",
+    };
+
+    [Theory]
+    [MemberData(nameof(ExclusionAndCombinationPredicates))]
+    public Task TheEstimateOfCombinedComparisonsOnFunctionsFollowsTheServer(string predicate) =>
+        CompareAsync(170, predicate, $"SELECT Id FROM dbo.FC WHERE {predicate} OPTION (MAXDOP 1, RECOMPILE)", true);
+
     [Theory]
     [MemberData(nameof(Predicates))]
-    public async Task TheEstimateOfAComparisonOnAnExpressionFollowsTheServer(int level, string predicate, bool ported)
+    public Task TheEstimateOfAComparisonOnAnExpressionFollowsTheServer(int level, string predicate, bool ported) =>
+        CompareAsync(level, predicate, $"SELECT Id, Pad FROM dbo.FH WHERE {predicate} OPTION (MAXDOP 1, RECOMPILE)", ported);
+
+    private async Task CompareAsync(int level, string predicate, string query, bool ported)
     {
-        var query = $"SELECT Id, Pad FROM dbo.FH WHERE {predicate} OPTION (MAXDOP 1, RECOMPILE)";
         var server = await ServerRowsAsync(level, query);
         var options = level >= 120 ? CardinalityModelOptions.New(level) : CardinalityModelOptions.Legacy(level);
         var parsed = SqlScriptParser.ParseText("q.sql", query + ";");

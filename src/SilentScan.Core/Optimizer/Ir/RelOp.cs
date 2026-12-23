@@ -68,7 +68,8 @@ public sealed record RelGroupBy(
     bool AllAggregatesInvariantToDuplicates = false,
     EquatableList<EquatableList<ColRefId>>? GroupingSets = null,
     bool HasMinMaxOverStringOrBinary = false,
-    EquatableList<GroupByAggregate>? Aggregates = null) : RelOp;
+    EquatableList<GroupByAggregate>? Aggregates = null,
+    bool IsUnionDistinct = false) : RelOp;
 
 public sealed record RelSort(RelOp Child, EquatableList<ColRefSortKey> OrderBy) : RelOp;
 
@@ -81,7 +82,9 @@ public sealed record RelSequenceProject(
     bool HasFramingClause = false,
     bool IsRowNumber = false,
     EquatableList<ColRefId>? AggInputCols = null,
-    bool RequiresRowMode = false) : RelOp;
+    bool RequiresRowMode = false,
+    bool IsRangeFrame = false,
+    bool IsWholePartitionFrame = false) : RelOp;
 
 public sealed record RelTop(
     RelOp Child,

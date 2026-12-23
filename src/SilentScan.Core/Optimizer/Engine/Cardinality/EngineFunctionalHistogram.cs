@@ -6,7 +6,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
-internal static class EngineFunctionalHistogram
+internal static partial class EngineFunctionalHistogram
 {
     private readonly record struct Monotone(ColRefId Column, bool Increasing, bool Injective, bool Discrete);
 
@@ -29,15 +29,22 @@ internal static class EngineFunctionalHistogram
                 && TryFilterSelectivity(BoundedHistogram(0, modulus), bounds, moduloType, options, out selectivity);
         }
 
+        if (options.Estimator == CardinalityEstimator.Legacy
+            && expression is ScaIntrinsic intrinsic
+            && TryLegacyFunctionSelectivity(stats, intrinsic, bounds, colRefs, options, out selectivity))
+        {
+            return true;
+        }
+
         if (expression is not (ScaArithmetic or ScaIntrinsic)
-            || (options.Estimator == CardinalityEstimator.Legacy && (MultipliesByZero(expression) || !LegacyMaps(expression)))
+            || (options.Estimator == CardinalityEstimator.Legacy
+                && (MultipliesByZero(expression) || !LegacyMaps(expression) || DividesIntegers(expression, colRefs)))
             || DescribeMonotone(expression, colRefs) is not { } shape
             || !stats.ColumnStats.TryGetValue(shape.Column, out var info)
             || info.LeadingStats is not { } statistics
             || colRefs.All[shape.Column.Value].Type is not { } columnType
             || ScalarTypeBinder.InferType(expression, colRefs) is not { } resultType
             || (expression is ScaArithmetic && !IsSupportedArithmeticResult(resultType))
-            || (!shape.Increasing && IsInteger(resultType) && StretchesKeys(expression) && bounds.Any(static bound => bound.Operator != ComparisonOperator.Equal))
             || (IsText(columnType) && ModelledSortId(columnType) is null))
         {
             return false;
@@ -52,8 +59,69 @@ internal static class EngineFunctionalHistogram
         var applied = excluding ? [(ComparisonOperator.Equal, bounds[0].Value)] : bounds;
         try
         {
-            if (WalkHistogram.Build(statistics, columnType) is not { } source
-                || Build(source, new Argument(expression, columnType, shape), resultType, colRefs) is not { } mapped
+            if (WalkHistogram.Build(statistics, columnType) is not { } source)
+            {
+                return false;
+            }
+
+            var argument = new Argument(expression, columnType, shape);
+            if (options.Estimator != CardinalityEstimator.New
+                || IsText(columnType)
+                || source.Kind != WalkKeyKind.Numeric
+                || !TrySourceSelectivity(stats, new ColumnHistogram(source, columnType, statistics), new ComparisonLeaf(expression, bounds), colRefs, options, out selectivity))
+            {
+                if ((!shape.Increasing && IsInteger(resultType) && StretchesKeys(expression) && bounds.Any(static bound => bound.Operator != ComparisonOperator.Equal))
+                    || Build(source, argument, resultType, colRefs) is not { } mapped
+                    || !TryFilterSelectivity(mapped, applied, resultType, options, out selectivity))
+                {
+                    return false;
+                }
+
+                if (excluding)
+                {
+                    selectivity = CardinalityConstants.ClampSelectivity(((mapped.TotalRows - mapped.NullRows) / mapped.TotalRows) - selectivity);
+                }
+            }
+
+            return true;
+        }
+        catch (UnmodeledEstimateException) when (expression is ScaIntrinsic)
+        {
+            selectivity = 0.0;
+            return false;
+        }
+    }
+
+    private static bool TryLegacyFunctionSelectivity(
+        EngineStatsState stats,
+        ScaIntrinsic function,
+        IReadOnlyList<(ComparisonOperator Operator, object? Value)> bounds,
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        if (LegacyFunctionHistogram.MappedColumn(function, colRefs) is not { } column
+            || !stats.ColumnStats.TryGetValue(column, out var info)
+            || info.LeadingStats is not { } statistics
+            || colRefs.All[column.Value].Type is not { } columnType
+            || ScalarTypeBinder.InferType(function, colRefs) is not { } resultType
+            || (IsText(columnType) && ModelledSortId(columnType) is null))
+        {
+            return false;
+        }
+
+        if (IsText(resultType) && IsText(columnType))
+        {
+            resultType = resultType with { Collation = columnType.Collation };
+        }
+
+        var excluding = bounds is [(ComparisonOperator.NotEqual, _)];
+        var applied = excluding ? [(ComparisonOperator.Equal, bounds[0].Value)] : bounds;
+        try
+        {
+            if (LegacyFunctionHistogram.Apply(statistics, function, resultType, stats.BaseRowCount, colRefs) is not { } transformed
+                || WalkHistogram.Build(transformed, resultType) is not { } mapped
                 || !TryFilterSelectivity(mapped, applied, resultType, options, out selectivity))
             {
                 return false;
@@ -66,12 +134,52 @@ internal static class EngineFunctionalHistogram
 
             return true;
         }
-        catch (UnmodeledEstimateException) when (expression is ScaIntrinsic)
+        catch (UnmodeledEstimateException)
         {
             selectivity = 0.0;
             return false;
         }
     }
+
+    public static ColRefId? LegacyDroppedHistogramColumn(ScalarOp expression, ColRefTable colRefs) =>
+        LegacyArithmeticHistogram(expression, colRefs) is { Dropped: true } found ? found.Column : null;
+
+    private static (ColRefId Column, bool Dropped)? LegacyArithmeticHistogram(ScalarOp expression, ColRefTable colRefs)
+    {
+        if (expression is ScaColRef column)
+        {
+            return (column.ColRef, false);
+        }
+
+        if (expression is not ScaArithmetic { Operator: "Add" or "Subtract" or "Multiply" or "Divide" } arithmetic)
+        {
+            return null;
+        }
+
+        var constantIsLeft = arithmetic.Left.UsedColRefs().IsEmpty;
+        var constantIsRight = arithmetic.Right.UsedColRefs().IsEmpty;
+        if (constantIsLeft == constantIsRight)
+        {
+            return null;
+        }
+
+        var (variable, constant) = constantIsRight ? (arithmetic.Left, arithmetic.Right) : (arithmetic.Right, arithmetic.Left);
+        if (LegacyArithmeticHistogram(variable, colRefs) is not { } inner)
+        {
+            return null;
+        }
+
+        var negates = arithmetic.IsUnary;
+        var refused = !negates
+            && (RefusesArithmeticConstant(constant, colRefs) || (constantIsLeft && arithmetic.Operator == "Divide"));
+        return (inner.Column, inner.Dropped || refused);
+    }
+
+    private static bool RefusesArithmeticConstant(ScalarOp constant, ColRefTable colRefs) =>
+        ScalarTypeBinder.InferType(constant, colRefs)?.Category is SqlTypeCategory.Binary or SqlTypeCategory.VarBinary
+            or SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar
+            or SqlTypeCategory.UniqueIdentifier or SqlTypeCategory.Timestamp or SqlTypeCategory.Image
+            or SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.SqlVariant;
 
     private static bool LegacyMaps(ScalarOp expression) => expression switch
     {
@@ -88,6 +196,12 @@ internal static class EngineFunctionalHistogram
         && ((arithmetic.Operator == "Multiply" && (IsZero(arithmetic.Left) || IsZero(arithmetic.Right)))
             || MultipliesByZero(arithmetic.Left)
             || MultipliesByZero(arithmetic.Right));
+
+    private static bool DividesIntegers(ScalarOp expression, ColRefTable colRefs) =>
+        expression is ScaArithmetic arithmetic
+        && ((arithmetic.Operator == "Divide" && ScalarTypeBinder.InferType(arithmetic, colRefs) is { } type && IsInteger(type))
+            || DividesIntegers(arithmetic.Left, colRefs)
+            || DividesIntegers(arithmetic.Right, colRefs));
 
     private static bool StretchesKeys(ScalarOp expression) =>
         expression is ScaArithmetic arithmetic
@@ -135,14 +249,8 @@ internal static class EngineFunctionalHistogram
         return new WalkHistogram(new WalkKey(low, 0), 1.0, 1.0, 1.0, [.. steps], 0.0, 0.0, 0.0, WalkKeyKind.Numeric, true);
     }
 
-    private static bool TryFilterSelectivity(
-        WalkHistogram mapped,
-        IReadOnlyList<(ComparisonOperator Operator, object? Value)> bounds,
-        SqlType resultType,
-        CardinalityModelOptions options,
-        out double selectivity)
+    private static List<IntervalElement>? Elements(IReadOnlyList<(ComparisonOperator Operator, object? Value)> bounds, SqlType resultType, bool converts = false)
     {
-        selectivity = 0.0;
         var elements = new List<IntervalElement>(bounds.Count);
         foreach (var (op, value) in bounds)
         {
@@ -153,17 +261,53 @@ internal static class EngineFunctionalHistogram
                 ComparisonOperator.LessThanOrEqual => EngineHistogramIntervalFilter.LessThanOrEqual,
                 ComparisonOperator.GreaterThan => EngineHistogramIntervalFilter.GreaterThan,
                 ComparisonOperator.GreaterThanOrEqual => EngineHistogramIntervalFilter.GreaterThanOrEqual,
+                ComparisonOperator.NotEqual when bounds.Count == 1 => EngineHistogramIntervalFilter.NotEqual,
                 _ => -1,
             };
-            if (code < 0 || ToKey(value, resultType) is not { } key)
+            var compared = value;
+            if (converts && code >= 0 && value is not null && Converted(value, code, resultType) is { } converted)
             {
-                return false;
+                (compared, code) = converted;
+            }
+
+            if (code < 0 || ToKey(compared, resultType) is not { } key)
+            {
+                return null;
             }
 
             elements.Add(new IntervalElement(key.Value, code));
         }
 
-        if (mapped.TotalRows <= 0.0
+        return elements;
+    }
+
+    private static WalkKey? Mapped(WalkKey key, Argument argument, SqlType resultType, ColRefTable colRefs)
+    {
+        if (IntrinsicEvaluator.Evaluate(argument.Expression, key.Value, colRefs) is not { } result
+            || ToKey(result, resultType) is not { } mapped)
+        {
+            return null;
+        }
+
+        var epsilon = 0;
+        if (argument.Shape.Injective)
+        {
+            epsilon = argument.Shape.Increasing ? key.Epsilon : -key.Epsilon;
+        }
+
+        return mapped with { Epsilon = epsilon };
+    }
+
+    private static bool TryFilterSelectivity(
+        WalkHistogram mapped,
+        IReadOnlyList<(ComparisonOperator Operator, object? Value)> bounds,
+        SqlType resultType,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        if (Elements(bounds, resultType) is not { } elements
+            || mapped.TotalRows <= 0.0
             || !EngineHistogramIntervalFilter.TryFilter(mapped, elements, false, options.IntervalTranslationLevel, out var filtered)
             || filtered is null)
         {
@@ -183,9 +327,20 @@ internal static class EngineFunctionalHistogram
 
         if (expression is ScaIntrinsic function)
         {
-            return IntrinsicStatsInfo.Monotone(function, colRefs) is { } shape && DescribeMonotone(shape.Variable, colRefs) is { } argument
-                ? new Monotone(argument.Column, argument.Increasing == shape.Increasing, argument.Injective && shape.Injective, shape.Discrete)
-                : null;
+            if (IntrinsicStatsInfo.Monotone(function, colRefs) is not { } shape || DescribeMonotone(shape.Variable, colRefs) is not { } argument)
+            {
+                return null;
+            }
+
+            var converted = function.FunctionName.Equals("POWER", StringComparison.OrdinalIgnoreCase)
+                && ScalarTypeBinder.InferType(function, colRefs) is { Category: not (SqlTypeCategory.Float or SqlTypeCategory.Real) } narrowed
+                    ? narrowed
+                    : null;
+            return new Monotone(
+                argument.Column,
+                argument.Increasing == shape.Increasing,
+                converted is null && argument.Injective && shape.Injective,
+                converted is null ? shape.Discrete : HasIntegralKeys(converted));
         }
 
         if (expression is not ScaArithmetic arithmetic)
@@ -212,7 +367,7 @@ internal static class EngineFunctionalHistogram
             "Add" => (true, true),
             "Subtract" => (variableIsLeft, true),
             "Multiply" => (constantSign >= 0, constantSign != 0),
-            "Divide" when variableIsLeft && constantSign != 0 && !integerResult => (constantSign > 0, true),
+            "Divide" when variableIsLeft && constantSign != 0 => (constantSign > 0, !integerResult),
             _ => null,
         };
 
@@ -381,22 +536,7 @@ internal static class EngineFunctionalHistogram
 
         public WalkHistogram Source { get; } = source;
 
-        public WalkKey? Apply(WalkKey key)
-        {
-            if (IntrinsicEvaluator.Evaluate(argument.Expression, key.Value, colRefs) is not { } result
-                || ToKey(result, _resultType) is not { } mapped)
-            {
-                return null;
-            }
-
-            var epsilon = 0;
-            if (argument.Shape.Injective)
-            {
-                epsilon = argument.Shape.Increasing ? key.Epsilon : -key.Epsilon;
-            }
-
-            return mapped with { Epsilon = epsilon };
-        }
+        public WalkKey? Apply(WalkKey key) => Mapped(key, argument, _resultType, colRefs);
 
         public WalkKey? Successor(WalkKey key) =>
             Neighbor(key, 1, HasIntegralKeys(argument.ColumnType));

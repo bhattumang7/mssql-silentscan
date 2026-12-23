@@ -73,6 +73,8 @@ public static class BuiltinPlanPreparation
 
     private const int LikeRangeArguments = 6;
 
+    private const string SerialCheckArena = "serial plan";
+
     public static void Prepare(
         BoundExpression expr,
         BuiltinRuleEntry entry,
@@ -114,6 +116,19 @@ public static class BuiltinPlanPreparation
             context.NotParallel = true;
             context.NotParallelReason = NonParallelizableIntrinsicFunctionReason;
         }
+    }
+
+    public static bool ForcesSerialPlan(string functionName, int argumentCount, int compatibilityLevel, SessionContextSwitches switches)
+    {
+        if (BuiltinRuleTable.FindAny(functionName, argumentCount) is not { } entry)
+        {
+            return false;
+        }
+
+        var context = new BuiltinOptimizerContext { CompatibilityLevel = compatibilityLevel };
+        var node = new BoundExpression(new BoundIntrinsic(SerialCheckArena, entry), new BoundExpression?[argumentCount]);
+        Prepare(node, entry, new BuiltinPlanQuery { KeepsParameterOrder = true, OptimizerContext = context }, switches, _ => { });
+        return context.NotParallel;
     }
 
     public static bool LikeHasRange(BoundExpression expr)

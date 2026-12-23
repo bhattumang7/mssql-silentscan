@@ -1,4 +1,3 @@
-using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
@@ -82,8 +81,16 @@ internal static partial class CardUtilSql12
 
     public static List<IntervalElement>? CombineBounds(IReadOnlyList<IReadOnlyList<IntervalElement>?> lists, bool isOr)
     {
+        var boundaries = lists
+            .Select(static list => list?.Select(static element => new EngineHistogramIntervalFilter.Boundary(new WalkKey(element.Value, 0), 0, 0.0, element.Code)).ToList())
+            .ToList();
+        return CombineBoundaries(boundaries, isOr)?.ConvertAll(static b => new IntervalElement(b.Value.Value, b.Kind));
+    }
+
+    public static List<EngineHistogramIntervalFilter.Boundary>? CombineBoundaries(IReadOnlyList<List<EngineHistogramIntervalFilter.Boundary>?> lists, bool isOr)
+    {
         var positions = new int[lists.Count];
-        var current = new object?[lists.Count];
+        var current = new EngineHistogramIntervalFilter.Boundary?[lists.Count];
         var active = 0;
         var covering = 0;
         for (var i = 0; i < lists.Count; i++)
@@ -108,8 +115,8 @@ internal static partial class CardUtilSql12
                 continue;
             }
 
-            current[i] = list[0].Value;
-            if ((list[0].Code & 1) != 0)
+            current[i] = list[0];
+            if ((list[0].Kind & 1) != 0)
             {
                 covering++;
             }
@@ -126,16 +133,16 @@ internal static partial class CardUtilSql12
         var exhausted = false;
         while (active > 0 && !exhausted)
         {
-            var minimum = current.Where(v => v is not null).Aggregate((a, b) => HistogramEvaluator.CompareKeys(b, a) < 0 ? b : a)!;
+            var minimum = current.OfType<EngineHistogramIntervalFilter.Boundary>().Aggregate(static (a, b) => ComparePositions(b, a) <= 0 ? b : a);
             var atMinimum = Enumerable.Range(0, lists.Count)
-                .Where(i => current[i] is { } value && HistogramEvaluator.CompareKeys(value, minimum) == 0)
+                .Where(i => current[i] is { } value && ComparePositions(value, minimum) == 0)
                 .ToList();
             var before = covering;
             var at = covering;
             foreach (var i in atMinimum)
             {
                 var list = lists[i]!;
-                var code = list[positions[i]].Code;
+                var code = list[positions[i]].Kind;
                 var below = code & 1;
                 var above = (code & 4) != 0 ? 1 : 0;
                 at += ((code >> 1) & 1) - below;
@@ -149,7 +156,7 @@ internal static partial class CardUtilSql12
                 }
                 else
                 {
-                    current[i] = list[positions[i]].Value;
+                    current[i] = list[positions[i]];
                 }
             }
 
@@ -171,16 +178,13 @@ internal static partial class CardUtilSql12
 
             if (kind is not (0 or 7))
             {
-                builder.Enqueue(new EngineHistogramIntervalFilter.Boundary(new WalkKey(minimum, 0), 0, 0.0, kind));
+                builder.Enqueue(new EngineHistogramIntervalFilter.Boundary(minimum.Value, minimum.Index, minimum.Fraction, kind));
             }
         }
 
-        var boundaries = builder.FinalizeBoundaries();
-        if (boundaries is null)
-        {
-            return isOr ? [] : null;
-        }
-
-        return boundaries.ConvertAll(b => new IntervalElement(b.Value.Value, b.Kind));
+        return builder.FinalizeBoundaries() ?? (isOr ? [] : null);
     }
+
+    private static int ComparePositions(EngineHistogramIntervalFilter.Boundary left, EngineHistogramIntervalFilter.Boundary right) =>
+        left.Index != right.Index ? left.Index.CompareTo(right.Index) : left.Value.CompareTo(right.Value);
 }

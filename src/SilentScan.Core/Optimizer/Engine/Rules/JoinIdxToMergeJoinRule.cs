@@ -37,12 +37,13 @@ public sealed class JoinIdxToMergeJoinRule : IEngineRule
             yield break;
         }
 
+        var predicateUnits = LoopJoinCostModel.ResidualPredicateUnits(join.Predicates.Count);
         var cost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(left.Node.Cost, left.Node.EstimatedRows, left.Node.AverageRowBytes),
             new JoinChildInput(right.Node.Cost, right.Node.EstimatedRows, right.Node.AverageRowBytes),
             join.Rows,
             ctx,
-            new MergeJoinOptions(KeyColumnCount: join.Predicates.Count));
+            new MergeJoinOptions(KeyColumnCount: join.Predicates.Count, PredicateUnits: predicateUnits));
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.MergeJoin,
             "Merge Join (Inner Join)",
@@ -54,6 +55,7 @@ public sealed class JoinIdxToMergeJoinRule : IEngineRule
             {
                 JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs),
                 IsIndexIntersection = true,
+                JoinPredicateUnits = predicateUnits,
             })
         {
             IsParallel = parallel,

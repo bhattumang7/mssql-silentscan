@@ -69,8 +69,24 @@ public sealed class MonotoneFunctionEstimateOracleTests(MonotoneFunctionEstimate
         "EXP(m) > 1000", "LOG(n + 1) > 3", "LOG10(f + 1) > 1", "POWER(n, 2) = 100", "DEGREES(f) > 1000", "RADIANS(f) > 1",
         "ATAN(f) > 1.5", "LEFT(s, 1) = 'a'", "SUBSTRING(s, 1, 1) = 'c'", "LEFT(s, 1) > 'e'", "LEFT(s, 2) = 'bd'",
         "YEAR(dtm) = 2020", "DATEADD(hour, 1, dtm) > '20200110'", "FLOOR(SQRT(n)) = 3",
-        "LEN(v) = 2", "LEN(v) <> 2", "LEN(v) > 2", "LEN(v) IN (1, 2)", "LEN(v) NOT IN (1, 2)", "LTRIM(v) = '5'",
+        "LEN(v) = 2", "LEN(v) <> 2", "LEN(v) > 2", "LEN(v) IN (1, 2)", "LEN(v) IN (1, 2, 3)", "LEN(v) NOT IN (1, 2)", "LTRIM(v) = '5'",
         "v = 5 AND k = 3", "YEAR(d) = 2020 OR YEAR(d) = 2021", "YEAR(d) IN (2020, 2021)", "YEAR(d) <> 2020",
+    ];
+
+    private static readonly string[] NewEstimatorPredicates =
+    [
+        "ROUND(n, -1) <= 30", "ROUND(n, -1) < 30", "ROUND(n, -1) >= 30", "ROUND(n, -1) > 30", "ROUND(n, -1) = 0",
+        "ROUND(n, -1) = 100", "ROUND(f, -1) = 30", "POWER(n, 2) = 81", "POWER(n, 2) > 100", "POWER(f, 2) = 81",
+        "FLOOR(SQRT(n)) = 0", "SIGN(n) = 0", "SQRT(n) = 5", "SQRT(n) <= 5", "LOG(n + 1) = LOG(31)",
+        "LOG10(n + 1) > 1", "LOG(f + 1) > 3", "n + 1 = 31", "n * 2 = 62", "n * 2 = 61",
+    ];
+
+    private static readonly string[] LegacyPredicates =
+    [
+        "n + 1 = 5", "n * 2 > 10", "100 - n = 5", "1000 / (n + 1) = 10", "n % 10 = 3",
+        "n / 10 = 3", "n * 2 = 61", "n * 2 > 11", "-n = -30", "n * -2 < -21", "(1000 / (n + 1)) + 1 = 11", "v + 'x' = '5x'",
+        "n * 0 = 0", "n + 0.5 = 30.5", "n * 2 > 61", "n * 2 >= 61", "n * 2 < 61",
+        "SUBSTRING(v, 0, 2) = '5'", "SUBSTRING(v, 2, 1) = '5'", "SUBSTRING(v, 0, 2) > '5'", "LEFT(v, 1) = '5'",
     ];
 
     public static TheoryData<string, bool> Cases()
@@ -79,6 +95,16 @@ public sealed class MonotoneFunctionEstimateOracleTests(MonotoneFunctionEstimate
         foreach (var predicate in Predicates)
         {
             cases.Add(predicate, false);
+            cases.Add(predicate, true);
+        }
+
+        foreach (var predicate in NewEstimatorPredicates)
+        {
+            cases.Add(predicate, false);
+        }
+
+        foreach (var predicate in LegacyPredicates)
+        {
             cases.Add(predicate, true);
         }
 

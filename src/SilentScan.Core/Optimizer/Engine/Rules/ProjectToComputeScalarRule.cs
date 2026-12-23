@@ -54,7 +54,7 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
             var passPlan = context.OptimizeChild(expr.ChildGroupIds[0], context.RequiredProperties);
             if (passPlan is not null)
             {
-                yield return EngineSubstitute.FromPhysical(passPlan);
+                yield return EngineSubstitute.FromPhysical(WithGroupRows(passPlan, expr.ChildGroupIds[0], context));
             }
 
             yield break;
@@ -109,6 +109,15 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
                 DeliveredOrder = deliveredOrder,
                 EqualityBound = eqBound,
             });
+    }
+
+    private static DeliveredPlan WithGroupRows(DeliveredPlan plan, int childGroupId, EngineRuleContext context)
+    {
+        var childRows = context.Memo.GetGroup(childGroupId).EstimatedRows;
+        var groupRows = context.Group.EstimatedRows;
+        return plan.Node.EstimatedRows == childRows && childRows != groupRows
+            ? plan with { Node = plan.Node with { EstimatedRows = groupRows } }
+            : plan;
     }
 
     private static EquatableList<ColRefSortKey> RemapRequiredOrder(

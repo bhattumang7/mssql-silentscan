@@ -6,7 +6,6 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
-using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Optimizer.Engine.Costing;
 
@@ -109,7 +108,7 @@ public static class EngineCostingPipeline
 
     private static bool ScalarContainsNonParallelIntrinsic(ScalarOp expr, DatabaseCatalog? catalog, int effectiveCompatLevel, bool hasTf11042) => expr switch
     {
-        ScaIntrinsic fn => IsNonParallelIntrinsic(fn.FunctionName, effectiveCompatLevel, hasTf11042)
+        ScaIntrinsic fn => BuiltinPlanPreparation.ForcesSerialPlan(fn.FunctionName, fn.Arguments.Count, effectiveCompatLevel, new SessionContextSwitches(false, hasTf11042, false))
             || fn.Arguments.Any(a => ScalarContainsNonParallelIntrinsic(a, catalog, effectiveCompatLevel, hasTf11042)),
         ScaComp cmp => ScalarContainsNonParallelIntrinsic(cmp.Left, catalog, effectiveCompatLevel, hasTf11042)
             || ScalarContainsNonParallelIntrinsic(cmp.Right, catalog, effectiveCompatLevel, hasTf11042),
@@ -134,12 +133,6 @@ public static class EngineCostingPipeline
             || (cs.Else is not null && ScalarContainsNonParallelIntrinsic(cs.Else, catalog, effectiveCompatLevel, hasTf11042)),
         _ => false,
     };
-
-    private static bool IsNonParallelIntrinsic(string functionName, int effectiveCompatLevel, bool hasTf11042) =>
-        ForcedSerialScanner.NonParallelizableIntrinsicFunctionNames.Contains(functionName)
-        || string.Equals(functionName, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase)
-        || (string.Equals(functionName, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase)
-            && (effectiveCompatLevel < 150 || hasTf11042));
 
     public static PhysicalPlanNode ApplyRowGoal(
         PhysicalPlanNode plan,

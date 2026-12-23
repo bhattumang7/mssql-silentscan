@@ -303,7 +303,7 @@ internal sealed partial class WalkHistogram
             IsDiscreteType(type!));
     }
 
-    private static bool IsDiscreteType(SqlType type) =>
+    internal static bool IsDiscreteType(SqlType type) =>
         type.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
             or SqlTypeCategory.Date or SqlTypeCategory.Bit
         || (type.Category == SqlTypeCategory.Decimal && (type.Scale ?? 0) == 0);

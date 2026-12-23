@@ -54,6 +54,8 @@ public sealed class ComparisonConstantConversionTests
     [InlineData("v = 5", false, 10000.0)]
     [InlineData("v = 5", true, 1000.0)]
     [InlineData("LEN(v) = 2", false, 10000.0)]
+    [InlineData("LEN(v) IN (1, 2)", false, 1496.2)]
+    [InlineData("LEN(v) IN (1, 2, 3)", false, 1743.4)]
     [InlineData("UPPER(v) = '5'", false, 1000.0)]
     [InlineData("LOWER(v) = '5'", false, 1000.0)]
     [InlineData("RTRIM(v) = '5'", false, 1000.0)]

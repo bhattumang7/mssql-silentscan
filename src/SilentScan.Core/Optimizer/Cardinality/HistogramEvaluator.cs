@@ -324,7 +324,7 @@ public static class HistogramEvaluator
         return 0.0;
     }
 
-    private static double EvaluateOutOfBounds(
+    internal static double EvaluateOutOfBounds(
         CatalogStatisticsInfo stat,
         double tableRows,
         double? rangeGuess,
@@ -455,7 +455,8 @@ public static class HistogramEvaluator
         object? high,
         bool highInclusive,
         double tableRows,
-        CardinalityModelOptions? options = null)
+        CardinalityModelOptions? options = null,
+        SilentScan.Core.TypeInference.SqlType? columnType = null)
     {
         ArgumentNullException.ThrowIfNull(stat);
         if (low is string || high is string)
@@ -501,7 +502,7 @@ public static class HistogramEvaluator
         object? prevKey = null;
         for (var i = 0; i < steps.Count; i++)
         {
-            matched += EvaluateStepContribution(steps[i], prevKey, low, lowInclusive, high, highInclusive);
+            matched += EvaluateStepContribution(steps[i], prevKey, low, lowInclusive, high, highInclusive, columnType);
             prevKey = steps[i].RangeHighKey;
         }
 
@@ -562,7 +563,8 @@ public static class HistogramEvaluator
         object? low,
         bool lowInclusive,
         object? high,
-        bool highInclusive)
+        bool highInclusive,
+        SilentScan.Core.TypeInference.SqlType? columnType)
     {
         var currKey = step.RangeHighKey!;
         var contribution = 0.0;
@@ -591,10 +593,10 @@ public static class HistogramEvaluator
                 }
             }
             else if (prevKey is not null
-                && TryGetExactInteger(prevKey, out var prevInt)
-                && TryGetExactInteger(currKey, out var currInt)
-                && (low is null || TryGetExactInteger(low, out _))
-                && (high is null || TryGetExactInteger(high, out _)))
+                && TryGetExactInteger(prevKey, columnType, out var prevInt)
+                && TryGetExactInteger(currKey, columnType, out var currInt)
+                && (low is null || TryGetExactInteger(low, columnType, out _))
+                && (high is null || TryGetExactInteger(high, columnType, out _)))
             {
                 var interiorCount = (currInt - prevInt) - 1;
                 if (interiorCount > 0)
@@ -608,10 +610,10 @@ public static class HistogramEvaluator
                         var openContrib = 0.0;
                         if (openTotalSlots > 0 && remainingPool > 0.0 && !sameInteriorPoint)
                         {
-                            var openLow = lowStrictInterior && TryGetExactInteger(low!, out var lowIntVal)
+                            var openLow = lowStrictInterior && TryGetExactInteger(low!, columnType, out var lowIntVal)
                                 ? lowIntVal + 1
                                 : prevInt + 1;
-                            var openHigh = highStrictInterior && TryGetExactInteger(high!, out var highIntVal)
+                            var openHigh = highStrictInterior && TryGetExactInteger(high!, columnType, out var highIntVal)
                                 ? highIntVal - 1
                                 : currInt - 1;
                             if (openLow <= openHigh)
@@ -625,7 +627,7 @@ public static class HistogramEvaluator
                     else
                     {
                         var effLow = prevInt + 1;
-                        if (low is not null && TryGetExactInteger(low, out var lowInt))
+                        if (low is not null && TryGetExactInteger(low, columnType, out var lowInt))
                         {
                             var minAllowed = lowInclusive ? lowInt : lowInt + 1;
                             if (minAllowed > effLow)
@@ -635,7 +637,7 @@ public static class HistogramEvaluator
                         }
 
                         var effHigh = currInt - 1;
-                        if (high is not null && TryGetExactInteger(high, out var highInt))
+                        if (high is not null && TryGetExactInteger(high, columnType, out var highInt))
                         {
                             var maxAllowed = highInclusive ? highInt : highInt - 1;
                             if (maxAllowed < effHigh)
@@ -681,10 +683,21 @@ public static class HistogramEvaluator
         return contribution;
     }
 
-    private static bool TryGetExactInteger(object value, out long result)
+    private static bool TryGetExactInteger(object value, SilentScan.Core.TypeInference.SqlType? columnType, out long result)
     {
+        var discrete = columnType is not null && Engine.Cardinality.WalkHistogram.IsDiscreteType(columnType);
+        var day = columnType is { Category: SilentScan.Core.TypeInference.SqlTypeCategory.Date };
         switch (value)
         {
+            case decimal number when discrete && number == decimal.Truncate(number) && number >= long.MinValue && number <= long.MaxValue:
+                result = (long)number;
+                return true;
+            case DateTime moment when day && moment.Ticks % TimeSpan.TicksPerDay == 0:
+                result = moment.Ticks / TimeSpan.TicksPerDay;
+                return true;
+            case Ir.TemporalConstant temporal when day && temporal.Ticks % TimeSpan.TicksPerDay == 0:
+                result = temporal.Ticks / TimeSpan.TicksPerDay;
+                return true;
             case long l:
                 result = l;
                 return true;

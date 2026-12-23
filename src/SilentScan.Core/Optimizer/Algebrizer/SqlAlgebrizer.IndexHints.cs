@@ -71,11 +71,34 @@ public static partial class SqlAlgebrizer
 
     private static void CheckSetOptions(AlgebrizerContext ctx, HintErrorSink sink)
     {
-        if (ctx.ModuleName is { } module
-            && ((ctx.Catalog.TryGetModuleUsesQuotedIdentifier(module, out var quoted) && !quoted)
-                || (ctx.Catalog.TryGetModuleUsesAnsiNulls(module, out var ansiNulls) && !ansiNulls)))
+        if (ModuleHasIncorrectSetOptions(ctx))
         {
             sink.Report(new EngineError(IncorrectSetOptionsError, 16, 1));
+        }
+    }
+
+    private static void CheckTargetHints(TSqlStatement statement, ColRefTable colRefs)
+    {
+        var (target, kind) = statement switch
+        {
+            UpdateStatement update => (update.UpdateSpecification.Target, HintTarget.UpdateOrDeleteTarget),
+            DeleteStatement delete => (delete.DeleteSpecification.Target, HintTarget.UpdateOrDeleteTarget),
+            InsertStatement insert => (insert.InsertSpecification.Target, HintTarget.OtherModificationTarget),
+            _ => (null, HintTarget.FromClause),
+        };
+        if (target is not NamedTableReference { TableHints.Count: > 0 } named)
+        {
+            return;
+        }
+
+        try
+        {
+            var context = new HintParseContext(kind, false, false, (uint)named.StartLine);
+            ParsedTableHints.Parse(named.TableHints, null, context, new BindErrors());
+        }
+        catch (EngineErrorException raised)
+        {
+            colRefs.HintError = raised.Number;
         }
     }
 

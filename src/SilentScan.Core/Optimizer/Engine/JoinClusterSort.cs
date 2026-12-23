@@ -63,12 +63,18 @@ internal static class JoinClusterSort
         try
         {
             groupId = Sort(memo, inputs, pool, ceOptions);
-            return true;
         }
         catch (UnmodeledEstimateException)
         {
             return false;
         }
+
+        if (memo.ExpandNAryJoins)
+        {
+            NAryJoinExpansion.AddAlternatives(memo, inputs.ConvertAll(input => (input.Op, input.GroupId)), joins, groupId, ceOptions);
+        }
+
+        return true;
     }
 
     private static int Sort(EngineMemo memo, List<Input> inputs, JoinPredicateAnalysis<ScalarOp> pool, CardinalityModelOptions ceOptions)

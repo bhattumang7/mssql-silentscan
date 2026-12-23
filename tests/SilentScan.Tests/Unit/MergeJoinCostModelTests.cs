@@ -299,4 +299,37 @@ public sealed class MergeJoinCostModelTests
 
         Close(combined.Local.Last.Cpu + 2.0 + (10005.0 / 1_000_000.0), combined.Lines.InitialAtGoal(0));
     }
+
+    [Fact]
+    public void Combine_Inner_AddsThePredicateToEveryCostLine()
+    {
+        var info = Input(1, false, 100, 100, 100, 100, 100);
+        var child = new MergeJoinChild(null, 1.0, false);
+        var combined = MergeJoinCostModel.Combine(new MergeJoinCombineInput
+        {
+            Local = info,
+            Left = child,
+            Right = child,
+            ScalarSubtreeCost = 3.0,
+        });
+
+        Close(combined.Local.Last.Cpu + 2.0 + 0.000003, combined.Lines.InitialAtGoal(0));
+        Close(combined.Local.First.Cpu + 2.0 + 0.000003, combined.Lines.InitialAtGoal(1));
+        Close(combined.Local.Last.Cpu + 2.0 + 0.000003, combined.Lines.RewindAtGoal(0));
+        Close(combined.Local.Last.Cpu + 2.0 + 0.000003, combined.Lines.RebindAtGoal(0));
+    }
+
+    [Fact]
+    public void CostMergeJoin_LeftAntiSemi_SubtreeIsLocalThenPredicateThenInputs()
+    {
+        var cost = OperatorCostModel.CostMergeJoin(
+            new JoinChildInput(OperatorCost.Zero with { SubtreeCost = 0.0045727408 }, 500, 11),
+            new JoinChildInput(OperatorCost.Zero with { SubtreeCost = 0.0035570001 }, 250, 11),
+            251,
+            CostModelContext.Serial(),
+            new MergeJoinOptions(Kind: JoinKind.LeftAntiSemi, PredicateUnits: 3.0));
+
+        Assert.Equal(0.0072001, cost.CpuCost, 7);
+        Assert.Equal(0.01533284, cost.SubtreeCost, 8);
+    }
 }

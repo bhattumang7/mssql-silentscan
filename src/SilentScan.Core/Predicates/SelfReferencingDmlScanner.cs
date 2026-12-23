@@ -53,7 +53,7 @@ public static class SelfReferencingDmlScanner
                     && !IsPinnedToOneRowByUniqueKeys(select.Select, cteNames)
                     ? FindMatchInFragment(select.Select, targetQualifiedName, cteNames)
                     : null;
-                Report(match, "INSERT", targetQualifiedName, node);
+                Report(match, "INSERT", targetQualifiedName, node, walker);
             }
         }
 
@@ -72,7 +72,7 @@ public static class SelfReferencingDmlScanner
                         ?? spec.SetClauses.OfType<AssignmentSetClause>()
                             .Select(sc => FindMatchInFragment(sc.NewValue, targetQualifiedName, cteNames))
                             .FirstOrDefault(m => m is not null);
-                Report(match, "UPDATE", targetQualifiedName, node);
+                Report(match, "UPDATE", targetQualifiedName, node, walker);
             }
         }
 
@@ -88,7 +88,7 @@ public static class SelfReferencingDmlScanner
                     ? null
                     : FindMatchInFromClauseExtras(spec.FromClause, spec.Target, targetQualifiedName, cteNames)
                         ?? FindMatchInFragment(spec.WhereClause, targetQualifiedName, cteNames);
-                Report(match, "DELETE", targetQualifiedName, node);
+                Report(match, "DELETE", targetQualifiedName, node, walker);
             }
         }
 
@@ -106,7 +106,7 @@ public static class SelfReferencingDmlScanner
                     ?? spec.ActionClauses
                         .Select(actionClause => FindMatchInFragment(actionClause, targetQualifiedName, cteNames))
                         .FirstOrDefault(m => m is not null);
-                Report(match, "MERGE", targetQualifiedName, node);
+                Report(match, "MERGE", targetQualifiedName, node, walker);
             }
         }
 
@@ -157,22 +157,22 @@ public static class SelfReferencingDmlScanner
         private HashSet<string> CteNamesOf(WithCtesAndXmlNamespaces? withClause) =>
             CteNameHelper.Names(withClause, catalog.IdentifierComparer);
 
-        private void Report(SelfReferencingDmlFinding? match, string statementKind, string targetQualifiedName, TSqlFragment locationNode)
+        private void Report(SelfReferencingDmlFinding? match, string statementKind, string targetQualifiedName, TSqlFragment locationNode, ModuleWalker walker)
         {
             if (match is { } finding && catalog.Find(targetQualifiedName)?.IsMemoryOptimized != true)
             {
-                Findings.Add(finding with { StatementKind = statementKind, TargetTableQualifiedName = targetQualifiedName, Line = locationNode.StartLine, Column = locationNode.StartColumn, PlanProtection = PlanProtectionOf(locationNode) });
+                Findings.Add(finding with { StatementKind = statementKind, TargetTableQualifiedName = targetQualifiedName, Line = locationNode.StartLine, Column = locationNode.StartColumn, PlanProtection = PlanProtectionOf(locationNode, walker.CurrentProcScope) });
             }
         }
 
-        private HalloweenOutcome? PlanProtectionOf(TSqlFragment statement)
+        private HalloweenOutcome? PlanProtectionOf(TSqlFragment statement, string? moduleName)
         {
             if (statement is not TSqlStatement sql || DmlTarget.From(sql, catalog) is not { UnsupportedShape: null })
             {
                 return null;
             }
 
-            var bound = SqlAlgebrizer.Bind(sql, catalog);
+            var bound = SqlAlgebrizer.Bind(sql, catalog, moduleName);
             var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, hints: bound.QueryHints);
             return CascadesEngine.OptimizeRelOp(
                 normalized,

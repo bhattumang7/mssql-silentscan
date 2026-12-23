@@ -10,6 +10,7 @@ internal static class EngineHistogramIntervalFilter
     public const int Equal = 2;
     public const int LessThanOrEqual = 3;
     public const int GreaterThan = 4;
+    public const int NotEqual = 5;
     public const int GreaterThanOrEqual = 6;
     private const int NoValues = 0;
     private const int AllValues = 7;
@@ -189,7 +190,12 @@ internal static class EngineHistogramIntervalFilter
             return true;
         }
 
-        var boundaries = Translate(hist, elements, compatibilityLevel);
+        return TryTruncate(hist, Translate(hist, elements, compatibilityLevel), nullIncluded, out result);
+    }
+
+    public static bool TryTruncate(WalkHistogram hist, List<Boundary>? boundaries, bool nullIncluded, out WalkHistogram? result)
+    {
+        result = null;
         if (boundaries is { Count: 0 })
         {
             result = nullIncluded ? hist : hist.WithoutNulls();
@@ -500,6 +506,11 @@ internal static class EngineHistogramIntervalFilter
             open = openAfter;
         }
 
+        return Close(hist, builder, open);
+    }
+
+    public static List<Boundary>? Close(WalkHistogram hist, IntervalBuilder builder, bool open)
+    {
         if (open)
         {
             var latest = builder.Latest ?? (builder.List.Count > 0 ? builder.List[^1] : null);
@@ -575,7 +586,7 @@ internal static class EngineHistogramIntervalFilter
         return true;
     }
 
-    private static double Interpolate(WalkKey value, WalkKey low, WalkKey high)
+    public static double Interpolate(WalkKey value, WalkKey low, WalkKey high)
     {
         if (value.CompareTo(low) < 0 || value.CompareTo(high) > 0)
         {

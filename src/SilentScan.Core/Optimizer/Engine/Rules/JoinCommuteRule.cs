@@ -17,17 +17,9 @@ public sealed class JoinCommuteRule : IEngineRule
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (!context.AllowJoinCommute || expr.Op is not RelJoin join || expr.ChildGroupIds.Count != 2)
-        {
-            return false;
-        }
-
-        if (join.IsApply || join.IsNullAware)
-        {
-            return false;
-        }
-
-        return join.Kind is JoinKind.Inner or JoinKind.FullOuter or JoinKind.LeftOuter or JoinKind.RightOuter;
+        return context.AllowJoinCommute
+            && expr.Op is RelJoin { IsApply: false, IsNullAware: false }
+            && expr.ChildGroupIds.Count == 2;
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -40,6 +32,10 @@ public sealed class JoinCommuteRule : IEngineRule
         {
             JoinKind.LeftOuter => JoinKind.RightOuter,
             JoinKind.RightOuter => JoinKind.LeftOuter,
+            JoinKind.LeftSemi => JoinKind.RightSemi,
+            JoinKind.RightSemi => JoinKind.LeftSemi,
+            JoinKind.LeftAntiSemi => JoinKind.RightAntiSemi,
+            JoinKind.RightAntiSemi => JoinKind.LeftAntiSemi,
             _ => join.Kind,
         };
 
@@ -54,7 +50,8 @@ public sealed class JoinCommuteRule : IEngineRule
             swappedPreds,
             join.ResidualPredicate,
             join.IsApply,
-            join.IsNullAware);
+            join.IsNullAware,
+            join.Hint);
 
         yield return EngineSubstitute.FromLogical(
             new EngineGroupExpr(swappedJoin, EquatableList.Of(rightId, leftId)));

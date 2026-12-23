@@ -55,8 +55,6 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
 
     private bool SplitsBaseIndex { get; init; }
 
-    private bool IsSelfReadingMerge { get; init; }
-
     private DmlMergeActions? OtherSourceMerge { get; init; }
 
     private bool IsDeletingMerge { get; init; }
@@ -111,11 +109,13 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
             return new HalloweenDecision(null, mergeReason);
         }
 
+        var splitsBaseIndex = ChangesBaseIndexKey(target, comparer);
         var writes = target.Writes.Select(static write => (write.ColumnId, (object)write.NewValue)).ToList();
-        HalloweenMergeInfo? mergeInfo = null;
+        var mergeInfo = merge is null
+            ? null
+            : new HalloweenMergeInfo([.. writes.Select(static write => write.ColumnId)], merge.InsertLocatorColumnIds, merge.HasInsert);
         if (merge is { HasInsert: true })
         {
-            mergeInfo = new HalloweenMergeInfo([.. writes.Select(static write => write.ColumnId)], merge.InsertLocatorColumnIds);
             writes.AddRange(merge.InsertedColumnIds.Select(static column => (column, (object)ConstraintDomain.Unconstrained)));
         }
 
@@ -129,8 +129,7 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
         return new HalloweenDecision(
             new HalloweenRequirement(required, target.Table.QualifiedName, comparer)
             {
-                SplitsBaseIndex = ChangesBaseIndexKey(target, comparer),
-                IsSelfReadingMerge = selfReadingMerge,
+                SplitsBaseIndex = splitsBaseIndex,
                 OtherSourceMerge = merge,
                 IsDeletingMerge = deletingMerge,
             },
@@ -152,8 +151,13 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
 
     private static bool ChangesBaseIndexKey(DmlTarget target, StringComparer comparer) =>
         target.Table.Indexes.FirstOrDefault(static index => index.IsClustered) is { IsUnique: true } clustered
-        && target.Writes.Any(write => !write.IsConstant
-            && clustered.KeyColumns.Any(key => comparer.Equals(key, target.Table.Columns[(int)write.ColumnId - 1].Name)));
+        && (MovesPartitionedRow(target, comparer)
+            || target.Writes.Any(write => !write.IsConstant
+                && clustered.KeyColumns.Any(key => comparer.Equals(key, target.Table.Columns[(int)write.ColumnId - 1].Name))));
+
+    private static bool MovesPartitionedRow(DmlTarget target, StringComparer comparer) =>
+        target.Table.PartitioningColumnName is { } partitioning
+        && target.Writes.Any(write => comparer.Equals(target.Table.Columns[(int)write.ColumnId - 1].Name, partitioning));
 
     public HalloweenRequirement? ForInput(PhysicalOperatorKind parent, bool returnsOneRow)
     {
@@ -270,12 +274,6 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
             return (null, "the columns a MERGE reads from its target are not in the plan tree, so the index it reads is not known");
         }
 
-        if (OtherSourceMerge is { HasInsert: true } && Required.Tables.Count > 0 && Required.Tables[0].MergeInfo is HalloweenMergeInfo { UpdatedColumnIds.Count: 0 }
-            && HasEagerSpool(plan))
-        {
-            return (null, "whether an insert only MERGE asks for protection of columns outside its join is not proven");
-        }
-
         if (IsDeletingMerge && HasEagerSpool(plan))
         {
             return (null, "where a MERGE that only deletes is turned into a DELETE is not identified, and the two ask for different protection on a rewound read");
@@ -289,11 +287,6 @@ public sealed record HalloweenRequirement(HalloweenProtection Required, string T
         if (HasEagerSpool(plan))
         {
             return (HalloweenOutcome.EagerSpool, null);
-        }
-
-        if (IsSelfReadingMerge)
-        {
-            return (null, "whether a MERGE without an eager spool is protected depends on the unported simple merge test");
         }
 
         if (Derive(plan) is not { } delivered)

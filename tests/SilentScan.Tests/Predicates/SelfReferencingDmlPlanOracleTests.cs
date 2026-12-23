@@ -29,6 +29,10 @@ public sealed class SelfReferencingDmlPlanOracleTests : OracleTestFixture
         CREATE UNIQUE INDEX UX_HpUni_UCode ON dbo.HpUni (UCode);
         CREATE TABLE dbo.HpKey (Id INT NOT NULL PRIMARY KEY CLUSTERED, Amount INT NOT NULL);
         CREATE TABLE dbo.HpTree (Id INT NOT NULL PRIMARY KEY CLUSTERED, Code INT NOT NULL UNIQUE, ParentCode INT NULL REFERENCES dbo.HpTree (Code), Amount INT NOT NULL);
+        CREATE TABLE dbo.HpComp (A INT NOT NULL, B INT NOT NULL, V INT NOT NULL, PRIMARY KEY CLUSTERED (A, B));
+        CREATE PARTITION FUNCTION HpPf (INT) AS RANGE RIGHT FOR VALUES (5000, 100000);
+        CREATE PARTITION SCHEME HpPs AS PARTITION HpPf ALL TO ([PRIMARY]);
+        CREATE TABLE dbo.HpPart (A INT NOT NULL, V INT NOT NULL, CONSTRAINT PK_HpPart PRIMARY KEY CLUSTERED (A)) ON HpPs (A);
         GO
         INSERT dbo.HpT (Id, ParentId, Code, Amount)
         SELECT TOP (20000) n, n / 2, n % 700, n % 1000 FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS n FROM sys.all_columns a CROSS JOIN sys.all_columns b) x ORDER BY n;
@@ -45,6 +49,10 @@ public sealed class SelfReferencingDmlPlanOracleTests : OracleTestFixture
         INSERT dbo.HpTree (Id, Code, ParentCode, Amount) SELECT Id, Id, NULL, Amount FROM dbo.HpT;
         UPDATE STATISTICS dbo.HpTree WITH FULLSCAN;
         CREATE STATISTICS S_HpHeap_A ON dbo.HpHeap (A) WITH FULLSCAN;
+        INSERT dbo.HpComp (A, B, V) SELECT Id / 10, Id % 10, Id % 7 FROM dbo.HpT;
+        UPDATE STATISTICS dbo.HpComp WITH FULLSCAN;
+        INSERT dbo.HpPart (A, V) SELECT Id, Amount FROM dbo.HpT;
+        UPDATE STATISTICS dbo.HpPart WITH FULLSCAN;
         """;
 
     [Theory]
@@ -95,6 +103,12 @@ public sealed class SelfReferencingDmlPlanOracleTests : OracleTestFixture
     [InlineData("UPDATE dbo.HpTree SET ParentCode = Code WHERE Id < 50;")]
     [InlineData("UPDATE dbo.HpTree SET Code = Code + 100000 WHERE Id > 19950;")]
     [InlineData("DELETE dbo.HpTree WHERE Id < 100;")]
+    [InlineData("MERGE dbo.HpKey AS t USING (SELECT Id + 100 AS Id, Amount FROM dbo.HpKey) AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET Amount = s.Amount;")]
+    [InlineData("MERGE dbo.HpKey AS t USING dbo.HpOther AS s ON t.Id = s.Id WHEN MATCHED AND s.Amount > 10 THEN UPDATE SET Amount = s.Amount;")]
+    [InlineData("UPDATE dbo.HpKey SET Id = Amount WHERE Amount = 100000;")]
+    [InlineData("UPDATE dbo.HpKey SET Id = HpKey.Id WHERE Id < 50;")]
+    [InlineData("UPDATE dbo.HpComp SET B = V WHERE V = 3;")]
+    [InlineData("UPDATE dbo.HpPart SET A = A + 100000 WHERE A < 50;")]
     public async Task EagerSpoolIsReportedExactlyWhenTheServerAddsOne(string statement)
     {
         var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();

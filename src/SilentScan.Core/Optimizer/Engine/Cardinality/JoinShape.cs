@@ -1,3 +1,4 @@
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
@@ -7,7 +8,15 @@ internal sealed record JoinShape(
     IReadOnlyList<IReadOnlySet<ColRefId>> Leaves,
     IReadOnlyList<(ColRefId Left, ColRefId Right)> Equalities)
 {
-    public static JoinShape? Of(EngineStatsState left, EngineStatsState right, RelJoin join)
+    public JoinCollection? Collection { get; init; }
+
+    public static JoinShape? Of(
+        EngineStatsState left,
+        EngineStatsState right,
+        RelJoin join,
+        double rows,
+        double leftUnmatched = 0.0,
+        double rightUnmatched = 0.0)
     {
         if (join.Kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi)
         {
@@ -24,18 +33,45 @@ internal sealed record JoinShape(
             [
                 .. left.JoinShape?.Equalities ?? [],
                 .. right.JoinShape?.Equalities ?? [],
-                .. join.Predicates.Where(static p => p.Operator == ComparisonOperator.Equal).Select(static p => (p.LeftCol, p.RightCol)),
-            ]);
+                .. join.Predicates
+                    .Where(p => p.Operator == ComparisonOperator.Equal
+                        && JoinCollectionDistinct.Interpolates(left, p.LeftCol)
+                        && JoinCollectionDistinct.Interpolates(right, p.RightCol))
+                    .Select(static p => (p.LeftCol, p.RightCol)),
+            ])
+        {
+            Collection = HasCollectionEdges(join)
+                ? new JoinCollection(left, right, CollectionEdges(join), rows)
+                {
+                    Kind = join.Kind,
+                    LeftUnmatched = leftUnmatched,
+                    RightUnmatched = rightUnmatched,
+                }
+                : null,
+        };
     }
 
-    public static int EquivalentLeafCount(EngineStatsState side, ColRefId column)
+    private static EquatableList<JoinColPredicate> CollectionEdges(RelJoin join) =>
+        join.Predicates.Any(static p => p.Operator == ComparisonOperator.Equal)
+        && join.Predicates.Any(static p => p.Operator != ComparisonOperator.Equal)
+            ? EquatableList<JoinColPredicate>.Empty
+            : join.Predicates;
+
+    private static bool HasCollectionEdges(RelJoin join) =>
+        join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter
+        && !join.IsApply
+        && join.ResidualPredicate is null
+        && join.Predicates.Count > 0
+        && join.Predicates.All(static p => !p.IsNullSafeEqual);
+
+    public static IReadOnlySet<ColRefId> EquivalentColumns(EngineStatsState side, ColRefId column)
     {
+        var equivalent = new HashSet<ColRefId> { column };
         if (side.JoinShape is not { } shape)
         {
-            return 1;
+            return equivalent;
         }
 
-        var equivalent = new HashSet<ColRefId> { column };
         bool grew;
         do
         {
@@ -52,9 +88,9 @@ internal sealed record JoinShape(
         }
         while (grew);
 
-        return Math.Max(1, shape.Leaves.Count(leaf => leaf.Overlaps(equivalent)));
+        return equivalent;
     }
 
-    private static IReadOnlyList<IReadOnlySet<ColRefId>> LeavesOf(EngineStatsState state) =>
+    public static IReadOnlyList<IReadOnlySet<ColRefId>> LeavesOf(EngineStatsState state) =>
         state.JoinShape?.Leaves ?? [state.ColumnStats.Keys.ToHashSet()];
 }

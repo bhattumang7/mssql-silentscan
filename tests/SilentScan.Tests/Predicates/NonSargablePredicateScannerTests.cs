@@ -119,6 +119,11 @@ public sealed partial class NonSargablePredicateScannerTests
     [InlineData("NULLIF(Quantity, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "NULLIF")]
     [InlineData("IIF(1 = 1, Label, 0) = '5'", SargabilityFindingKind.FunctionWrappedColumn, "IIF")]
     [InlineData("CAST(ISNULL(Backorder, 0) AS BIGINT) = 5", SargabilityFindingKind.CastOrConvertOnColumn, "CAST")]
+    [InlineData("ISNULL(Quantity, 0) = 5", null, null)]
+    [InlineData("ISNULL(NULL, Backorder) = 5", null, null)]
+    [InlineData("ISNULL(Backorder, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "ISNULL")]
+    [InlineData("ISNULL(Quantity + 1, 0) = 5", SargabilityFindingKind.FunctionWrappedColumn, "ISNULL")]
+    [InlineData("ISNULL(@p, Quantity) = 5", SargabilityFindingKind.FunctionWrappedColumn, "ISNULL")]
     public void WrapperThatTheEngineReducesToTheBareColumn_DoesNotFire(string predicate, SargabilityFindingKind? expectedKind, string? expectedDetail)
     {
         var sql = $"""
@@ -142,6 +147,25 @@ public sealed partial class NonSargablePredicateScannerTests
         var finding = Assert.Single(findings);
         Assert.Equal(expectedKind, finding.Kind);
         Assert.Equal(expectedDetail, finding.Detail);
+    }
+
+    [Theory]
+    [InlineData("LEFT JOIN dbo.Orders p ON p.OrderId = o.OrderId WHERE ISNULL(p.Quantity, 0) = 5", 1)]
+    [InlineData("LEFT JOIN dbo.Orders p ON p.OrderId = o.OrderId AND ISNULL(p.Quantity, 0) = 5", 0)]
+    [InlineData("LEFT JOIN dbo.Orders p ON p.OrderId = o.OrderId WHERE ISNULL(o.Quantity, 0) = 5", 0)]
+    public void IsNullOnAColumnAnOuterJoinSuppliesNullsForStillWrapsIt(string tail, int expected)
+    {
+        var sql = $"""
+            CREATE TABLE dbo.Orders (OrderId INT NOT NULL PRIMARY KEY, Quantity INT NOT NULL);
+            GO
+            CREATE INDEX IX_Orders_Quantity ON dbo.Orders(Quantity);
+            GO
+            CREATE PROCEDURE dbo.Find AS SELECT o.OrderId FROM dbo.Orders o {tail};
+            """;
+
+        var findings = ScanSqlWithCatalog(sql);
+
+        Assert.Equal(expected, findings.Count(finding => finding.Kind == SargabilityFindingKind.FunctionWrappedColumn));
     }
 
     [Theory]

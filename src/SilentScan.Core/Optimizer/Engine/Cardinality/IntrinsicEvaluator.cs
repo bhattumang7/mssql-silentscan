@@ -107,8 +107,10 @@ internal static class IntrinsicEvaluator
                 return Argument(0);
             case "LEFT" when arguments.Count == 2:
                 return Prefix(Argument(0), ToNumber(Argument(1)));
-            case "SUBSTRING" when arguments.Count == 3 && ToNumber(Argument(1)) == 1m:
-                return Prefix(Argument(0), ToNumber(Argument(2)));
+            case "SUBSTRING" when arguments.Count == 3 && ToNumber(Argument(1)) is <= 1m and { } start:
+                return ToNumber(Argument(2)) is >= 0m and { } length
+                    ? Prefix(Argument(0), Math.Max(0m, length + start - 1m))
+                    : null;
             case "YEAR" when arguments.Count == 1:
                 return Argument(0) is DateTime date ? (long)date.Year : null;
             case "DATEPART" when arguments.Count == 2 && PartOf(arguments[0]) == 0:

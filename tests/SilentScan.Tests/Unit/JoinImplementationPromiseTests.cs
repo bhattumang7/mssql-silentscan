@@ -28,12 +28,28 @@ public sealed class JoinImplementationPromiseTests
     }
 
     [Theory]
-    [InlineData(true, false, true, true)]
-    [InlineData(true, true, true, false)]
-    [InlineData(false, false, true, false)]
-    [InlineData(true, false, false, false)]
-    public void MirroredLoopsAreSkippedOnlyWhenTheOneRowSideIsInner(bool mirror, bool outerOne, bool innerOne, bool expected) =>
-        Assert.Equal(expected, JoinImplementationPromise.SkipsMirroredLoops(mirror, outerOne, innerOne));
+    [InlineData(true, 500L, 1, 500.0, 1L, 1, 1.0, true)]
+    [InlineData(true, 1L, 1, 1.0, 1L, 1, 1.0, false)]
+    [InlineData(false, 500L, 1, 500.0, 1L, 1, 1.0, false)]
+    [InlineData(true, 500L, 1, 500.0, 500L, 1, 500.0, false)]
+    [InlineData(true, 500L, 1, 10.0, 500L, 2, 500.0, true)]
+    [InlineData(true, 500L, 2, 500.0, 500L, 1, 10.0, false)]
+    [InlineData(true, 500L, 2, 500.0, 500L, 2, 10.0, true)]
+    [InlineData(true, 500L, 2, 10.0, 500L, 2, 500.0, false)]
+    public void MirroredLoopsAreSkippedByRowsAndTableCounts(
+        bool mirrored, long outerMax, int outerTables, double outerRows, long innerMax, int innerTables, double innerRows, bool expected) =>
+        Assert.Equal(expected, JoinImplementationPromise.SkipsMirroredLoops(
+            mirrored, new LoopsJoinSide(outerMax, outerTables, outerRows), new LoopsJoinSide(innerMax, innerTables, innerRows)));
+
+    [Theory]
+    [InlineData(true, 500.0, 499.0, 1, true)]
+    [InlineData(true, 500.0, 500.0, 1, false)]
+    [InlineData(true, 500.0, 200.0, 4, false)]
+    [InlineData(true, 900.0, 200.0, 4, true)]
+    [InlineData(false, 500.0, 10.0, 1, false)]
+    public void MirroredHashIsSkippedWhenTheBuildRowsExceedProbeRowsTimesDop(
+        bool mirrored, double buildRows, double probeRows, int degreeOfParallelism, bool expected) =>
+        Assert.Equal(expected, JoinImplementationPromise.SkipsMirroredHash(mirrored, buildRows, probeRows, degreeOfParallelism));
 
     [Fact]
     public void TraceFlagsDisableOneSideOfOuterJoins()
@@ -42,19 +58,8 @@ public sealed class JoinImplementationPromiseTests
         Assert.False(JoinImplementationPromise.IsDisabledBySide(JoinKind.LeftOuter, disableLeftJoins: false, disableRightJoins: true));
         Assert.True(JoinImplementationPromise.IsDisabledBySide(JoinKind.RightOuter, disableLeftJoins: false, disableRightJoins: true));
         Assert.False(JoinImplementationPromise.IsDisabledBySide(JoinKind.Inner, disableLeftJoins: true, disableRightJoins: true));
-    }
-
-    [Fact]
-    public void SortLeavesTheOriginalMergeOfAnOuterJoinBeforeTheCommutedOne()
-    {
-        List<(string Name, int Promise)> moves =
-        [
-            ("merge RL", 434), ("hash RL", 436),
-            ("loops LR", 431), ("merge LR", 434), ("hash LR", 436),
-        ];
-
-        JoinImplementationPromise.SortByPromise(moves, move => move.Promise);
-
-        Assert.Equal(["hash RL", "hash LR", "merge LR", "merge RL", "loops LR"], moves.Select(move => move.Name));
+        Assert.True(JoinImplementationPromise.IsDisabledBySide(JoinKind.RightSemi, disableLeftJoins: false, disableRightJoins: true));
+        Assert.True(JoinImplementationPromise.IsDisabledBySide(JoinKind.RightAntiSemi, disableLeftJoins: false, disableRightJoins: true));
+        Assert.False(JoinImplementationPromise.IsDisabledBySide(JoinKind.RightSemi, disableLeftJoins: true, disableRightJoins: false));
     }
 }

@@ -86,6 +86,13 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
         CREATE STATISTICS ST_OrdC ON dbo.OrdC (k) WITH FULLSCAN;
         CREATE STATISTICS ST_OrdD ON dbo.OrdD (k) WITH FULLSCAN;
         GO
+        CREATE TABLE dbo.SemiL (Id INT NOT NULL PRIMARY KEY, K INT NOT NULL);
+        CREATE TABLE dbo.SemiR (Id INT NOT NULL PRIMARY KEY, K INT NOT NULL);
+        INSERT dbo.SemiL SELECT TOP (1000) n, n % 50 FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        INSERT dbo.SemiR SELECT TOP (500) n * 2, n % 50 FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        UPDATE STATISTICS dbo.SemiL WITH FULLSCAN;
+        UPDATE STATISTICS dbo.SemiR WITH FULLSCAN;
+        GO
         CREATE TABLE dbo.OrdP (id INT NOT NULL PRIMARY KEY);
         CREATE TABLE dbo.OrdCh (id INT NOT NULL PRIMARY KEY, pid INT NOT NULL REFERENCES dbo.OrdP (id));
         CREATE TABLE dbo.OrdL (id INT NOT NULL PRIMARY KEY, chid INT NOT NULL);
@@ -316,6 +323,89 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
                     .Select(static table => ((string?)table.Attribute("Table"))!.Trim('[', ']'))))
                 .Order(StringComparer.Ordinal),
             JoinTables(result.Plan!).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("SELECT l.Id FROM dbo.SemiL l WHERE l.Id <= 500 AND NOT EXISTS (SELECT 1 FROM dbo.SemiR r WHERE r.Id = l.Id);")]
+    [InlineData("SELECT l.Id FROM dbo.SemiL l WHERE l.Id <= 500 AND EXISTS (SELECT 1 FROM dbo.SemiR r WHERE r.Id = l.Id);")]
+    [InlineData("SELECT l.Id FROM dbo.SemiL l WHERE NOT EXISTS (SELECT 1 FROM dbo.SemiR r WHERE r.K = l.K);")]
+    public async Task SemiJoinsTakeTheSideTheServerTakes(string statement)
+    {
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("test.sql", statement);
+        var bound = SqlAlgebrizer.Bind(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0], catalog);
+        var result = CascadesEngine.OptimizeRelOp(
+            QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog),
+            bound.ColRefs,
+            CardinalityModelOptions.From(catalog),
+            CostModelContext.From(catalog),
+            hints: bound.QueryHints,
+            catalog: catalog);
+        var server = await PlanInSessionAsync(string.Empty, statement);
+
+        Assert.True(result.Plan is not null, result.UnmodeledReason ?? "no plan");
+        Assert.Equal(
+            server.Descendants(ShowPlan.Ns + "RelOp")
+                .Where(static op => ((string?)op.Attribute("LogicalOp"))?.Contains("Join", StringComparison.Ordinal) == true)
+                .Select(static op => ((string)op.Attribute("LogicalOp")!).Replace(" ", string.Empty, StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal),
+            JoinKinds(result.Plan!).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(server.Descendants(ShowPlan.Ns + "RelOp"), static op => (string?)op.Attribute("PhysicalOp") == "Compute Scalar");
+    }
+
+    [Theory]
+    [InlineData("SELECT l.Id FROM dbo.SemiL l WHERE l.Id <= 500 AND NOT EXISTS (SELECT 1 FROM dbo.SemiR r WHERE r.Id = l.Id) OPTION (MERGE JOIN);")]
+    [InlineData("SELECT l.Id FROM dbo.SemiL l WHERE l.Id <= 500 AND EXISTS (SELECT 1 FROM dbo.SemiR r WHERE r.Id = l.Id) OPTION (MERGE JOIN);")]
+    [InlineData("SELECT l.Id FROM dbo.SemiL l INNER MERGE JOIN dbo.SemiR r ON r.Id = l.Id;")]
+    public async Task AMergeJoinPlanCostsWhatTheServersCosts(string statement)
+    {
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("test.sql", statement);
+        var bound = SqlAlgebrizer.Bind(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0], catalog);
+        var result = CascadesEngine.OptimizeRelOp(
+            QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog),
+            bound.ColRefs,
+            CardinalityModelOptions.From(catalog),
+            CostModelContext.From(catalog),
+            hints: bound.QueryHints,
+            catalog: catalog);
+        var server = await PlanInSessionAsync(string.Empty, statement);
+        var root = server.Descendants(ShowPlan.Ns + "RelOp").First();
+
+        Assert.True(result.Plan is not null, result.UnmodeledReason ?? "no plan");
+        var expected = (double)root.Attribute("EstimatedTotalSubtreeCost")!;
+        Assert.InRange(result.Plan!.Cost.SubtreeCost, expected - 0.0000001, expected + 0.0000001);
+    }
+
+    [Theory]
+    [InlineData("SELECT a.id FROM dbo.OrdA a JOIN dbo.OrdD d ON d.k = a.k JOIN dbo.OrdC c ON c.k = a.k OPTION (QUERYTRACEON 9111);", true)]
+    [InlineData("SELECT a.Id FROM dbo.E1 a JOIN dbo.E2 b ON a.Id = b.Id JOIN dbo.E3 c ON c.Id = a.Id OPTION (QUERYTRACEON 9111);", true)]
+    [InlineData("SELECT a.id FROM dbo.OrdA a JOIN dbo.OrdC c ON c.k = a.k OPTION (QUERYTRACEON 9111);", false)]
+    public async Task TraceFlag9111RefusesInnerJoinsOfThreeInputs(string statement, bool refused)
+    {
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("test.sql", statement);
+        var bound = SqlAlgebrizer.Bind(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0], catalog);
+        var result = CascadesEngine.OptimizeRelOp(
+            QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog),
+            bound.ColRefs,
+            CardinalityModelOptions.From(catalog),
+            CostModelContext.From(catalog),
+            hints: bound.QueryHints,
+            catalog: catalog);
+        var server = await Record.ExceptionAsync(() => PlanInSessionAsync(string.Empty, statement));
+
+        Assert.Equal(refused, server is Microsoft.Data.SqlClient.SqlException { Number: 8622 });
+        Assert.Equal(refused, result.ErrorNumber == 8622);
+        Assert.Equal(refused, result.Plan is null);
+    }
+
+    private static IEnumerable<string> JoinKinds(PhysicalPlanNode node)
+    {
+        var below = node.Children.SelectMany(JoinKinds);
+        return node.Details.JoinKind is { } kind && node.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.MergeJoin
+            ? below.Prepend(kind == JoinKind.Inner ? "InnerJoin" : $"{kind}Join")
+            : below;
     }
 
     private static string TableList(IEnumerable<string> tables) =>

@@ -29,7 +29,20 @@ public static class BuiltinFlags
         666, 667,
     ];
 
+    private static readonly HashSet<int> DecodedIntoParameterizedText =
+    [
+        49, 50, 74, 109, 110, 112, 113, 114, 126, 133, 142, 143, 149, 150, 153, 157, 159, 161, 162, 163, 164, 165, 171, 172,
+        175, 176, 179, 180, 181, 186, 187, 195, 197, 199, 204, 206, 207, 208, 219, 226, 230, 233, 234, 235, 236, 239, 241, 245,
+        247, 252, 254, 256, 259, 261, 263, 266, 268, 271, 275, 276, 278, 280, 282, 286, 288, 292, 293, 294, 295, 296, 298, 300,
+        302, 307, 308, 310, 312, 313, 317, 318, 319, 320, 321, 323, 324, 325, 331, 334, 337, 340, 341, 345, 346, 348, 349, 350,
+        353, 357, 358, 359, 360, 362, 364, 365, 369, 370, 372, 375, 381, 382, 383, 385, 388, 389, 392, 393, 396, 397, 400, 401,
+        402, 404, 406, 407, 410, 413, 414, 417, 420, 422, 423, 425, 432, 434, 436, 437, 440, 442, 444, 445, 447, 453, 456, 462,
+        463, 464, 465, 466, 475, 484, 570, 571, 572, 604, 605, 606, 614, 622, 645, 646, 652, 653,
+    ];
+
     public static bool IsCallableByName(int id) => !OdbcEscapeOnly.Contains(id) && !EngineInternalOnly.Contains(id);
 
     public static bool TakesVariableArguments(int id) => VariableArgumentList.Contains(id);
+
+    public static bool DecodesForAutoParameterization(int id) => DecodedIntoParameterizedText.Contains(id);
 }

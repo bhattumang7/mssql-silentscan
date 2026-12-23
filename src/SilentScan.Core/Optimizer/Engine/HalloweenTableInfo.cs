@@ -22,10 +22,12 @@ public enum HalloweenTableState : byte
     NeedsPrefetch = 0x40,
 }
 
-public sealed record HalloweenMergeInfo(IReadOnlyList<uint> UpdatedColumnIds, IReadOnlyList<uint> InsertLocatorColumnIds)
+public sealed record HalloweenMergeInfo(IReadOnlyList<uint> UpdatedColumnIds, IReadOnlyList<uint> InsertLocatorColumnIds, bool HasInsert = true)
 {
     public bool IsSimpleFor(IReadOnlyList<uint>? readColumnIds) =>
-        readColumnIds is not null && readColumnIds.All(column => !UpdatedColumnIds.Contains(column) && InsertLocatorColumnIds.Contains(column));
+        readColumnIds is null
+            ? !HasInsert
+            : readColumnIds.All(column => !UpdatedColumnIds.Contains(column) && (!HasInsert || InsertLocatorColumnIds.Contains(column)));
 }
 
 public sealed class HalloweenTableInfo

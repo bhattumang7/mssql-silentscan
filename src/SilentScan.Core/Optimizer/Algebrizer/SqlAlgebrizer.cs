@@ -237,6 +237,8 @@ public static partial class SqlAlgebrizer
         };
 
         ctx.ColRefs.JoinOrderForced = ForcesJoinOrder(hints);
+        CheckTargetHints(statement, ctx.ColRefs);
+        CheckDataChangeSetOptions(statement, ctx);
         return new BoundQuery(root, ctx.ColRefs, hints) { Target = DmlTarget.From(statement, catalog) };
     }
 
@@ -538,7 +540,10 @@ public static partial class SqlAlgebrizer
                 HasFramingClause: hasFrame,
                 IsRowNumber: isRowNumber,
                 AggInputCols: winAggInputs.IsEmpty ? null : EquatableList.From(winAggInputs.ToList()),
-                RequiresRowMode: IsMinMaxOverStringOrBinary(winCall, ctx, scope) || RunsOnlyInRowMode(winCall, window.Order, window.Frame));
+                RequiresRowMode: IsMinMaxOverStringOrBinary(winCall, ctx, scope) || RunsOnlyInRowMode(winCall, window.Order, window.Frame),
+                IsRangeFrame: window.Frame?.WindowFrameType == WindowFrameType.Range,
+                IsWholePartitionFrame: window.Frame?.Top.WindowDelimiterType == WindowDelimiterType.UnboundedPreceding
+                    && window.Frame.Bottom?.WindowDelimiterType == WindowDelimiterType.UnboundedFollowing);
         }
 
         var (projectedOp, projScope, projCols) = BindProjection(current, spec.SelectElements, ctx, scope);
@@ -756,11 +761,18 @@ public static partial class SqlAlgebrizer
             outputScope.AddColumn("union", colName, outCol);
         }
 
+        var distinctUnion = bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && !bin.All;
+        if (distinctUnion)
+        {
+            left = left is RelGroupBy { IsUnionDistinct: true } leftDistinct ? leftDistinct.Child : left;
+            right = right is RelGroupBy { IsUnionDistinct: true } rightDistinct ? rightDistinct.Child : right;
+        }
+
         RelOp unionOp = new RelUnionAll(left, right, EquatableList.From(maps));
-        if (bin.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && !bin.All)
+        if (distinctUnion)
         {
             var gbCols = EquatableList.From(outCols);
-            unionOp = new RelGroupBy(unionOp, gbCols, gbCols, HasAggregateExpressions: false);
+            unionOp = new RelGroupBy(unionOp, gbCols, gbCols, HasAggregateExpressions: false, IsUnionDistinct: true);
         }
 
         return BindSetOperationTail(unionOp, bin, outputScope, outCols, ctx);
@@ -1285,6 +1297,11 @@ public static partial class SqlAlgebrizer
     private static string? ConvertFlavor(bool isTry, ScalarExpression? style)
     {
         var prefix = isTry ? "TRY" : null;
+        while (style is ParenthesisExpression parenthesis)
+        {
+            style = parenthesis.Expression;
+        }
+
         return style switch
         {
             null => prefix,

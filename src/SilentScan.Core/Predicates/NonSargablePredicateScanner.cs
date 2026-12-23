@@ -67,6 +67,7 @@ public static partial class NonSargablePredicateScanner
         private HashSet<TSqlFragment> _negatedLeaves = [];
 
         private bool _leafBlocksComputedColumnRewrite;
+        private bool _conditionPrecedesNullExtension;
         private bool _jsonIndexBlocked;
         private HashSet<TSqlFragment> _leavesJsonIndexesCannotServe = [];
 
@@ -131,6 +132,7 @@ public static partial class NonSargablePredicateScanner
 
             EnterScanScope(node);
             var where = node.WhereClause?.SearchCondition;
+            var unextended = ConditionsBelowEveryNullExtension(node.FromClause);
             var innerOnConditions = (node.FromClause?.TableReferences ?? [])
                 .SelectMany(PredicateTreeWalker.FlattenJoinNodes)
                 .Where(j => j.QualifiedJoinType == QualifiedJoinType.Inner && j.SearchCondition is not null)
@@ -149,11 +151,31 @@ public static partial class NonSargablePredicateScanner
             ModuleWalker.InspectAllPredicateLocations(node, scopeChain, (condition, chain) =>
             {
                 _companions = shared.Contains(condition) ? shared : [];
+                _conditionPrecedesNullExtension = unextended.Contains(condition);
                 InspectCondition(condition, chain, walker);
+                _conditionPrecedesNullExtension = false;
                 _companions = [];
             });
             CompletePartitionStatement();
         }
+
+        private static HashSet<BooleanExpression> ConditionsBelowEveryNullExtension(FromClause? from) =>
+        [
+            .. (from?.TableReferences ?? [])
+                .SelectMany(PredicateTreeWalker.FlattenJoinNodes)
+                .Where(join => join.SearchCondition is not null && !SuppliesNulls(join.FirstTableReference) && !SuppliesNulls(join.SecondTableReference))
+                .Select(join => join.SearchCondition!),
+        ];
+
+        private static bool SuppliesNulls(TableReference reference) => reference switch
+        {
+            QualifiedJoin join => join.QualifiedJoinType != QualifiedJoinType.Inner
+                || SuppliesNulls(join.FirstTableReference) || SuppliesNulls(join.SecondTableReference),
+            UnqualifiedJoin join => join.UnqualifiedJoinType == UnqualifiedJoinType.OuterApply
+                || SuppliesNulls(join.FirstTableReference) || SuppliesNulls(join.SecondTableReference),
+            JoinParenthesisTableReference parenthesis => SuppliesNulls(parenthesis.Join),
+            _ => false,
+        };
 
         public void OnEnterUpdateStatementScope(UpdateStatement node, ScopeChain scopeChain, ModuleWalker walker)
         {
@@ -1067,6 +1089,8 @@ public static partial class NonSargablePredicateScanner
             {
             }
 
+            public override void ExplicitVisit(ConvertCall node) => node.Parameter.Accept(this);
+
             public override void Visit(Literal node) => Found = true;
         }
 
@@ -1156,12 +1180,6 @@ public static partial class NonSargablePredicateScanner
             }
 
             if (RemovesToABareColumn(functionCall, scopeChain, walker))
-            {
-                return;
-            }
-
-            if (string.Equals(functionCall.FunctionName.Value, "ISNULL", StringComparison.OrdinalIgnoreCase)
-                && Rules.SargabilityClassifier.ShouldSuppressIsNullOnKnownNotNullColumn(functionCall.FunctionName.Value, IsKnownNotNullColumn(named.Ref, scopeChain, walker)))
             {
                 return;
             }
@@ -1350,8 +1368,17 @@ public static partial class NonSargablePredicateScanner
                 ColumnReferenceExpression column => IsKnownNotNullColumn(column, scopeChain, walker),
                 FunctionCall { Parameters: [var first, _] } call
                     when string.Equals(call.FunctionName.Value, "ISNULL", StringComparison.OrdinalIgnoreCase) =>
-                    RemovesToABareColumn(first, scopeChain, walker),
+                    IsNullRemovesToABareColumn(call, first, scopeChain, walker),
                 _ => false,
+            };
+
+        private bool IsNullRemovesToABareColumn(FunctionCall call, ScalarExpression first, ScopeChain scopeChain, ModuleWalker walker) =>
+            UnwrapParentheses(first) switch
+            {
+                NullLiteral => UnwrapParentheses(call.Parameters[1]) is ColumnReferenceExpression
+                    || RemovesToABareColumn(call.Parameters[1], scopeChain, walker),
+                Literal => true,
+                _ => RemovesToABareColumn(first, scopeChain, walker),
             };
 
         private void InspectArithmetic(BinaryExpression binary, ScopeChain scopeChain, ModuleWalker walker)
@@ -1475,8 +1502,13 @@ public static partial class NonSargablePredicateScanner
             }
 
             var column = catalog.Find(table, walker.CurrentProcScope)?.FindColumn(columnName, catalog.IdentifierComparer);
-            return column is { IsNullable: false };
+            return column is { IsNullable: false } && !IsNullSupplied(columnRef, scopeChain);
         }
+
+        private bool IsNullSupplied(ColumnReferenceExpression columnRef, ScopeChain scopeChain) =>
+            ScalarExpressionResolver.ResolveColumnReference(columnRef, scopeChain, sourcePath, ledger: null, catalog)
+                is ColumnProvenance.BaseColumn { IsNullableSide: true } supplied
+            && !(_conditionPrecedesNullExtension && supplied.Depth == 0);
 
         private bool TryAddCharindexOrLeftFinding(ScalarExpression candidateSide, ScalarExpression otherSide, BooleanComparisonType comparisonType, ScopeChain scopeChain, ModuleWalker walker)
         {

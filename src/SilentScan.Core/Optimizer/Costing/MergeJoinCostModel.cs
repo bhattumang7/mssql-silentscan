@@ -64,8 +64,6 @@ public static class MergeJoinCostModel
 
     private const int LeftSemiType = 2;
 
-    private const int RightSemiType = 3;
-
     private const int RightAntiType = 5;
 
     private const int LeftOuterType = 6;
@@ -189,17 +187,10 @@ public static class MergeJoinCostModel
         var localFirst = Weigh(local.First, input);
         var localLast = Weigh(local.Last, input);
 
-        var residual = 0.0;
-        if (info.EngineJoinType == RightSemiType)
-        {
-            residual = input.ScalarSubtreeCost;
-            if (info.PredicateSupportedByExtendedIndex)
-            {
-                residual = Handle(residual + ExtendedPredicateFactor);
-            }
-
-            residual = Handle(residual * ResidualCpuPerRow);
-        }
+        var units = info.PredicateSupportedByExtendedIndex
+            ? Handle(input.ScalarSubtreeCost + ExtendedPredicateFactor)
+            : input.ScalarSubtreeCost;
+        var residual = Handle(units * ResidualCpuPerRow);
 
         var left = input.Left;
         var right = input.Right;

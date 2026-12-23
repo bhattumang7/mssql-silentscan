@@ -14,22 +14,6 @@ namespace SilentScan.Core.Predicates;
 
 public static class ForcedSerialScanner
 {
-    internal static readonly HashSet<string> NonParallelizableIntrinsicFunctionNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "OBJECT_ID", "IDENT_CURRENT", "OBJECT_NAME", "SCHEMA_NAME", "OBJECTPROPERTY", "COLUMNPROPERTY",
-        "XACT_STATE", "SCHEMA_ID", "COL_LENGTH", "USER_ID", "IS_MEMBER", "OBJECTPROPERTYEX", "CURRENT_TRANSACTION_ID",
-        "ORIGINAL_LOGIN", "TYPE_ID", "CURSOR_STATUS", "OBJECT_DEFINITION", "INDEXPROPERTY", "IDENT_SEED",
-        "ERROR_NUMBER", "ERROR_MESSAGE", "ERROR_LINE", "ERROR_SEVERITY", "ERROR_STATE", "ERROR_PROCEDURE",
-        "COL_NAME", "OBJECT_SCHEMA_NAME", "IDENT_INCR", "IDENTITYPROPERTY", "HAS_PERMS_BY_NAME", "IS_ROLEMEMBER", "IS_SRVROLEMEMBER",
-        "PERMISSIONS", "TYPEPROPERTY", "DATABASE_PRINCIPAL_ID", "FILE_ID", "INDEX_COL",
-        "APPLOCK_MODE", "APPLOCK_TEST", "LOGINPROPERTY", "SESSIONPROPERTY", "CERT_ID", "ASYMKEY_ID", "KEY_ID", "KEY_GUID",
-        "CHANGE_TRACKING_CURRENT_VERSION", "HAS_DBACCESS", "CERTPROPERTY", "ASYMKEYPROPERTY", "USER_SID", "INDEXKEY_PROPERTY", "CERTENCODED",
-        "COLUMNPROPERTYEX", "CERTPRIVATEKEY", "DEFAULT_DOMAIN", "ENCRYPTBYASYMKEY", "ENCRYPTBYCERT", "ENCRYPTBYKEY", "EVENTDATA",
-        "GET_FILESTREAM_TRANSACTION_CONTEXT", "GET_TRANSMISSION_STATUS", "IS_OBJECTSIGNED", "TEXTVALID", "USER_OID", "COLUMNS_UPDATED",
-        "TYPEPROPERTYEX", "CERTPFX", "UPDATE", "GETFILENAMESPACEPATH", "HAS_PERMS_BY_ID", "FILEPROPERTYBYID", "FILEPROPERTYEXBYID",
-        "ENGINEEDITION", "ENTITY_NAME", "HAS_EXTERNAL_POLICY_ACTIONS_BY_NAME",
-    };
-
     private static readonly ConditionalWeakTable<IReadOnlyList<ViewDefinition>, HashSet<string>> CatalogReadingViewsByDefinitions = [];
 
     public static IReadOnlyList<ForcedSerialFinding> Scan(SqlParseResult parseResult, IReadOnlyList<ViewDefinition>? views = null, int? compatibilityLevel = null, bool databaseLimitsToOneDegree = false, DatabaseCatalog? catalog = null)
@@ -556,6 +540,9 @@ public static class ForcedSerialScanner
                 ? $"{detail} (a plan guide or Query Store hint that this scan cannot match to the statement may change the compatibility level it is optimized at)"
                 : detail;
 
+        private static bool ForcesSerialPlanAtAnyLevel(string functionName, int argumentCount) =>
+            BuiltinPlanPreparation.ForcesSerialPlan(functionName, argumentCount, FirstCompatibilityLevelWithParallelSessionContext, default);
+
         private bool IsSerialSessionContext(FunctionCall node, string? procScope = null)
         {
             if (!string.Equals(node.FunctionName.Value, "SESSION_CONTEXT", StringComparison.OrdinalIgnoreCase))
@@ -786,7 +773,7 @@ public static class ForcedSerialScanner
 
         public void OnEnterFunctionCall(FunctionCall node, ModuleWalker walker)
         {
-            if (node.CallTarget is null && IntrinsicForcesSerial(node) && (NonParallelizableIntrinsicFunctionNames.Contains(node.FunctionName.Value) || IsSerialSessionContext(node, walker.CurrentProcScope)))
+            if (node.CallTarget is null && IntrinsicForcesSerial(node) && (ForcesSerialPlanAtAnyLevel(node.FunctionName.Value, node.Parameters.Count) || IsSerialSessionContext(node, walker.CurrentProcScope)))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
@@ -797,11 +784,11 @@ public static class ForcedSerialScanner
 
         public void OnEnterGlobalVariableExpression(GlobalVariableExpression node, ModuleWalker walker)
         {
-            if (IntrinsicForcesSerial(node) && string.Equals(node.Name, "@@TRANCOUNT", StringComparison.OrdinalIgnoreCase))
+            if (IntrinsicForcesSerial(node) && ForcesSerialPlanAtAnyLevel(node.Name, 0))
             {
                 Findings.Add(new ForcedSerialFinding(
                     ForcedSerialFindingKind.NonParallelizableIntrinsic, sourcePath, sourcePath,
-                    node.StartLine, node.StartColumn, DetailText: "@@TRANCOUNT"));
+                    node.StartLine, node.StartColumn, DetailText: node.Name.ToUpperInvariant()));
             }
         }
 

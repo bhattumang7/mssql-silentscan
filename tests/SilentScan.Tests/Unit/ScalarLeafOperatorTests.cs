@@ -387,6 +387,21 @@ public sealed class BuiltinPlanPreparationTests
     }
 }
 
+public sealed class SerialPlanBuiltinTests
+{
+    [Theory]
+    [InlineData("OBJECT_ID", 1, 160, false, true)]
+    [InlineData("@@TRANCOUNT", 0, 160, false, true)]
+    [InlineData("ENGINEEDITION", 0, 160, false, true)]
+    [InlineData("ABS", 1, 160, false, false)]
+    [InlineData("SESSION_CONTEXT", 1, 160, false, false)]
+    [InlineData("SESSION_CONTEXT", 1, 140, false, true)]
+    [InlineData("SESSION_CONTEXT", 1, 160, true, true)]
+    [InlineData("NOT_A_BUILTIN", 0, 160, false, false)]
+    public void ABuiltinForcesASerialPlanByItsId(string name, int arguments, int level, bool traced, bool serial) =>
+        Assert.Equal(serial, BuiltinPlanPreparation.ForcesSerialPlan(name, arguments, level, new SessionContextSwitches(false, traced, false)));
+}
+
 public sealed class ScalarShowplanTests
 {
     private sealed class Budget(ulong bytes) : IStackBudget

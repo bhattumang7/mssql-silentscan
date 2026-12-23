@@ -181,7 +181,7 @@ public sealed class EngineRuleContext
 
     private List<ColRefId> BaseTables(int groupId) => BaseGets(groupId).ConvertAll(static get => get.OutputCols[0]);
 
-    private List<RelGet> BaseGets(int groupId)
+    internal List<RelGet> BaseGets(int groupId)
     {
         var expression = Memo.GetGroup(groupId).Expressions[0];
         return expression.Op is RelGet { OutputCols.Count: > 0 } get

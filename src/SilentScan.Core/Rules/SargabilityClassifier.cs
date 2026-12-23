@@ -12,9 +12,6 @@ public static class SargabilityClassifier
 
     public static bool IsDateFunction(string functionName) => DateFunctionNames.Contains(functionName);
 
-    public static bool ShouldSuppressIsNullOnKnownNotNullColumn(string functionName, bool columnIsKnownNotNull) =>
-        string.Equals(functionName, "ISNULL", StringComparison.OrdinalIgnoreCase) && columnIsKnownNotNull;
-
     public static string DescribeCharindexRemediation(bool isExactPrefixMatch) => isExactPrefixMatch
         ? "CHARINDEX(x, col) = 1 is a prefix match - rewritable to col LIKE 'x%' with any %, _ and [ in x escaped, which restores the seek and matches the same rows only when x is non-empty and has no trailing blank."
         : "CHARINDEX(x, col) is a substring search - no sargable rewrite exists (unlike the = 1 prefix-match case).";

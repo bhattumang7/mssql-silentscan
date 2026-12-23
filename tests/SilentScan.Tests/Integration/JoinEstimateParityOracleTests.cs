@@ -231,6 +231,8 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         CREATE STATISTICS ST_OjB ON dbo.OjB (k) WITH FULLSCAN;
         CREATE STATISTICS ST_OjC ON dbo.OjC (k) WITH FULLSCAN;
         CREATE STATISTICS ST_OjD ON dbo.OjD (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OjAg ON dbo.OjA (g) WITH FULLSCAN;
+        CREATE STATISTICS ST_OjBg ON dbo.OjB (g) WITH FULLSCAN;
         GO
         CREATE TABLE dbo.RcA (k INT NOT NULL, x INT NOT NULL, z INT NOT NULL, v INT NOT NULL);
         CREATE TABLE dbo.RcB (k INT NOT NULL, y INT NOT NULL, w INT NOT NULL, v INT NOT NULL);
@@ -914,6 +916,7 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
     [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k LEFT JOIN dbo.OjD d ON d.k = a.k")]
     [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k LEFT JOIN dbo.OjB b ON b.k = a.k")]
     [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k LEFT JOIN dbo.OjD d ON d.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjD d ON d.k = a.k AND d.Id = a.Id")]
     [InlineData("SELECT a.Id FROM dbo.OjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.OjD d WHERE d.k = a.k)")]
     public async Task OuterAndAntiJoinRowsMatchServer(string sql)
     {

@@ -11,7 +11,9 @@ public static class GroupByAndSetOpCeCalculator
         IReadOnlyList<ColRefId> groupByCols,
         bool hasGroupingSets,
         CardinalityModelOptions options,
-        IReadOnlyList<IReadOnlyList<ColRefId>>? groupingSets = null)
+        IReadOnlyList<IReadOnlyList<ColRefId>>? groupingSets = null,
+        bool keyed = false,
+        bool unionDistinct = false)
     {
         ArgumentNullException.ThrowIfNull(childStats);
         ArgumentNullException.ThrowIfNull(groupByCols);
@@ -36,6 +38,14 @@ public static class GroupByAndSetOpCeCalculator
         {
             estGroups = 1.0;
         }
+        else if (JoinCollectionDistinct.TryEstimate(childStats, groupByCols, true, options) is { } joinDistinct)
+        {
+            estGroups = joinDistinct;
+        }
+        else if (options.Estimator == CardinalityEstimator.Legacy && groupByCols.All(c => childStats.Constraints.IsConstant(c)))
+        {
+            estGroups = 1.0;
+        }
         else if (JoinCeCalculator.UsesCollectionDistinct(childStats, groupByCols, options))
         {
             var requested = ColRefSet.From(groupByCols.Where(c => !childStats.Constraints.IsConstant(c)));
@@ -43,9 +53,21 @@ public static class GroupByAndSetOpCeCalculator
                 ? CardUtilSql12.CardDistinct(DistinctPlanKind.Trivial, true, childStats.RowCount, () => childStats.RowCount, () => childStats.RowCount)
                 : JoinCeCalculator.LeafColumnsDistinct(childStats, requested, true, options);
         }
+        else if (SoleGroupingColumnHistogramDistinct(childStats, groupByCols, options) is { } soleDistinct)
+        {
+            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), soleDistinct);
+        }
+        else if (options.Estimator == CardinalityEstimator.Legacy
+            && !HasRobustHistogramDistinct(childStats, groupByCols, options)
+            && LegacyMultiColumnDensity.GroupDistinct(childStats, groupByCols, keyed) is { } densityDistinct)
+        {
+            estGroups = densityDistinct;
+        }
         else if (groupByCols.Count == 1 && childStats.ColumnStats.TryGetValue(groupByCols[0], out var singleInfo))
         {
-            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), ColumnDistinct(childStats, groupByCols[0], singleInfo, options));
+            var distinct = LegacyHistogramDistinct(childStats, singleInfo, options)
+                ?? ColumnDistinct(childStats, groupByCols[0], singleInfo, options);
+            estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), distinct);
         }
         else if (groupByCols.Count > 1)
         {
@@ -86,9 +108,67 @@ public static class GroupByAndSetOpCeCalculator
             estGroups = GroupByAndTopCardinalityEstimator.CardGuessedDistinctCount(childStats.RowCount, groupByCols.Count);
         }
 
+        if (unionDistinct && options.Estimator == CardinalityEstimator.Legacy && groupByCols.Count > 0)
+        {
+            estGroups = BoundUnionFromBelow(childStats, groupByCols, estGroups, options);
+        }
+
         estGroups = CardinalityConstants.ApplyRowFloor(estGroups, options.DisableOneRowFloor);
         var grouped = WithGroupedHistograms(childStats, childStats.ScaleRows(estGroups), groupByCols, options);
-        return (estGroups, grouped.WithAggregateInput(new AggregateInput(childStats.RowCount, estGroups, childStats)));
+        var output = grouped.WithAggregateInput(new AggregateInput(childStats.RowCount, estGroups, childStats, groupByCols));
+        if (options.Estimator == CardinalityEstimator.Legacy && groupByCols.Count > 0)
+        {
+            output = LegacyDistinctOutput.Apply(childStats, output, groupByCols, estGroups);
+        }
+
+        return (estGroups, output);
+    }
+
+    private static double BoundUnionFromBelow(
+        EngineStatsState childStats,
+        IReadOnlyList<ColRefId> groupByCols,
+        double estimate,
+        CardinalityModelOptions options)
+    {
+        if (childStats.UnionInputs is not { } union
+            || (options.EffectiveCompatibilityLevel < 130 && !options.QueryOptimizerHotfixesEnabled))
+        {
+            return estimate;
+        }
+
+        if (groupByCols.Any(column => union.Mappings.All(m => m.OutputCol != column)))
+        {
+            return estimate;
+        }
+
+        var bounded = estimate;
+        var inputs = new List<(EngineStatsState Stats, List<ColRefId> Columns)>();
+        AddUnionInputs(childStats, [.. groupByCols], inputs);
+        foreach (var (stats, columns) in inputs)
+        {
+            if (stats.RowCount > bounded)
+            {
+                bounded = Math.Max(bounded, EstimateGroupBy(stats, columns, false, options).EstimatedRows);
+            }
+        }
+
+        return Math.Min(bounded, Math.Max(1.0, childStats.RowCount));
+    }
+
+    private static void AddUnionInputs(EngineStatsState stats, List<ColRefId> columns, List<(EngineStatsState Stats, List<ColRefId> Columns)> inputs)
+    {
+        if (stats.UnionInputs is { } union)
+        {
+            var maps = columns.Select(column => union.Mappings.FirstOrDefault(m => m.OutputCol == column)).ToList();
+            if (maps.TrueForAll(static m => m is not null))
+            {
+                AddUnionInputs(union.Left, maps.Select(static m => m!.LeftCol).ToList(), inputs);
+                AddUnionInputs(union.Right, maps.Select(static m => m!.RightCol).ToList(), inputs);
+                return;
+            }
+        }
+
+        inputs.Add((stats, columns));
     }
 
     private static EngineStatsState WithGroupedHistograms(
@@ -117,6 +197,50 @@ public static class GroupByAndSetOpCeCalculator
     }
 
     private const int MaxExpandedGroupingSets = 5;
+
+    private static double? SoleGroupingColumnHistogramDistinct(EngineStatsState stats, IReadOnlyList<ColRefId> columns, CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.Legacy || columns.Count < 2)
+        {
+            return null;
+        }
+
+        return LegacyDistinctOutput.GroupingColumns(stats, columns) is [var sole]
+            && stats.ColumnStats.TryGetValue(sole, out var info)
+                ? LegacyHistogramDistinct(stats, info, options)
+                : null;
+    }
+
+    private static bool HasRobustHistogramDistinct(EngineStatsState stats, IReadOnlyList<ColRefId> columns, CardinalityModelOptions options) =>
+        columns.Count == 1
+        && stats.ColumnStats.TryGetValue(columns[0], out var info)
+        && LegacyHistogramDistinct(stats, info, options) is not null;
+
+    private static double? LegacyHistogramDistinct(EngineStatsState stats, ColRefStatInfo info, CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.Legacy)
+        {
+            return null;
+        }
+
+        LegacyHistogramWalk histogram;
+        if (info is { LegacyJoined: null, LegacyPassed: { } passed })
+        {
+            histogram = passed.Histogram;
+        }
+        else if (JoinCeCalculator.LegacySide(stats, info) is { } loaded)
+        {
+            histogram = JoinCeCalculator.ReducedByOtherColumns(stats, info, loaded).Histogram;
+        }
+        else
+        {
+            return null;
+        }
+
+        return LegacyKeyDensity.IsRobust(stats.RowCount, histogram.StepCount)
+            ? Math.Max(1.0, LegacyAggregateHistogram.DistinctCount(histogram, stats.RowCount))
+            : null;
+    }
 
     private static double ColumnDistinct(EngineStatsState stats, ColRefId col, ColRefStatInfo info, CardinalityModelOptions options)
     {
@@ -222,7 +346,12 @@ public static class GroupByAndSetOpCeCalculator
             cols,
             [],
             [],
-            combinedConstraints);
-        return (totalRows, outStats);
+            combinedConstraints)
+        {
+            UnionInputs = new UnionAllInputs(leftStats, rightStats, mappings),
+        };
+        return (totalRows, options.Estimator == CardinalityEstimator.Legacy
+            ? LegacyUnionAll.Apply(outStats, leftStats, rightStats, mappings)
+            : outStats);
     }
 }

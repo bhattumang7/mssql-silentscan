@@ -19,6 +19,19 @@ public static class BuiltinRuleTable
         return null;
     }
 
+    public static BuiltinRuleEntry? FindAny(string name, int arguments)
+    {
+        foreach (var entry in ByName[name])
+        {
+            if (arguments >= entry.MinArguments && arguments <= entry.MaxArguments)
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
     private static BuiltinRuleEntry[] Entries() =>
     [
         new("gettimestamp", 15, 1, 1, 33, 2),

@@ -22,6 +22,8 @@ public static class ParsedTableHints
 
     public const int NoLockOnTarget = 1065;
 
+    public const int IndexHintOnTarget = 1069;
+
     public const int IntegerOutOfRange = 1080;
 
     public const int ReadPastNotAllowed = 4102;
@@ -99,11 +101,32 @@ public static class ParsedTableHints
 
     private static TableHintState? Item(TableHint hint, HintParseContext context, Raised errors) => hint switch
     {
-        IndexTableHint index => IndexItem(index.IndexValues),
-        ForceSeekTableHint { IndexValue: { } value } seek => SeekItem(value, seek.ColumnValues, errors),
+        IndexTableHint index => TargetIndexItem(index, context, errors),
+        ForceSeekTableHint { IndexValue: { } value } seek => TargetSeekItem(value, seek.ColumnValues, context, errors),
         LiteralTableHint literal when literal.HintKind == TableHintKind.SpatialWindowMaxCells => SpatialItem(literal, context, errors),
         _ => Word(hint.HintKind, context, errors),
     };
+
+    private static TableHintState TargetIndexItem(IndexTableHint hint, HintParseContext context, Raised errors)
+    {
+        if (context.Target != HintTarget.FromClause)
+        {
+            errors.Report(new EngineError(IndexHintOnTarget, SyntaxSeverity, 1));
+        }
+
+        return IndexItem(hint.IndexValues);
+    }
+
+    private static TableHintState TargetSeekItem(
+        IdentifierOrValueExpression index, IList<ColumnReferenceExpression> columns, HintParseContext context, Raised errors)
+    {
+        if (context.Target != HintTarget.FromClause)
+        {
+            errors.Report(new EngineError(ForceSeekOnTarget, SyntaxSeverity, 1));
+        }
+
+        return SeekItem(index, columns, errors);
+    }
 
     private static TableHintState IndexItem(IList<IdentifierOrValueExpression> values)
     {

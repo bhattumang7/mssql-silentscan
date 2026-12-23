@@ -18,22 +18,32 @@ public sealed class MonotoneFunctionEstimateTests
     [InlineData("SIGN(n) = 1", 1000.0)]
     [InlineData("POWER(n, 2) = 100", 200.0)]
     [InlineData("ROUND(n, -1) = 10", 300.0)]
-    [InlineData("YEAR(d) = 2020", 300.0)]
+    [InlineData("YEAR(d) = 2020", 1000.0)]
     [InlineData("YEAR(d) = 2021", 700.0)]
-    [InlineData("DATEPART(year, d) = 2020", 300.0)]
+    [InlineData("DATEPART(year, d) = 2020", 1000.0)]
     [InlineData("DATEADD(day, 1, d) = '20200302'", 200.0)]
     [InlineData("DATEADD(day, 1, d) > '20200302'", 700.0)]
     [InlineData("DATEADD(day, 1 + 1, d) = '20200303'", 200.0)]
     [InlineData("DATEDIFF(day, '20200101', d) > 0", 900.0)]
     [InlineData("DATEDIFF(day, d, '20210101') = 0", 700.0)]
-    [InlineData("DATEDIFF(year, d, '20210101') = 1", 300.0)]
+    [InlineData("DATEDIFF(year, d, '20210101') = 1", 1000.0)]
     [InlineData("LEFT(s, 1) = 'a'", 300.0)]
     [InlineData("SUBSTRING(s, 1, 1) = 'a'", 300.0)]
     [InlineData("MONTH(d) = 3", 83.33)]
     [InlineData("DATEPART(month, d) = 3", 83.33)]
-    [InlineData("YEAR(d) <> 2020", 700.0)]
+    [InlineData("YEAR(d) <> 2020", 1000.0)]
+    [InlineData("YEAR(d) <> 2021", 300.0)]
+    [InlineData("DATEDIFF(year, d, '20210101') <> 1", 1000.0)]
+    [InlineData("n * 2 <> 20", 800.0)]
+    [InlineData("ROUND(n, -1) <> 10", 700.0)]
+    [InlineData("n * 2 = 10 OR n * 2 = 40", 800.0)]
+    [InlineData("n * 2 NOT IN (10, 40)", 200.0)]
+    [InlineData("n * 2 > 10 AND n * 2 < 40", 200.0)]
+    [InlineData("n * 2 >= 20 AND n < 20", 200.0)]
+    [InlineData("n / 2 = 5", 200.0)]
     [InlineData("YEAR(d) = 2020 OR YEAR(d) = 2021", 1000.0)]
     [InlineData("YEAR(d) IN (2020, 2021)", 1000.0)]
+    [InlineData("LOG(n) = LOG(10)", 200.0)]
     public void MapsTheHistogramThroughTheFunction(string predicate, double expected) =>
         Assert.Equal(expected, Estimate(predicate, CardinalityModelOptions.New(170)), 2);
 
@@ -46,6 +56,29 @@ public sealed class MonotoneFunctionEstimateTests
     [InlineData("DATEPART(month, d) = 3", 83.33)]
     [InlineData("FLOOR(n) = 10", 177.83)]
     public void GuessesWithoutADensityUnderTheLegacyEstimator(string predicate, double expected) =>
+        Assert.Equal(expected, Estimate(predicate, CardinalityModelOptions.Legacy(170)), 2);
+
+    [Theory]
+    [InlineData("n + 1 = 11", 200.0)]
+    [InlineData("n * 2 > 10", 900.0)]
+    [InlineData("YEAR(d) = 2020", 300.0)]
+    [InlineData("LEFT(s, 1) = 'a'", 300.0)]
+    [InlineData("n / 2 = 5", 200.0)]
+    [InlineData("n * 2 = 21", 1.0)]
+    [InlineData("SUBSTRING(s, 0, 2) = 'a'", 300.0)]
+    [InlineData("SUBSTRING(s, 2, 1) = 'a'", 177.83)]
+    [InlineData("-n = -10", 200.0)]
+    [InlineData("100 - n = 90", 200.0)]
+    [InlineData("n * -1 = -20", 700.0)]
+    [InlineData("n * -2 < -21", 700.0)]
+    public void MapsArithmeticAndRewritableFunctionsUnderTheLegacyEstimator(string predicate, double expected) =>
+        Assert.Equal(expected, Estimate(predicate, CardinalityModelOptions.Legacy(170)), 2);
+
+    [Theory]
+    [InlineData("1000 / n = 100", 333.33)]
+    [InlineData("1000 / (n + 1) = 100", 333.33)]
+    [InlineData("(1000 / n) + 1 = 101", 333.33)]
+    public void UsesTheDensityWhereTheLegacyEstimatorDropsTheHistogram(string predicate, double expected) =>
         Assert.Equal(expected, Estimate(predicate, CardinalityModelOptions.Legacy(170)), 2);
 
     private static double Estimate(string predicate, CardinalityModelOptions options)

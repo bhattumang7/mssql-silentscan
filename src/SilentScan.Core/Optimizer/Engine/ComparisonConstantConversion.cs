@@ -1,6 +1,8 @@
 using System.Data.SqlTypes;
 using System.Globalization;
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
 
@@ -114,8 +116,8 @@ public static class ComparisonConstantConversion
 
     private static ScaComp Comparison(ScaComp comparison, ColRefTable colRefs)
     {
-        var left = FoldConversion(comparison.Left);
-        var right = FoldConversion(comparison.Right);
+        var left = FoldCall(FoldConversion(comparison.Left), colRefs);
+        var right = FoldCall(FoldConversion(comparison.Right), colRefs);
         var folded = comparison with { Left = left, Right = right };
         var columnOnLeft = left is ScaColRef;
         if ((columnOnLeft ? left : right) is not ScaColRef column
@@ -146,8 +148,8 @@ public static class ComparisonConstantConversion
 
     private static ScalarOp Between(ScaBetween between, ColRefTable colRefs)
     {
-        var low = FoldConversion(between.Low);
-        var high = FoldConversion(between.High);
+        var low = FoldCall(FoldConversion(between.Low), colRefs);
+        var high = FoldCall(FoldConversion(between.High), colRefs);
         var folded = between with { Low = low, High = high };
         if (between.Column is not ScaColRef column || colRefs.Get(column.ColRef).Type is not { } columnType)
         {
@@ -172,7 +174,7 @@ public static class ComparisonConstantConversion
 
     private static ScalarOp InList(ScaInList list, ColRefTable colRefs)
     {
-        var values = list.Values.Select(FoldConversion).ToList();
+        var values = list.Values.Select(value => FoldCall(FoldConversion(value), colRefs)).ToList();
         var folded = list with { Values = EquatableList.From(values) };
         if (list.Column is not ScaColRef column || colRefs.Get(column.ColRef).Type is not { } columnType)
         {
@@ -238,6 +240,14 @@ public static class ComparisonConstantConversion
         SqlTypeCategory.Bit => 2,
         _ => 1,
     };
+
+    private static ScalarOp FoldCall(ScalarOp operand, ColRefTable colRefs) =>
+        operand is ScaIntrinsic call
+        && IntrinsicEvaluator.Constant(call, colRefs) is { } value
+        && ScalarTypeBinder.InferType(call, colRefs) is { } type
+        && (type.IsNumericFamily || type.IsDateTimeFamily)
+            ? new ScaConst(value, type, false)
+            : operand;
 
     private static ScalarOp FoldConversion(ScalarOp operand)
     {

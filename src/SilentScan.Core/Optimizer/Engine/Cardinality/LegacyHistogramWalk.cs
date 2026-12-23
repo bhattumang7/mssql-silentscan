@@ -354,7 +354,7 @@ internal sealed class LegacyHistogramWalk
     public LegacyHistogramWalk SingleValue(bool last)
     {
         var key = last ? _steps[^1].Upper : _minimum;
-        return new LegacyHistogramWalk(key, true, [new Step(key, 0.0, 1.0, 1.0)]);
+        return new LegacyHistogramWalk(_minimum, _minimumIncluded, [new Step(key, 0.0, 1.0, 1.0)]);
     }
 
     public LegacyHistogramWalk Compacted(double groups)
@@ -416,13 +416,7 @@ internal sealed class LegacyHistogramWalk
         return output;
     }
 
-    public LegacyHistogramWalk AveragesScaled(double factor) => new(
-        _minimum,
-        _minimumIncluded,
-        [.. _steps.Select(step => step with { AverageRangeRows = step.AverageRangeRows * factor })],
-        NullRows);
-
-    public double? ComparisonRowsAgainst(ComparisonOperator comparison, object value)
+    public double? ComparisonRowsAgainst(ComparisonOperator comparison, object value, double floorScale = 1.0)
     {
         ArgumentNullException.ThrowIfNull(value);
         if (KeyFor(value) is not { } key)
@@ -432,22 +426,22 @@ internal sealed class LegacyHistogramWalk
 
         return comparison switch
         {
-            ComparisonOperator.Equal => Equal(key).KeyedRows,
-            ComparisonOperator.NotEqual => Math.Max(0.0, TotalRows - NullRows - Equal(key).KeyedRows),
-            ComparisonOperator.LessThan => Restrict(null, false, key, false).KeyedRows,
-            ComparisonOperator.LessThanOrEqual => Restrict(null, false, key, true).KeyedRows,
-            ComparisonOperator.GreaterThan => Restrict(key, false, null, false).KeyedRows,
-            ComparisonOperator.GreaterThanOrEqual => Restrict(key, true, null, false).KeyedRows,
+            ComparisonOperator.Equal => Equal(key, floorScale).KeyedRows,
+            ComparisonOperator.NotEqual => Math.Max(0.0, TotalRows - NullRows - Equal(key, floorScale).KeyedRows),
+            ComparisonOperator.LessThan => Restrict(null, false, key, false, floorScale).KeyedRows,
+            ComparisonOperator.LessThanOrEqual => Restrict(null, false, key, true, floorScale).KeyedRows,
+            ComparisonOperator.GreaterThan => Restrict(key, false, null, false, floorScale).KeyedRows,
+            ComparisonOperator.GreaterThanOrEqual => Restrict(key, true, null, false, floorScale).KeyedRows,
             _ => null,
         };
     }
 
-    public double? BetweenRows(object low, object high)
+    public double? BetweenRows(object low, object high, double floorScale = 1.0)
     {
         ArgumentNullException.ThrowIfNull(low);
         ArgumentNullException.ThrowIfNull(high);
         return KeyFor(low) is { } lowKey && KeyFor(high) is { } highKey
-            ? Restrict(lowKey, true, highKey, true).KeyedRows
+            ? Restrict(lowKey, true, highKey, true, floorScale).KeyedRows
             : null;
     }
 
@@ -491,7 +485,7 @@ internal sealed class LegacyHistogramWalk
         return temporal is not null;
     }
 
-    private LegacyHistogramWalk Less(Key value, bool inclusive)
+    private LegacyHistogramWalk Less(Key value, bool inclusive, double floorScale)
     {
         if (_steps.Count == 0 || IsBelow(_steps[^1].Upper, value, inclusive))
         {
@@ -515,7 +509,7 @@ internal sealed class LegacyHistogramWalk
         var fraction = Fraction(lower, value, cut.Upper);
         if (lower.CompareTo(value) != 0 && fraction > 0.0)
         {
-            var (rows, average) = CutRows(fraction, cut);
+            var (rows, average) = CutRows(fraction, cut, floorScale);
             var equal = inclusive ? Math.Min(rows, average) : 0.0;
             kept.Add(new Step(value, Math.Max(0.0, rows - equal), equal, average));
         }
@@ -523,7 +517,7 @@ internal sealed class LegacyHistogramWalk
         return new LegacyHistogramWalk(_minimum, _minimumIncluded, kept);
     }
 
-    private LegacyHistogramWalk Greater(Key value, bool inclusive)
+    private LegacyHistogramWalk Greater(Key value, bool inclusive, double floorScale)
     {
         if (_steps.Count == 0 || IsAbove(_minimum, value, inclusive))
         {
@@ -545,7 +539,7 @@ internal sealed class LegacyHistogramWalk
         var above = 1.0 - Fraction(index > 0 ? _steps[index - 1].Upper : _minimum, value, cut.Upper);
         if (above < 1.0)
         {
-            var (rows, average) = CutRows(above, cut);
+            var (rows, average) = CutRows(above, cut, floorScale);
             cut = cut with { RangeRows = rows, AverageRangeRows = average };
         }
 
@@ -755,7 +749,7 @@ internal sealed class LegacyHistogramWalk
         return innerRows / rows < MergeShareLimit ? other : UnionAll(inner, inner.TotalRows / innerRows, other, other.TotalRows / otherRows);
     }
 
-    private static LegacyHistogramWalk UnionAll(LegacyHistogramWalk first, double firstScale, LegacyHistogramWalk second, double secondScale)
+    internal static LegacyHistogramWalk UnionAll(LegacyHistogramWalk first, double firstScale, LegacyHistogramWalk second, double secondScale)
     {
         var firstFactor = firstScale == 0.0 ? 0.0 : 1.0 / firstScale;
         var secondFactor = secondScale == 0.0 ? 0.0 : 1.0 / secondScale;
@@ -827,7 +821,7 @@ internal sealed class LegacyHistogramWalk
 
     public LegacyHistogramWalk EqualText(string value, int sortId) => Equal(new Key(0.0, new SqlSortString(value, sortId)));
 
-    private LegacyHistogramWalk Equal(Key value)
+    private LegacyHistogramWalk Equal(Key value, double floorScale = 1.0)
     {
         if (_steps.Count == 0 || value.CompareTo(_minimum) < 0 || value.CompareTo(_steps[^1].Upper) > 0)
         {
@@ -841,7 +835,7 @@ internal sealed class LegacyHistogramWalk
         }
 
         var step = _steps[index];
-        var equal = step.Upper.CompareTo(value) == 0 ? step.EqualRows : Math.Min(step.RangeRows, step.AverageRangeRows);
+        var equal = step.Upper.CompareTo(value) == 0 ? step.EqualRows : Math.Min(step.RangeRows, step.AverageRangeRows * floorScale);
         return new LegacyHistogramWalk(value, true, [new Step(value, 0.0, equal, step.AverageRangeRows)]);
     }
 
@@ -881,10 +875,10 @@ internal sealed class LegacyHistogramWalk
             high is null ? null : new Key(0.0, new SqlSortString(high, sortId)),
             highInclusive);
 
-    private LegacyHistogramWalk Restrict(Key? low, bool lowInclusive, Key? high, bool highInclusive)
+    private LegacyHistogramWalk Restrict(Key? low, bool lowInclusive, Key? high, bool highInclusive, double floorScale = 1.0)
     {
-        var above = low is { } lowValue ? Greater(lowValue, lowInclusive) : null;
-        var below = high is { } highValue ? Less(highValue, highInclusive) : null;
+        var above = low is { } lowValue ? Greater(lowValue, lowInclusive, floorScale) : null;
+        var below = high is { } highValue ? Less(highValue, highInclusive, floorScale) : null;
         if (above is not null && below is not null)
         {
             return above.And(below);
@@ -993,7 +987,7 @@ internal sealed class LegacyHistogramWalk
         return fraction;
     }
 
-    private static (double Rows, double Average) CutRows(double fraction, Step step)
+    private static (double Rows, double Average) CutRows(double fraction, Step step, double floorScale)
     {
         var rows = fraction * step.RangeRows;
         if (rows <= 0.0)
@@ -1001,9 +995,10 @@ internal sealed class LegacyHistogramWalk
             return (rows, 1.0);
         }
 
-        if (step.AverageRangeRows > rows)
+        var floor = step.AverageRangeRows * floorScale;
+        if (floor > rows)
         {
-            rows = Math.Min(step.AverageRangeRows, step.RangeRows);
+            rows = Math.Min(floor, step.RangeRows);
         }
 
         return (rows, step.AverageRangeRows);

@@ -94,7 +94,8 @@ public static class CascadesEngine
 
         var activeRegistry = registry ?? EngineRuleRegistry.CreateDefault();
         var localJoinHints = LocalJoinHints(rootOp).ToList();
-        var memo = new EngineMemo(colRefs, catalog) { ExpandNAryJoins = localJoinHints.Count == 0 && !HasJoinHint(hints ?? [], OptimizerHintKind.ForceOrder) && Environment.GetEnvironmentVariable("SS_NARY") is not null };
+        var memo = new EngineMemo(colRefs, catalog) { ExpandNAryJoins = catalog?.EnabledGlobalTraceFlags?.Contains(9111) != true && !StatementHints.QueryTraceOnFlags([.. hints ?? []]).Contains(9111) };
+        memo.RowLimit = new WorktableRowLimit(HasJoinHint(hints ?? [], OptimizerHintKind.RobustPlan));
         var rootGroupId = memo.InsertRelOp(rootOp, ceOptions);
         var rootGroup = memo.GetGroup(rootGroupId);
 
@@ -112,6 +113,14 @@ public static class CascadesEngine
         if (ConflictingJoinHint(localJoinHints, forceHash, forceMerge, forceLoop) is { } conflict)
         {
             return new OptimizationResult(null, OptimizationStage.Unmodeled, true, conflict);
+        }
+
+        if (!memo.ExpandNAryJoins && !forceOrder && NAryJoinStarExpansion.HasNAryCluster(rootOp))
+        {
+            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, "No valid physical plan found.")
+            {
+                ErrorNumber = IndexHintResolution.HintsBlockPlan,
+            };
         }
 
         var forceOrderGroup = HasJoinHint(effectiveHints, OptimizerHintKind.OrderGroup);
@@ -270,12 +279,13 @@ public static class CascadesEngine
                 bestPlan is null,
                 bestPlan is null ? "No valid physical plan found." : null)
             {
-                ErrorNumber = bestPlan is null
-                    && !colRefs.SearchDeclined
-                    && (colRefs.HintsForceSearch && SearchIsComplete(rootOp, HintedTables(rootOp))
-                        || (forceHash || forceMerge) && !forceLoop && HasKeylessInnerJoin(rootOp))
-                    ? IndexHintResolution.HintsBlockPlan
-                    : null,
+                ErrorNumber = bestPlan is not null || colRefs.SearchDeclined
+                    ? null
+                    : memo.RowLimit.ErrorNumber
+                        ?? (colRefs.HintsForceSearch && SearchIsComplete(rootOp, HintedTables(rootOp))
+                            || (forceHash || forceMerge) && !forceLoop && HasKeylessInnerJoin(rootOp)
+                                ? IndexHintResolution.HintsBlockPlan
+                                : null),
             },
             bestPlan?.Node);
 
@@ -537,6 +547,7 @@ public static class CascadesEngine
                                 candidate = candidate with { Node = UnderBitmaps(candidate.Node, expr.Op, group, required, costContext.EffectiveDop) };
                             }
 
+                            var enforcedInput = candidate.Node;
                             var enforced = EnginePropertyEnforcer.Enforce(
                                 candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty, group.Properties.MaxCardinality);
                             var sortChildContext = LoopJoinChildContext.Rebind(required.Context, !group.Properties.OuterRefs.IsEmpty);
@@ -553,9 +564,15 @@ public static class CascadesEngine
                                     continue;
                                 }
 
+                                enforcedInput = fullCandidate.Node;
                                 enforced = EnginePropertyEnforcer.Enforce(
                                     fullCandidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty, group.Properties.MaxCardinality);
                             }
+                            if (memo.RowLimit.Refuses(enforced.Node, candidate.Node, enforcedInput, expr, groupId, memo, required.RequiredOrder))
+                            {
+                                continue;
+                            }
+
                             var candidateCost = enforced.Node.Cost.SubtreeCost;
                             if (best is null ? candidateCost < bestCost || Repeats(required) : Replaces(best, enforced, required))
                             {

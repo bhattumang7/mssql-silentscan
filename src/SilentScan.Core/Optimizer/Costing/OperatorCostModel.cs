@@ -541,7 +541,7 @@ public static class OperatorCostModel
             firstCpu /= speedup;
         }
 
-        var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo + predicateCost;
+        var subtree = Saturate(Saturate(predicateCost + Saturate(probe.Cost.SubtreeCost + build.Cost.SubtreeCost)) + Saturate(rawCpu + spillIo));
         var subtreeIo = build.Cost.EffectiveSubtreeIoCost + probe.Cost.EffectiveSubtreeIoCost + spillIo;
         var totalGrant = grant.DesiredKb + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
@@ -734,7 +734,7 @@ public static class OperatorCostModel
         var predicateCost = opts.PredicateUnits * CostConstants.ScalarCpuPerUnit;
         var combined = MergeJoinCostModel.Combine(new MergeJoinCombineInput
         {
-            ScalarSubtreeCost = predicateCost,
+            ScalarSubtreeCost = opts.PredicateUnits,
             Local = new MergeJoinLocalInput
             {
                 EngineJoinType = RowGoalModel.EngineJoinType(opts.Kind),
@@ -760,7 +760,7 @@ public static class OperatorCostModel
         var local = combined.Local.Last;
         var subtree = opts.RowGoal > 0.0
             ? combined.Lines.InitialAtGoal(opts.RowGoal)
-            : left.Cost.SubtreeCost + right.Cost.SubtreeCost + local.Cpu + local.Io + (opts.Kind == JoinKind.RightSemi ? predicateCost : 0.0);
+            : local.Cpu + local.Io + predicateCost + left.Cost.SubtreeCost + right.Cost.SubtreeCost;
         var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + local.Io;
         var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
         return new OperatorCost(local.Io, local.Cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo, combined.Lines);

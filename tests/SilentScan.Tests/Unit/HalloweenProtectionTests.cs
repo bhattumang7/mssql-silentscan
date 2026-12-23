@@ -338,6 +338,7 @@ public sealed class HalloweenProtectionTests
     [InlineData("SET A = 5", true)]
     [InlineData("SET A = @v", true)]
     [InlineData("SET A = A", true)]
+    [InlineData("SET A = Target.A", true)]
     [InlineData("SET A = A + 1", false)]
     [InlineData("SET A += 1", false)]
     public void UpdateTarget_MarksConstantWrites(string set, bool constant)
@@ -345,6 +346,65 @@ public sealed class HalloweenProtectionTests
         var target = SqlAlgebrizer.Bind(Parse($"UPDATE dbo.Target {set};"), Catalog()).Target!;
 
         Assert.Equal(constant, Assert.Single(target.Writes).IsConstant);
+    }
+
+    [Theory]
+    [InlineData("WHERE B = 3", true)]
+    [InlineData("WHERE A > 0 AND 3 = B", true)]
+    [InlineData("WHERE B > 3", false)]
+    [InlineData("WHERE B = 3 OR A = 1", false)]
+    [InlineData("WHERE B = 3.5", false)]
+    public void UpdateTarget_AColumnFixedByThePredicateIsAConstantWrite(string where, bool constant)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(Table("Target") with
+        {
+            Columns =
+            [
+                new CatalogColumn("A", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("B", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+            ],
+        });
+
+        var target = SqlAlgebrizer.Bind(Parse($"UPDATE dbo.Target SET A = B {where};"), catalog).Target!;
+
+        Assert.Equal(constant, Assert.Single(target.Writes).IsConstant);
+    }
+
+    [Theory]
+    [InlineData("SET A = A + 100000")]
+    [InlineData("SET A = 5")]
+    public void UniqueClusteredKeyThatMovesPartitions_IsSplitAndSorted(string set)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(Table("Target") with
+        {
+            Indexes = [new CatalogIndex("UX", CatalogIndexKind.Index, true, ["A"], [], IsClustered: true)],
+            PartitionSchemeName = "ps",
+            PartitioningColumnName = "A",
+        });
+
+        var (_, result) = Optimize($"UPDATE dbo.Target {set} WHERE A < 50;", catalog, withTarget: true);
+
+        Assert.True(result.Halloween == HalloweenOutcome.BlockingOperator, result.HalloweenDecline ?? result.Plan?.Signature());
+    }
+
+    [Theory]
+    [InlineData("UPDATE dbo.Target SET A = Target.A WHERE A < 50;")]
+    [InlineData("UPDATE dbo.Target SET B = V WHERE V = 3;")]
+    public void KeyThatKeepsItsValue_IsNotSplitAndStillNeedsTheSpool(string sql)
+    {
+        var catalog = new DatabaseCatalog();
+        var column = new CatalogColumn("A", new SqlType(SqlTypeCategory.Int), false, false, false, false);
+        catalog.AddOrReplace(Table("Target") with
+        {
+            Columns = [column, column with { Name = "B" }, column with { Name = "V" }],
+            Indexes = [new CatalogIndex("PK", CatalogIndexKind.Index, true, ["A", "B"], [], IsClustered: true)],
+        });
+
+        var (_, result) = Optimize(sql, catalog, withTarget: true);
+
+        Assert.True(result.Halloween == HalloweenOutcome.EagerSpool, result.HalloweenDecline ?? result.Plan?.Signature());
     }
 
     [Theory]
@@ -386,6 +446,20 @@ public sealed class HalloweenProtectionTests
         var join = new PhysicalPlanNode(kind, "Join", 100.0, 4, OperatorCost.Zero, [Read("Target"), Read("Source")]);
 
         Assert.Equal(satisfied, requirement.Satisfies(join));
+    }
+
+    [Fact]
+    public void InsertOnlyMergeThatSpools_ReportsTheEagerSpool()
+    {
+        var requirement = Requirement("MERGE dbo.Target AS t USING dbo.Source AS s ON t.A = s.A WHEN NOT MATCHED THEN INSERT (A) VALUES (s.A + 1);");
+        var spool = new PhysicalPlanNode(
+            PhysicalOperatorKind.TableSpool, "Table Spool", 100.0, 4, OperatorCost.Zero, [Read("Target")], new PhysicalPlanMetadata { IsHalloweenSpool = true });
+        var join = new PhysicalPlanNode(PhysicalOperatorKind.MergeJoin, "Join", 100.0, 4, OperatorCost.Zero, [spool, Read("Source")]);
+
+        var (outcome, reason) = requirement.Outcome(join);
+
+        Assert.Equal(HalloweenOutcome.EagerSpool, outcome);
+        Assert.Null(reason);
     }
 
     [Theory]
@@ -433,6 +507,23 @@ public sealed class HalloweenProtectionTests
     public void MergeInfo_IsSimpleForReadColumnsThatAreLocatedAndNotUpdated(uint read, uint updated, bool expected)
     {
         Assert.Equal(expected, new HalloweenMergeInfo([updated], [1u]).IsSimpleFor([read]));
+    }
+
+    [Theory]
+    [InlineData(1u, 2u, true)]
+    [InlineData(2u, 2u, false)]
+    [InlineData(3u, 2u, true)]
+    public void MergeInfo_WithoutAnInsertIsSimpleForReadColumnsThatAreNotUpdated(uint read, uint updated, bool expected)
+    {
+        Assert.Equal(expected, new HalloweenMergeInfo([updated], [1u], HasInsert: false).IsSimpleFor([read]));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void MergeInfo_WithNoReadColumnsIsSimpleOnlyWithoutAnInsert(bool hasInsert, bool expected)
+    {
+        Assert.Equal(expected, new HalloweenMergeInfo([2u], [1u], hasInsert).IsSimpleFor(null));
     }
 
     [Theory]

@@ -24,8 +24,8 @@ public sealed class SemiJoinToInnerOverDistinctRule : IEngineRule
             return false;
         }
 
-        var left = context.Memo.GetGroup(expr.ChildGroupIds[0]).Properties;
-        return left.MaxCardinality is null or > 1 && !left.OutputCols.IsEmpty;
+        var left = context.Memo.GetGroup(expr.ChildGroupIds[0]);
+        return left.EstimatedRows > 1.0 && !left.Properties.OutputCols.IsEmpty;
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -36,7 +36,7 @@ public sealed class SemiJoinToInnerOverDistinctRule : IEngineRule
         var right = context.Memo.GetGroup(rightId).Properties;
         var usesRight = join.Predicates.Count > 0
             || (join.ResidualPredicate?.UsedColRefs().Overlaps(right.OutputCols) ?? false);
-        if (!usesRight && right.MaxCardinality is null or > 1)
+        if (!usesRight && context.Memo.GetGroup(rightId).EstimatedRows > 1.0)
         {
             var top = new RelTop(join.Right, 1, null, null, false);
             var topGroupId = context.Memo.InsertRelOpWithChild(top, rightId, context.CeOptions);
@@ -45,8 +45,7 @@ public sealed class SemiJoinToInnerOverDistinctRule : IEngineRule
             yield break;
         }
 
-        if (join.Kind != JoinKind.LeftSemi
-            || join.ResidualPredicate is not null
+        if (join.ResidualPredicate is not null
             || join.Predicates.Count == 0
             || !join.Predicates.All(p => p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual))
         {
@@ -70,11 +69,24 @@ public sealed class SemiJoinToInnerOverDistinctRule : IEngineRule
             yield break;
         }
 
-        if (!right.HasUniqueKey(keySet))
+        var alreadyDistinct = right.HasUniqueKey(keySet);
+        if (alreadyDistinct && join.Kind == JoinKind.LeftAntiSemi)
+        {
+            yield break;
+        }
+
+        if (!alreadyDistinct)
         {
             var distinct = new RelGroupBy(innerRight, keys, keys, HasAggregateExpressions: false);
             innerRight = distinct;
             innerRightId = context.Memo.InsertRelOpWithChild(distinct, innerRightId, context.CeOptions);
+        }
+
+        if (join.Kind == JoinKind.LeftAntiSemi)
+        {
+            yield return EngineSubstitute.FromLogical(
+                new EngineGroupExpr(join with { Right = innerRight }, EquatableList.Of(leftId, innerRightId)));
+            yield break;
         }
 
         var inner = join with { Kind = JoinKind.Inner, Right = innerRight };

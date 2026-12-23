@@ -130,12 +130,4 @@ internal sealed class NAryPlacementState(int comparisonCount, int residualCount)
     public bool[] Comparisons { get; } = new bool[comparisonCount];
 
     public bool[] Residuals { get; } = new bool[residualCount];
-
-    public NAryPlacementState Clone()
-    {
-        var copy = new NAryPlacementState(Comparisons.Length, Residuals.Length);
-        Comparisons.CopyTo(copy.Comparisons, 0);
-        Residuals.CopyTo(copy.Residuals, 0);
-        return copy;
-    }
 }

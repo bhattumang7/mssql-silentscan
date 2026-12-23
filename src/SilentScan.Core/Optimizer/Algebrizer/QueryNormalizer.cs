@@ -248,8 +248,41 @@ public static class QueryNormalizer
             inner = sub;
         }
 
+        var required = ColRefSet.From(pulled.Select(p => p.RightCol));
+        inner = PruneExistenceProjections(inner, residual is null ? required : required.Union(residual.UsedColRefs()));
         var isCorrelated = !LogicalPropertyDeriver.Derive(inner, colTable).OuterRefs.IsEmpty;
         return new RelJoin(outer, inner, kind, EquatableList.From(pulled), residual, IsApply: isCorrelated);
+    }
+
+    private static RelOp PruneExistenceProjections(RelOp op, ColRefSet required)
+    {
+        switch (op)
+        {
+            case RelSelect select:
+                var selectInput = PruneExistenceProjections(select.Child, required.Union(select.Predicate.UsedColRefs()));
+                return ReferenceEquals(selectInput, select.Child) ? select : select with { Child = selectInput };
+            case RelTop top:
+                var topInput = PruneExistenceProjections(top.Child, required);
+                return ReferenceEquals(topInput, top.Child) ? top : top with { Child = topInput };
+            case RelProject project:
+                var kept = project.Assignments.Where(a => required.Contains(a.OutputCol)).ToList();
+                var inputRequired = kept.Aggregate(required, static (set, a) => set.Union(a.Expression.UsedColRefs()));
+                var input = PruneExistenceProjections(project.Child, inputRequired);
+                if (kept.Count == project.Assignments.Count)
+                {
+                    return ReferenceEquals(input, project.Child) ? project : project with { Child = input };
+                }
+
+                if (kept.Count == 0)
+                {
+                    return input;
+                }
+
+                var removed = ColRefSet.From(project.Assignments.Where(a => !required.Contains(a.OutputCol)).Select(a => a.OutputCol));
+                return new RelProject(input, EquatableList.From(project.OutputCols.Where(col => !removed.Contains(col))), EquatableList.From(kept));
+            default:
+                return op;
+        }
     }
 
     private static bool IsNullCheckedDisjunction(ScalarOp predicate) =>

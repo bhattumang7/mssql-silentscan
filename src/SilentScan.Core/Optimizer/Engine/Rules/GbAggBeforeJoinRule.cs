@@ -64,7 +64,9 @@ public sealed class GbAggBeforeJoinRule : IEngineRule
             }
 
             var pushedGbCols = gbSet.Intersect(rightCols).Union(rightJoinCols);
-            if (!pushedGbCols.IsSubsetOf(rightCols) || pushedGbCols.Overlaps(leftCols))
+            if (!pushedGbCols.IsSubsetOf(rightCols)
+                || pushedGbCols.Overlaps(leftCols)
+                || context.Memo.GetGroup(rightId).Properties.HasUniqueKey(pushedGbCols))
             {
                 continue;
             }
