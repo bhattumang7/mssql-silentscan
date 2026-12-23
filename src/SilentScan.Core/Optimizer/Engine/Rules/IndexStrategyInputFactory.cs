@@ -167,6 +167,7 @@ public static class IndexStrategyInputFactory
             })
         {
             Callees = IndexStrategyIndexBuildCallees.From(sources),
+            Sources = sources,
             PredicateConjuncts = conjuncts,
             Selectivity = request.Selectivity,
         };

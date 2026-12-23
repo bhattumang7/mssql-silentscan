@@ -175,8 +175,8 @@ public static class JoinCardinalityEstimator
                     var eq = eqOnly[0];
                     var exposedCol = isLeftExposed ? eq.LeftColumnName : eq.RightColumnName;
                     var otherCol = isLeftExposed ? eq.RightColumnName : eq.LeftColumnName;
-                    var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
-                    var otherStat = HistogramEvaluator.FindLeadingColumnStatistics(other.Table, otherCol);
+                    var exposedStat = LeadingHistogram(exposed, exposedCol, options);
+                    var otherStat = LeadingHistogram(other, otherCol, options);
                     dExposed = ResolveJoinColumnDistinct(exposed, exposedCol, exposedStat, useSimple, options.Estimator) ?? Math.Sqrt(cExposed);
                     dOther = ResolveJoinColumnDistinct(other, otherCol, otherStat, useSimple, options.Estimator) ?? Math.Sqrt(cOther);
                 }
@@ -234,6 +234,9 @@ public static class JoinCardinalityEstimator
             ? CardinalityConstants.ApplyRowFloor(raw, options.DisableOneRowFloor)
             : Math.Max(0.0, raw);
     }
+
+    private static CatalogStatisticsInfo? LeadingHistogram(JoinInput input, string columnName, CardinalityModelOptions options) =>
+        Engine.Cardinality.WalkHistogram.ForUniqueColumn(input.Table, columnName, HistogramEvaluator.FindLeadingColumnStatistics(input.Table, columnName), input.BaseRows, options);
 
     private static double EstimateInnerSelectivity(
         JoinInput left,
@@ -308,8 +311,8 @@ public static class JoinCardinalityEstimator
             if (eqPreds.Count == 1)
             {
                 var eq = eqPreds[0];
-                var leftStat = HistogramEvaluator.FindLeadingColumnStatistics(left.Table, eq.LeftColumnName);
-                var rightStat = HistogramEvaluator.FindLeadingColumnStatistics(right.Table, eq.RightColumnName);
+                var leftStat = LeadingHistogram(left, eq.LeftColumnName, options);
+                var rightStat = LeadingHistogram(right, eq.RightColumnName, options);
                 dL = ResolveJoinColumnDistinct(left, eq.LeftColumnName, leftStat, useSimple, options.Estimator) ?? Math.Sqrt(cL);
                 dR = ResolveJoinColumnDistinct(right, eq.RightColumnName, rightStat, useSimple, options.Estimator) ?? Math.Sqrt(cR);
             }
@@ -363,8 +366,8 @@ public static class JoinCardinalityEstimator
         CardinalityModelOptions options)
     {
         var useSimple = UseSimpleContainment(options);
-        var leftStat = HistogramEvaluator.FindLeadingColumnStatistics(left.Table, predicate.LeftColumnName);
-        var rightStat = HistogramEvaluator.FindLeadingColumnStatistics(right.Table, predicate.RightColumnName);
+        var leftStat = LeadingHistogram(left, predicate.LeftColumnName, options);
+        var rightStat = LeadingHistogram(right, predicate.RightColumnName, options);
 
         if (predicate.Operator != ComparisonOperator.Equal)
         {
@@ -533,8 +536,8 @@ public static class JoinCardinalityEstimator
         var otherCol = isLeftExposed ? pred.RightColumnName : pred.LeftColumnName;
         var op = isLeftExposed ? pred.Operator : Ir.ScalarOp.FlipComparison(pred.Operator);
 
-        var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
-        var otherStat = HistogramEvaluator.FindLeadingColumnStatistics(other.Table, otherCol);
+        var exposedStat = LeadingHistogram(exposed, exposedCol, options);
+        var otherStat = LeadingHistogram(other, otherCol, options);
         if (exposedStat is not null && otherStat is not null
             && exposedStat.HistogramSteps.Count > 0 && otherStat.HistogramSteps.Count > 0)
         {
@@ -584,8 +587,8 @@ public static class JoinCardinalityEstimator
         distinctCountDExposed = null;
         var exposedCol = isLeftExposed ? pred.LeftColumnName : pred.RightColumnName;
         var otherCol = isLeftExposed ? pred.RightColumnName : pred.LeftColumnName;
-        var exposedStat = HistogramEvaluator.FindLeadingColumnStatistics(exposed.Table, exposedCol);
-        var otherStat = HistogramEvaluator.FindLeadingColumnStatistics(other.Table, otherCol);
+        var exposedStat = LeadingHistogram(exposed, exposedCol, options);
+        var otherStat = LeadingHistogram(other, otherCol, options);
 
         if (exposedStat is not null && otherStat is not null
             && exposedStat.HistogramSteps.Count > 0 && otherStat.HistogramSteps.Count > 0)

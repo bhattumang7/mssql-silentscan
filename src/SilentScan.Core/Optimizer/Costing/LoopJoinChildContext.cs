@@ -49,6 +49,26 @@ public static class LoopJoinChildContext
         };
     }
 
+    public static LoopJoinContext? Rebind(LoopJoinContext? parent, bool childHasUnboundParameters)
+    {
+        if (parent is null)
+        {
+            return null;
+        }
+
+        var child = new LoopJoinContext
+        {
+            GoalRewinds = childHasUnboundParameters
+                ? parent.GoalRewinds
+                : CorrelatedExecutionModel.Handle(parent.GoalRewinds + parent.GoalRebinds),
+            GoalRebinds = childHasUnboundParameters ? parent.GoalRebinds : 0.0,
+            Ordered = parent.Ordered,
+            Executions = parent.Executions,
+            ExecutionRows = parent.ExecutionRows,
+        };
+        return child == new LoopJoinContext() ? null : child;
+    }
+
     public static LoopJoinContext Spool(LoopJoinContext parent)
     {
         ArgumentNullException.ThrowIfNull(parent);

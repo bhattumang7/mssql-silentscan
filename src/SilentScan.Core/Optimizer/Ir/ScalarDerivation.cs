@@ -201,6 +201,7 @@ public sealed partial class ScalarDerivation
                 child.Operator.Coercibility = insertion.Coercibility;
                 break;
             case CastOutcome.ConversionAdded:
+                CheckConversionDeterminism(child.Operator.Type.Xvt, insertion.Target.Xvt, 0);
                 var request = new ConvertRequest(Arena, insertion.Target, child, insertion.Coercibility, insertion.ConversionFlags, insertion.Style, null);
                 var converted = ConvertNodeBinding.Generate(request, _session);
                 converted.Operator.TypeDerived = true;

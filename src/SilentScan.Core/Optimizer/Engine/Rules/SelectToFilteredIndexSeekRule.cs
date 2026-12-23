@@ -29,7 +29,11 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
 
         var get = seekCtx.Get;
         var table = get.Table;
-        var queryConstraint = ConstraintProperty.ExtractFromScalar(seekCtx.Select.Predicate, context.Group.Properties.EquivalenceClasses);
+        var queryConstraint = ConstraintProperty.ExtractFromScalar(
+            seekCtx.Select.Predicate,
+            ColRefSet.From(get.ColumnBindings.Select(binding => binding.ColRef)),
+            context.Group.Properties.EquivalenceClasses,
+            context.Memo.ColRefs);
 
         foreach (var index in table.Indexes)
         {
@@ -41,8 +45,8 @@ public sealed class SelectToFilteredIndexSeekRule : IEngineRule
                 continue;
             }
 
-            var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(index.FilterDefinition, get.ColumnBindings, context.Memo.ColRefs);
-            if (filterConstraint.Domains.Count == 0 || !queryConstraint.Implies(filterConstraint))
+            var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(index.FilterDefinition, get.ColumnBindings, context.Memo.ColRefs, out var hasResidual);
+            if (hasResidual || filterConstraint.Domains.Count == 0 || !queryConstraint.Implies(filterConstraint))
             {
                 continue;
             }

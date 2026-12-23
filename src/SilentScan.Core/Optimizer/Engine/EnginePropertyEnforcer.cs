@@ -18,7 +18,9 @@ public static class EnginePropertyEnforcer
         RequiredProperties required,
         ColRefEquivalenceClasses equivalences,
         ColRefTable colRefs,
-        CostModelContext costContext)
+        CostModelContext costContext,
+        int outputColumns,
+        bool childHasUnboundParameters)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(required);
@@ -30,7 +32,7 @@ public static class EnginePropertyEnforcer
 
         if (!current.IsParallel && required.Parallel && costContext.EffectiveDop > 1)
         {
-            current = EnforceExchange(current, requiredParallel: true, isOrderPreserving: false, required.RowGoal, costContext);
+            current = EnforceExchange(current, requiredParallel: true, sortColumns: 0, required.RowGoal, costContext, outputColumns);
         }
 
         var supportsBackwardScan = !current.IsParallel && SupportsBackwardScan(current.Node);
@@ -42,7 +44,7 @@ public static class EnginePropertyEnforcer
                 equivalences,
                 allowBackwardScan: supportsBackwardScan))
         {
-            current = EnforceSort(current, required, colRefs, costContext);
+            current = EnforceSort(current, required, colRefs, costContext, childHasUnboundParameters);
         }
 
         if (current.IsParallel != required.Parallel && costContext.EffectiveDop > 1)
@@ -50,9 +52,10 @@ public static class EnginePropertyEnforcer
             current = EnforceExchange(
                 current,
                 required.Parallel,
-                isOrderPreserving: !required.Parallel && required.RequiredOrder.Count > 0,
+                sortColumns: required.Parallel ? 0 : required.RequiredOrder.Count,
                 required.RowGoal,
-                costContext);
+                costContext,
+                outputColumns);
         }
 
         return current;
@@ -62,14 +65,15 @@ public static class EnginePropertyEnforcer
         DeliveredPlan current,
         RequiredProperties required,
         ColRefTable colRefs,
-        CostModelContext costContext)
+        CostModelContext costContext,
+        bool childHasUnboundParameters)
     {
         var sortCost = OperatorCostModel.CostSort(
             current.Node.Cost,
             current.Node.EstimatedRows,
             current.Node.AverageRowBytes,
             costContext,
-            new SortOptions(BatchMode: current.IsBatchMode));
+            new SortOptions(BatchMode: current.IsBatchMode, ChildHasUnboundParameters: childHasUnboundParameters));
         var sortKeys = required.RequiredOrder
             .Select(k => new SortKey(colRefs.Get(k.ColRef).BaseColumnName ?? colRefs.Get(k.ColRef).DebugName, k.Descending))
             .ToList();
@@ -94,17 +98,19 @@ public static class EnginePropertyEnforcer
     private static DeliveredPlan EnforceExchange(
         DeliveredPlan current,
         bool requiredParallel,
-        bool isOrderPreserving,
+        int sortColumns,
         double rowGoal,
-        CostModelContext costContext)
+        CostModelContext costContext,
+        int outputColumns)
     {
+        var isOrderPreserving = sortColumns > 0;
         var exchCost = OperatorCostModel.CostExchange(
             current.Node.Cost,
             current.Node.EstimatedRows,
             current.Node.AverageRowBytes,
-            outputColumns: Math.Max(1, current.Node.AverageRowBytes / 8),
+            outputColumns: outputColumns,
             effectiveDop: costContext.EffectiveDop,
-            new ExchangeOptions(IsOrderPreserving: isOrderPreserving));
+            new ExchangeOptions(IsOrderPreserving: isOrderPreserving, CompatibilityLevel: costContext.CompatibilityLevel));
         var desc = requiredParallel ? "Parallelism (Distribute Streams)" : "Parallelism (Gather Streams)";
         var exchNode = new PhysicalPlanNode(
             PhysicalOperatorKind.ParallelExchange,
@@ -113,7 +119,7 @@ public static class EnginePropertyEnforcer
             current.Node.AverageRowBytes,
             exchCost,
             [current.Node],
-            new PhysicalPlanMetadata())
+            new PhysicalPlanMetadata { ExchangeOutputColumns = outputColumns })
         {
             DeliveredOrder = isOrderPreserving ? current.Node.DeliveredOrder : [],
             IsParallel = requiredParallel,

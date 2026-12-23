@@ -22,14 +22,15 @@ public sealed partial class ConstraintProperty
             return this;
         }
 
-        var collected = values.Cast<ScaConst>().Where(c => !c.IsNull).Select(c => c.Value).ToList();
+        var constants = values.Cast<ScaConst>().Where(c => !c.IsNull).ToList();
+        var collected = constants.Select(c => ColumnValue(colRef, c.Value, colRefs)).ToList();
         var notNull = collected.Count == values.Count;
         ConstraintDomain? intervals = null;
         if (collected.Count == 0)
         {
             intervals = ConstraintDomain.Contradiction;
         }
-        else if (collected.All(v => CanExtractExactDomain(colRef, v, colRefs)))
+        else if (!constants.Where((c, i) => !CanExtractExactDomain(colRef, c, collected[i], colRefs)).Any())
         {
             intervals = ConstraintDomain.FromInList(collected, isNot: false);
         }

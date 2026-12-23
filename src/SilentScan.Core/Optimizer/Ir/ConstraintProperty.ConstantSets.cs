@@ -91,7 +91,7 @@ public sealed partial class ConstraintProperty
             return classes;
         }
 
-        var firstByValue = new Dictionary<(SqlType Type, decimal? Number, string? Text), ColRefId>();
+        var firstByValue = new Dictionary<(SqlType Type, decimal? Number, long? Ticks, string? Text), ColRefId>();
         var induced = classes;
         foreach (var column in _domains.Keys)
         {
@@ -102,14 +102,14 @@ public sealed partial class ConstraintProperty
 
             var domain = GetDomain(column);
 
-            (SqlType Type, decimal? Number, string? Text) key;
+            (SqlType Type, decimal? Number, long? Ticks, string? Text) key;
             if (domain.Intervals is [var only] && !domain.AllowsNull && IsSingleValued(only))
             {
-                key = (type, only.Low.NumericValue, only.Low.StringValue);
+                key = (type, only.Low.NumericValue, only.Low.TemporalTicks, only.Low.TemporalTicks is null ? only.Low.StringValue : null);
             }
             else if (domain.Intervals.Count == 0 && domain.AllowsNull)
             {
-                key = (type, null, null);
+                key = (type, null, null, null);
             }
             else
             {

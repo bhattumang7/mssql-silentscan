@@ -57,16 +57,21 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             leftGroup.Stats, eqPreds.Select(p => p.LeftCol).Distinct().ToList(), false, context.CeOptions).EstimatedRows;
         var rightDistinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
             rightGroup.Stats, eqPreds.Select(p => p.RightCol).Distinct().ToList(), false, context.CeOptions).EstimatedRows;
+        var hasResidual = HasResidual(join, eqPreds);
+        var withoutResidual = hasResidual ? EstimateWithoutResidual(join, eqPreds, leftGroup, rightGroup, context) : (JoinWithoutResidualEstimate?)null;
         var mergeOpts = new MergeJoinOptions(
             Kind: join.Kind,
             IsManyToMany: isManyToMany,
             LeftDistinct: leftDistinct,
             RightDistinct: rightDistinct,
-            RowGoal: context.RequiredProperties.RowGoal);
+            RowGoal: context.RequiredProperties.RowGoal,
+            KeyColumnCount: eqPreds.Count,
+            HasResidual: hasResidual,
+            WithoutResidual: withoutResidual);
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
 
-        var leftRowGoal = CalculateChildsRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
-        var rightRowGoal = CalculateChildsRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
+        var leftRowGoal = RowGoalModel.CalculateChildsRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal).RowGoal;
+        var rightRowGoal = RowGoalModel.CalculateChildsRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal).RowGoal;
 
         foreach (var (leftKeys, rightKeys) in BuildCandidateOrders(eqPreds, context.RequiredProperties.RequiredOrder, group.Properties.EquivalenceClasses))
         {
@@ -91,7 +96,15 @@ public sealed class JoinToMergeJoinRule : IEngineRule
                 group.AverageRowBytes,
                 cost,
                 [leftPlan.Node, rightPlan.Node],
-                new PhysicalPlanMetadata(JoinKind: join.Kind) { IsManyToMany = isManyToMany, JoinPredicates = joinPreds, MergeLeftDistinct = leftDistinct, MergeRightDistinct = rightDistinct })
+                new PhysicalPlanMetadata(JoinKind: join.Kind, KeyColumnCount: eqPreds.Count)
+                {
+                    IsManyToMany = isManyToMany,
+                    JoinPredicates = joinPreds,
+                    MergeLeftDistinct = leftDistinct,
+                    MergeRightDistinct = rightDistinct,
+                    HasResidual = hasResidual,
+                    MergeWithoutResidual = withoutResidual,
+                })
             {
                 IsParallel = parallel,
             };
@@ -116,20 +129,41 @@ public sealed class JoinToMergeJoinRule : IEngineRule
         }
     }
 
-    private static double CalculateChildsRowGoal(double childCard, double outCard, double parentGoal)
+    private static bool HasResidual(RelJoin join, List<JoinColPredicate> eqPreds) =>
+        join.ResidualPredicate is not null || eqPreds.Count != join.Predicates.Count;
+
+    private static JoinWithoutResidualEstimate EstimateWithoutResidual(
+        RelJoin join,
+        List<JoinColPredicate> eqPreds,
+        EngineGroup left,
+        EngineGroup right,
+        EngineRuleContext context)
     {
-        if (parentGoal <= 0.0 || parentGoal > outCard || childCard <= 0.0 || outCard <= 0.0)
-        {
-            return 0.0;
-        }
+        var keysOnly = join with { Predicates = EquatableList.From(eqPreds), ResidualPredicate = null };
 
-        var childGoal = parentGoal * (childCard / outCard);
-        if (childGoal < 1.0)
-        {
-            childGoal = 1.0;
-        }
+        double Estimate(JoinKind kind) => JoinCeCalculator.EstimateJoin(
+            left.Stats,
+            right.Stats,
+            keysOnly with { Kind = kind },
+            context.Memo.ColRefs,
+            context.CeOptions,
+            left.Properties,
+            right.Properties).EstimatedRows;
 
-        return childCard <= childGoal ? 0.0 : childGoal;
+        var output = Estimate(join.Kind);
+        var leftAnti = join.Kind switch
+        {
+            JoinKind.LeftOuter or JoinKind.FullOuter => Estimate(JoinKind.LeftAntiSemi),
+            JoinKind.LeftAntiSemi => output,
+            _ => 0.0,
+        };
+        var rightAnti = join.Kind switch
+        {
+            JoinKind.RightOuter or JoinKind.FullOuter => Estimate(JoinKind.RightAntiSemi),
+            JoinKind.RightAntiSemi => output,
+            _ => 0.0,
+        };
+        return new JoinWithoutResidualEstimate(output, leftAnti, rightAnti);
     }
 
     private static IEnumerable<(EquatableList<ColRefSortKey> LeftKeys, EquatableList<ColRefSortKey> RightKeys)> BuildCandidateOrders(

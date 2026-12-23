@@ -14,7 +14,7 @@ public sealed class CDistributionHistogramTests
 
     private static double FilteredRows(WalkHistogram histogram, int code, int compatibilityLevel)
     {
-        Assert.True(EngineHistogramIntervalFilter.TryFilter(histogram, [new IntervalElement(10, code)], compatibilityLevel, out var result));
+        Assert.True(EngineHistogramIntervalFilter.TryFilter(histogram, [new IntervalElement(10, code)], false, compatibilityLevel, out var result));
         Assert.NotNull(result);
         return result.TotalRows;
     }
@@ -61,7 +61,7 @@ public sealed class CDistributionHistogramTests
     [InlineData(15, 0, 150, 0.0)]
     public void CombinedComparisonCodesAreTranslated(int value, int code, int compatibilityLevel, double expectedRows)
     {
-        Assert.True(EngineHistogramIntervalFilter.TryFilter(Sample(), [new IntervalElement(value, code)], compatibilityLevel, out var result));
+        Assert.True(EngineHistogramIntervalFilter.TryFilter(Sample(), [new IntervalElement(value, code)], false, compatibilityLevel, out var result));
         Assert.NotNull(result);
         Assert.Equal(expectedRows, result.TotalRows, 9);
     }
@@ -82,6 +82,34 @@ public sealed class CDistributionHistogramTests
         var selectivity = EngineHistogramJoinWalk.EstimateSelectivity(Sample(), Histogram(0.0, 0.0), EngineHistogramIntervalFilter.Equal, (HistogramJoinKind)kind);
 
         Assert.Equal(expected, selectivity);
+    }
+
+    [Theory]
+    [InlineData((int)HistogramWalkerKind.Linear)]
+    [InlineData((int)HistogramWalkerKind.ContainmentBased)]
+    public void StepByStepWalkersMatchEveryStepOfAnIdenticalHistogram(int walker)
+    {
+        var selectivity = EngineHistogramJoinWalk.EstimateSelectivity(
+            Sample(),
+            Sample(),
+            EngineHistogramIntervalFilter.Equal,
+            HistogramJoinKind.Inner,
+            walker: (HistogramWalkerKind)walker);
+
+        Assert.NotNull(selectivity);
+        Assert.Equal(22.0 / 196.0, selectivity.Value, 9);
+    }
+
+    [Theory]
+    [InlineData((int)HistogramWalkerKind.Coarse, 18.4)]
+    [InlineData((int)HistogramWalkerKind.Linear, 22.0)]
+    [InlineData((int)HistogramWalkerKind.ContainmentBased, 22.0)]
+    public void JoinOutputHistogramHoldsTheJoinedRows(int walker, double rows)
+    {
+        var output = EngineHistogramJoinWalk.JoinOutput(Sample(), Sample(), EngineHistogramIntervalFilter.Equal, false, (HistogramWalkerKind)walker);
+
+        Assert.NotNull(output);
+        Assert.Equal(rows, output.TotalRows, 9);
     }
 
     [Fact]

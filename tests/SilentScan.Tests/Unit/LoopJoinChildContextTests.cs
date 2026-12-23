@@ -81,6 +81,71 @@ public sealed class LoopJoinChildContextTests
         Assert.Equal(new LoopJoinContext { Executions = 3.0, ExecutionRows = 4.0, Ordered = true }, child);
     }
 
+    [Theory]
+    [InlineData(false, 9.0, 0.0)]
+    [InlineData(true, 4.0, 5.0)]
+    public void OnlyAChildWithParametersKeepsItsRebinds(bool unbound, double rewinds, double rebinds)
+    {
+        var parent = new LoopJoinContext { GoalRewinds = 4.0, GoalRebinds = 5.0, Executions = 2.0, ExecutionRows = 3.0, Ordered = true };
+
+        var child = LoopJoinChildContext.Rebind(parent, unbound);
+
+        Assert.Equal(new LoopJoinContext { GoalRewinds = rewinds, GoalRebinds = rebinds, Executions = 2.0, ExecutionRows = 3.0, Ordered = true }, child);
+    }
+
+    [Fact]
+    public void RebindOfNoContextStaysNoContext()
+    {
+        Assert.Null(LoopJoinChildContext.Rebind(null, false));
+        Assert.Null(LoopJoinChildContext.Rebind(new LoopJoinContext(), false));
+    }
+
+    private static readonly OperatorCost RepeatableChild = new(
+        0.0,
+        0.0,
+        1.0,
+        Lines: OptCostLines.FromTotals(0.5, 1.0, 0.1, 0.2, 0.3, 0.4, 100.0, CpuIo.Zero));
+
+    private static readonly CostModelContext SerialContext = new(EffectiveDop: 1, CostThresholdForParallelism: 5, AvailableMemoryBytes: 256.0 * 1024.0 * 1024.0, CompatibilityLevel: 160);
+
+    [Theory]
+    [InlineData(false, 0.2)]
+    [InlineData(true, 0.4)]
+    public void RepeatedSortRereadsItsRunsWithoutTheRowCopy(bool unbound, double childRebind)
+    {
+        var sort = OperatorCostModel.CostSort(RepeatableChild, 100.0, 64, SerialContext, new SortOptions(ChildHasUnboundParameters: unbound));
+
+        var reread = sort.CpuCost - 64e-9 + sort.IoCost;
+        Assert.Equal(sort.CpuCost + sort.IoCost + 1.0, sort.Lines!.InitialAtGoal(0.0), precision: 12);
+        Assert.Equal(reread + 0.2, sort.Lines.RewindAtGoal(0.0), precision: 12);
+        Assert.Equal(reread + childRebind, sort.Lines.RebindAtGoal(0.0), precision: 12);
+    }
+
+    [Fact]
+    public void RepeatedStreamAggregateRewindsItsChildOneGroupAtATimeForTheFirstRow()
+    {
+        var child = RepeatableChild.Lines!;
+
+        var lines = OperatorCostModel.CostStreamAggregate(RepeatableChild, 100.0, 10.0, false, SerialContext).Lines!;
+
+        Assert.Equal(child.Rewind(10.0) - child.Initial(10.0), lines.Rewind(1.0) - lines.Initial(1.0), precision: 12);
+        Assert.Equal(0.2 - 1.0, lines.RewindAtGoal(0.0) - lines.InitialAtGoal(0.0), precision: 12);
+        Assert.Equal(lines.RewindAtGoal(0.0), lines.RebindAtGoal(0.0), precision: 12);
+    }
+
+    [Theory]
+    [InlineData(false, 0.2)]
+    [InlineData(true, 0.4)]
+    public void RepeatedHashAggregateReadsItsChildAgain(bool unbound, double childLast)
+    {
+        var options = new HashAggregateOptions(ChildHasUnboundParameters: unbound);
+
+        var lines = OperatorCostModel.CostHashAggregate(RepeatableChild, 100.0, 10.0, SerialContext, options).Lines!;
+
+        Assert.Equal(childLast - 1.0, lines.RebindAtGoal(0.0) - lines.InitialAtGoal(0.0), precision: 12);
+        Assert.Equal(0.2 - 1.0, lines.RewindAtGoal(0.0) - lines.InitialAtGoal(0.0), precision: 12);
+    }
+
     [Fact]
     public void RequiredPropertiesWithDifferentContextsAreDifferentRequests()
     {

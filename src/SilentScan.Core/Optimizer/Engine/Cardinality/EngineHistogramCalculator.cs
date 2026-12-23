@@ -28,7 +28,45 @@ public static class EngineHistogramCalculator
             return EvaluateStringInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options, columnType);
         }
 
+        if (stat.UniqueColumnRebuild
+            && options.Estimator == CardinalityEstimator.New
+            && TryRebuiltInterval(stat, low, lowInclusive, high, highInclusive, options, columnType) is { } rebuilt)
+        {
+            return rebuilt;
+        }
+
         return HistogramEvaluator.EvaluateInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options);
+    }
+
+    private static double? TryRebuiltInterval(
+        CatalogStatisticsInfo stat,
+        object? low,
+        bool lowInclusive,
+        object? high,
+        bool highInclusive,
+        CardinalityModelOptions options,
+        TypeInference.SqlType? columnType)
+    {
+        var elements = new List<IntervalElement>();
+        if (low is not null)
+        {
+            elements.Add(new IntervalElement(low, lowInclusive ? EngineHistogramIntervalFilter.GreaterThanOrEqual : EngineHistogramIntervalFilter.GreaterThan));
+        }
+
+        if (high is not null)
+        {
+            elements.Add(new IntervalElement(high, highInclusive ? EngineHistogramIntervalFilter.LessThanOrEqual : EngineHistogramIntervalFilter.LessThan));
+        }
+
+        if (elements.Count == 0
+            || WalkHistogram.Build(stat, columnType) is not { } histogram
+            || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, false, options.IntervalTranslationLevel, out var filtered)
+            || filtered is not { TotalRows: > 0.0 })
+        {
+            return null;
+        }
+
+        return CardinalityConstants.ClampSelectivity(EngineHistogramJoinWalk.Clamp(filtered.TotalRows / histogram.TotalRows));
     }
 
     private static double EvaluateStringInterval(
@@ -85,7 +123,7 @@ public static class EngineHistogramCalculator
         }
 
         if (elements.Count == 0
-            || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, options.IntervalTranslationLevel, out var filtered)
+            || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, false, options.IntervalTranslationLevel, out var filtered)
             || filtered is null
             || filtered.TotalRows <= 0.0
             || tableRows <= 0.0

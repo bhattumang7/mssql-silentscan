@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 using SilentScan.Core.TypeInference;
 
@@ -153,7 +154,8 @@ internal sealed class EngineSqlSortOrder
         }
 
         if (!EqualityMatchesCaseInsensitiveKeyCompare(columnType.Collation)
-            && !(SortKeyIdOf(columnType.Collation) is BinarySortId or 51 && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar))
+            && !(SortKeyIdOf(columnType.Collation) is BinarySortId or 51 && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar)
+            && !IsWideBinary(columnType, literal))
         {
             return false;
         }
@@ -163,6 +165,13 @@ internal sealed class EngineSqlSortOrder
 
     public static int CompareStrings(SqlType? columnType, string left, string right)
     {
+        if (columnType is not null && IsWideBinary(columnType, left) && IsWideBinary(columnType, right))
+        {
+            return columnType.Collation!.Name.Contains("BIN2", StringComparison.OrdinalIgnoreCase)
+                ? CompareWideBinary2(left, right)
+                : CompareWideBinary(left, right);
+        }
+
         if (columnType is not null
             && columnType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
             && SortKeyIdOf(columnType.Collation) is { } sortId
@@ -174,6 +183,50 @@ internal sealed class EngineSqlSortOrder
         }
 
         throw new UnmodeledEstimateException("Ordering string constants on a column whose collation has no modelled sort order is not modelled.");
+    }
+
+    private static bool IsWideBinary(SqlType columnType, string text) =>
+        columnType.IsUnicodeString
+        && SortKeyIdOf(columnType.Collation) == BinarySortId
+        && !text.Any(char.IsSurrogate);
+
+    private static int CompareWideBinary2(string left, string right)
+    {
+        for (var i = 0; i < Math.Max(left.Length, right.Length); i++)
+        {
+            var leftUnit = i < left.Length ? left[i] : ' ';
+            var rightUnit = i < right.Length ? right[i] : ' ';
+            if (leftUnit != rightUnit)
+            {
+                return leftUnit.CompareTo(rightUnit) < 0 ? -1 : 1;
+            }
+        }
+
+        return 0;
+    }
+
+    private static int CompareWideBinary(string left, string right)
+    {
+        var trimmedLeft = left.TrimEnd(' ');
+        var trimmedRight = right.TrimEnd(' ');
+        var shorter = Math.Min(trimmedLeft.Length, trimmedRight.Length);
+        for (var i = 0; i < shorter; i++)
+        {
+            int leftUnit = trimmedLeft[i];
+            int rightUnit = trimmedRight[i];
+            if (i > 0)
+            {
+                leftUnit = BinaryPrimitives.ReverseEndianness((ushort)leftUnit);
+                rightUnit = BinaryPrimitives.ReverseEndianness((ushort)rightUnit);
+            }
+
+            if (leftUnit != rightUnit)
+            {
+                return Math.Sign(leftUnit - rightUnit);
+            }
+        }
+
+        return Math.Sign(trimmedLeft.Length - trimmedRight.Length);
     }
 
     public static bool StringDomainOrderIsModelled(SqlType type, string value)

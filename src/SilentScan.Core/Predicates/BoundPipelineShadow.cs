@@ -21,6 +21,16 @@ public sealed record BoundPipelineRecord(string SourcePath, int Line, BoundPipel
 
 public sealed class BoundPipelineShadow
 {
+    private static readonly (string Name, SetOptions Option, bool Incorrect)[] IndexedColumnOptions =
+    [
+        ("ANSI_NULLS", SetOptions.AnsiNulls, false),
+        ("QUOTED_IDENTIFIER", SetOptions.QuotedIdentifier, false),
+        ("CONCAT_NULL_YIELDS_NULL", SetOptions.ConcatNullYieldsNull, false),
+        ("ANSI_WARNINGS", SetOptions.AnsiWarnings, false),
+        ("ANSI_PADDING", SetOptions.AnsiPadding, false),
+        ("NUMERIC_ROUNDABORT", SetOptions.NumericRoundAbort, true),
+    ];
+
     private readonly List<BoundPipelineRecord> records = [];
 
     public IReadOnlyList<BoundPipelineRecord> Records => records;
@@ -33,14 +43,22 @@ public sealed class BoundPipelineShadow
         catalog.DefaultCollation = scanned.DefaultCollation;
         catalog.IsLedgerOn = scanned.IsLedgerOn;
         catalog.IsAnsiNullDefaultOn = scanned.IsAnsiNullDefaultOn;
-        var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction, bool? DefaultNullable)>();
+        var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction, bool? DefaultNullable, IReadOnlyList<string> IncorrectSetOptions)>();
         foreach (var parsed in parseResults)
         {
             var collector = new Collector();
             parsed.Fragment.Accept(collector);
             var nullDefaults = AnsiNullDfltFlowResolver.ResolveSettings(parsed.Fragment);
-            statements.AddRange(collector.Statements.Select(item =>
-                (parsed.SourcePath, item.Statement, item.Variables, collector.Encloses(item.Statement), DefaultNullable(catalog, nullDefaults, item.Statement))));
+            var incorrect = IndexedColumnOptions
+                .Select(option => (option.Name, Statements: SetOptionByStatementResolver.ResolveCertain(parsed.Fragment, option.Option, option.Incorrect)))
+                .ToList();
+            statements.AddRange(collector.Statements.Select(item => (
+                parsed.SourcePath,
+                item.Statement,
+                item.Variables,
+                collector.Encloses(item.Statement),
+                DefaultNullable(catalog, nullDefaults, item.Statement),
+                (IReadOnlyList<string>)incorrect.Where(option => option.Statements.GetValueOrDefault(item.Statement)).Select(option => option.Name).ToList())));
             foreach (var view in collector.Views)
             {
                 Register(catalog, view);
@@ -48,7 +66,7 @@ public sealed class BoundPipelineShadow
         }
 
         ScriptViewColumns.Fill(catalog, parseResults);
-        records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement, item.Variables, item.WithinFunction, item.DefaultNullable)));
+        records.AddRange(statements.Select(item => Bind(catalog, item.SourcePath, item.Statement, item.Variables, item.WithinFunction, item.DefaultNullable, item.IncorrectSetOptions)));
     }
 
     private static bool? DefaultNullable(DatabaseCatalog catalog, Dictionary<TSqlStatement, AnsiNullDfltSetting> settings, TSqlStatement statement)
@@ -98,13 +116,13 @@ public sealed class BoundPipelineShadow
         return types;
     }
 
-    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, TSqlStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction, bool? defaultNullable)
+    private static BoundPipelineRecord Bind(DatabaseCatalog catalog, string sourcePath, TSqlStatement statement, Dictionary<string, DataTypeReference> variables, bool withinFunction, bool? defaultNullable, IReadOnlyList<string> incorrectSetOptions)
     {
-        var (outcome, detail) = Attempt(catalog, statement, Resolve(catalog, variables), withinFunction, defaultNullable);
+        var (outcome, detail) = Attempt(catalog, statement, Resolve(catalog, variables), withinFunction, defaultNullable, incorrectSetOptions);
         return new BoundPipelineRecord(sourcePath, statement.StartLine, outcome, detail);
     }
 
-    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, TSqlStatement statement, Dictionary<string, SqlType> variables, bool withinFunction, bool? defaultNullable)
+    private static (BoundPipelineOutcome Outcome, string Detail) Attempt(DatabaseCatalog catalog, TSqlStatement statement, Dictionary<string, SqlType> variables, bool withinFunction, bool? defaultNullable, IReadOnlyList<string> incorrectSetOptions)
     {
         BindSession? session = null;
         try
@@ -112,7 +130,11 @@ public sealed class BoundPipelineShadow
             session = BindSession.For(catalog);
             if (statement is not SelectStatement select)
             {
-                new DdlStatementBinder(session, catalog.IdentifierComparer) { AnsiNullDefaultOn = defaultNullable }.Bind(statement);
+                new DdlStatementBinder(session, catalog.IdentifierComparer) 
+                {
+                    AnsiNullDefaultOn = defaultNullable,
+                    IncorrectSetOptions = incorrectSetOptions,
+                }.Bind(statement);
                 return (BoundPipelineOutcome.Bound, string.Empty);
             }
 

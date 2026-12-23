@@ -36,6 +36,13 @@ public static class GroupByAndSetOpCeCalculator
         {
             estGroups = 1.0;
         }
+        else if (JoinCeCalculator.UsesCollectionDistinct(childStats, groupByCols, options))
+        {
+            var requested = ColRefSet.From(groupByCols.Where(c => !childStats.Constraints.IsConstant(c)));
+            estGroups = requested.IsEmpty
+                ? CardUtilSql12.CardDistinct(DistinctPlanKind.Trivial, true, childStats.RowCount, () => childStats.RowCount, () => childStats.RowCount)
+                : JoinCeCalculator.LeafColumnsDistinct(childStats, requested, true, options);
+        }
         else if (groupByCols.Count == 1 && childStats.ColumnStats.TryGetValue(groupByCols[0], out var singleInfo))
         {
             estGroups = Math.Min(Math.Max(1.0, childStats.RowCount), ColumnDistinct(childStats, groupByCols[0], singleInfo, options));
@@ -80,7 +87,32 @@ public static class GroupByAndSetOpCeCalculator
         }
 
         estGroups = CardinalityConstants.ApplyRowFloor(estGroups, options.DisableOneRowFloor);
-        return (estGroups, childStats.ScaleRows(estGroups));
+        return (estGroups, WithGroupedHistograms(childStats, childStats.ScaleRows(estGroups), groupByCols, options));
+    }
+
+    private static EngineStatsState WithGroupedHistograms(
+        EngineStatsState childStats,
+        EngineStatsState grouped,
+        IReadOnlyList<ColRefId> groupByCols,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.New)
+        {
+            return grouped;
+        }
+
+        var carried = new List<ColRefStatInfo>();
+        foreach (var column in groupByCols)
+        {
+            if (childStats.ColumnStats.TryGetValue(column, out var childInfo)
+                && grouped.ColumnStats.TryGetValue(column, out var info)
+                && JoinCeCalculator.JoinInputHistogram(childInfo, childStats, column, false, options.IntervalTranslationLevel) is { } histogram)
+            {
+                carried.Add(info with { AlignedHistogram = histogram.Grouped(childStats.RowCount, grouped.RowCount), AlignedDomain = grouped.Constraints.GetDomain(column) });
+            }
+        }
+
+        return grouped.WithColumns(carried);
     }
 
     private const int MaxExpandedGroupingSets = 5;

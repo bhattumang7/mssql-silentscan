@@ -3,6 +3,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
@@ -297,24 +298,97 @@ public sealed partial class ConstraintProperty
 
     public static ConstraintProperty ExtractFromScalar(
         ScalarOp pred,
+        ColRefSet inputColumns,
         ColRefEquivalenceClasses? equivalences = null,
         ColRefTable? colRefs = null)
     {
         ArgumentNullException.ThrowIfNull(pred);
 
-        var bound = LiteralBindingScope.Current == LiteralBinding.SimpleParameterized ? LiteralParameterizer.Apply(pred) : pred;
-        var rejected = ColRefSet.From(bound.UsedColRefs().ToList().Where(bound.IsNullRejecting));
-        return ExtractFromBoundScalar(bound, equivalences, colRefs, rejected);
+        var bound = Bind(pred);
+        return ExtractFromBoundScalar(bound, inputColumns, equivalences, colRefs, RejectedInputColumns(bound, inputColumns));
     }
+
+    public static ConstraintProperty ExtractWithResidual(
+        ScalarOp pred,
+        ColRefSet inputColumns,
+        ColRefEquivalenceClasses? equivalences,
+        ColRefTable? colRefs,
+        out IReadOnlyList<ScalarOp> residual)
+    {
+        ArgumentNullException.ThrowIfNull(pred);
+
+        var bound = Bind(pred);
+        var mergedEq = CollectEquivalences(bound, inputColumns, equivalences ?? ColRefEquivalenceClasses.Empty);
+        var conjuncts = new List<ScalarOp>();
+        PredicateConjuncts.CollectConstraintConjuncts(bound, conjuncts);
+        var consumed = new List<ScalarOp>();
+        var unconsumed = new List<ScalarOp>();
+        foreach (var conjunct in conjuncts.SelectMany(SplitRange))
+        {
+            (IsConsumed(conjunct, inputColumns, colRefs, mergedEq) ? consumed : unconsumed).Add(conjunct);
+        }
+
+        residual = unconsumed;
+        return ExtractCore(new ScaLogical(LogicalBoolOp.And, EquatableList.From(consumed)), inputColumns, colRefs, mergedEq)
+            .AndNotNullColumns(RejectedInputColumns(bound, inputColumns))
+            .PropagateEquivalences(mergedEq, colRefs);
+    }
+
+    private static ScalarOp Bind(ScalarOp pred) =>
+        LiteralBindingScope.Current == LiteralBinding.SimpleParameterized ? LiteralParameterizer.Apply(pred) : pred;
+
+    private static ColRefSet RejectedInputColumns(ScalarOp pred, ColRefSet inputColumns) =>
+        ColRefSet.From(pred.UsedColRefs().ToList().Where(column => inputColumns.Contains(column) && pred.IsNullRejecting(column)));
+
+    private static IEnumerable<ScalarOp> SplitRange(ScalarOp conjunct) => conjunct is ScaBetween { IsNot: false } range
+        ?
+        [
+            new ScaComp(ComparisonOperator.GreaterThanOrEqual, range.Column, range.Low),
+            new ScaComp(ComparisonOperator.LessThanOrEqual, range.Column, range.High),
+        ]
+        : [conjunct];
+
+    private static bool IsConsumed(
+        ScalarOp conjunct,
+        ColRefSet inputColumns,
+        ColRefTable? colRefs,
+        ColRefEquivalenceClasses classes)
+    {
+        if (TryExtractOuterComparison(conjunct, inputColumns, colRefs) is not null || IsInputEquality(conjunct, inputColumns))
+        {
+            return true;
+        }
+
+        if (conjunct is ScaConst constant)
+        {
+            return IsFalseOrNullPredicate(constant);
+        }
+
+        var columns = conjunct.UsedColRefs().ToList();
+        return columns.Count > 0
+            && inputColumns.Contains(columns[0])
+            && columns.TrueForAll(column => column == columns[0] || classes.AreEquivalent(columns[0], column))
+            && BuildsInterval(conjunct, inputColumns, colRefs, classes, residualWanted: true);
+    }
+
+    private static bool IsInputEquality(ScalarOp pred, ColRefSet inputColumns) =>
+        pred is ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef left, Right: ScaColRef right }
+        && inputColumns.Contains(left.ColRef)
+        && inputColumns.Contains(right.ColRef);
+
+    private static bool IsFalseOrNullPredicate(ScaConst constant) =>
+        constant is { IsNull: false, Value: false }
+        || (constant.IsNull && constant.Type is null or { Category: SqlTypeCategory.Bit });
 
     private static ConstraintProperty ExtractFromBoundScalar(
         ScalarOp pred,
+        ColRefSet inputColumns,
         ColRefEquivalenceClasses? equivalences,
         ColRefTable? colRefs,
         ColRefSet notNullColumns)
     {
-        var mergedEq = CollectEquivalences(pred, equivalences ?? ColRefEquivalenceClasses.Empty);
-        return ExtractCore(pred, colRefs, mergedEq)
+        var mergedEq = CollectEquivalences(pred, inputColumns, equivalences ?? ColRefEquivalenceClasses.Empty);
+        return ExtractCore(pred, inputColumns, colRefs, mergedEq)
             .AndNotNullColumns(notNullColumns)
             .PropagateEquivalences(mergedEq, colRefs);
     }
@@ -435,20 +509,20 @@ public sealed partial class ConstraintProperty
         return prop;
     }
 
-    private static ColRefEquivalenceClasses CollectEquivalences(ScalarOp pred, ColRefEquivalenceClasses eq)
+    private static ColRefEquivalenceClasses CollectEquivalences(ScalarOp pred, ColRefSet inputColumns, ColRefEquivalenceClasses eq)
     {
         switch (pred)
         {
             case ScaLogical { Operator: LogicalBoolOp.And } andOp:
                 foreach (var child in andOp.Children)
                 {
-                    eq = CollectEquivalences(child, eq);
+                    eq = CollectEquivalences(child, inputColumns, eq);
                 }
 
                 return eq;
 
             case ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef l, Right: ScaColRef r }
-                when l.ColRef != r.ColRef:
+                when l.ColRef != r.ColRef && inputColumns.Contains(l.ColRef) && inputColumns.Contains(r.ColRef):
                 return eq.AddEquality(l.ColRef, r.ColRef);
 
             default:
@@ -468,6 +542,7 @@ public sealed partial class ConstraintProperty
         ArgumentNullException.ThrowIfNull(colRefs);
 
         var result = Empty;
+        var inputColumns = ColRefSet.From(bindings.Select(binding => binding.ColRef));
         var colMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
         foreach (var b in bindings)
         {
@@ -504,7 +579,7 @@ public sealed partial class ConstraintProperty
             }
 
             var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-            var checkProp = ExtractFromBoundScalar(boundScalar, null, colRefs, ColRefSet.Empty);
+            var checkProp = ExtractFromBoundScalar(boundScalar, inputColumns, null, colRefs, ColRefSet.Empty);
             foreach (var col in checkProp.Domains.Keys)
             {
                 if (colRefs.Get(col).IsNullable && !ExplicitlyForbidsNull(boundScalar, col))
@@ -542,8 +617,16 @@ public sealed partial class ConstraintProperty
     public static ConstraintProperty ExtractFromFilterDefinition(
         string? filterDefinition,
         IReadOnlyList<ColumnBinding> bindings,
-        ColRefTable colRefs)
+        ColRefTable colRefs) =>
+        ExtractFromFilterDefinition(filterDefinition, bindings, colRefs, out _);
+
+    public static ConstraintProperty ExtractFromFilterDefinition(
+        string? filterDefinition,
+        IReadOnlyList<ColumnBinding> bindings,
+        ColRefTable colRefs,
+        out bool hasResidual)
     {
+        hasResidual = false;
         if (string.IsNullOrWhiteSpace(filterDefinition))
         {
             return Empty;
@@ -563,7 +646,13 @@ public sealed partial class ConstraintProperty
         }
 
         var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-        return ExtractFromScalar(boundScalar, colRefs: colRefs);
+        var inputColumns = ColRefSet.From(bindings.Select(binding => binding.ColRef));
+        var conjuncts = new List<ScalarOp>();
+        PredicateConjuncts.CollectConstraintConjuncts(boundScalar, conjuncts);
+        hasResidual = conjuncts.Any(conjunct =>
+            conjunct is ScaLike
+            || !BuildsInterval(conjunct, inputColumns, colRefs, ColRefEquivalenceClasses.Empty, residualWanted: false));
+        return ExtractFromScalar(boundScalar, inputColumns, colRefs: colRefs);
     }
 
     private static bool SpansClasses(ScalarOp pred, ColRefEquivalenceClasses classes)
@@ -572,14 +661,30 @@ public sealed partial class ConstraintProperty
         return columns.Count > 1 && columns.Any(column => !classes.AreEquivalent(columns[0], column));
     }
 
-    private static ConstraintProperty ExtractCore(ScalarOp pred, ColRefTable? colRefs, ColRefEquivalenceClasses classes)
+    private static ConstraintProperty ExtractCore(
+        ScalarOp pred,
+        ColRefSet inputColumns,
+        ColRefTable? colRefs,
+        ColRefEquivalenceClasses classes)
     {
+        if (TryExtractOuterComparison(pred, inputColumns, colRefs) is { } outer)
+        {
+            var isNullSafe = (outer.Mask & ~(LessMask | EqualMask | GreaterMask)) != 0;
+            return (isNullSafe ? Empty : Empty.Constrain(outer.Col, ConstraintDomain.NotNull))
+                .AndComparison(outer.Col, outer.Expr, outer.Mask);
+        }
+
+        if (pred is not ScaLogical { Operator: LogicalBoolOp.And } && !ReadsInputFirst(pred, inputColumns))
+        {
+            return Empty;
+        }
+
         switch (pred)
         {
             case ScaConst { IsNull: false, Value: bool b }:
                 return b ? Empty : Contradiction;
 
-            case ScaConst { IsNull: true }:
+            case ScaConst constant when IsFalseOrNullPredicate(constant):
                 return Contradiction;
 
             case ScaLogical { Operator: LogicalBoolOp.And } andOp:
@@ -589,7 +694,7 @@ public sealed partial class ConstraintProperty
                 PredicateConjuncts.CollectConstraintConjuncts(andOp, conjuncts);
                 foreach (var child in conjuncts)
                 {
-                    acc = acc.Intersect(ExtractCore(child, colRefs, classes));
+                    acc = acc.Intersect(ExtractCore(child, inputColumns, colRefs, classes));
                     if (acc.IsContradiction)
                     {
                         return Contradiction;
@@ -604,15 +709,15 @@ public sealed partial class ConstraintProperty
 
             case ScaLogical { Operator: LogicalBoolOp.Or } orOp:
             {
-                if (orOp.Children.Count == 0)
+                if (orOp.Children.Count == 0 || !orOp.Children.All(child => BuildsInterval(child, inputColumns, colRefs, classes, residualWanted: false)))
                 {
                     return Empty;
                 }
 
-                var acc = ExtractCore(orOp.Children[0], colRefs, classes).PropagateEquivalences(classes, colRefs);
+                var acc = ExtractCore(orOp.Children[0], inputColumns, colRefs, classes).PropagateEquivalences(classes, colRefs);
                 for (var i = 1; i < orOp.Children.Count; i++)
                 {
-                    acc = acc.Union(ExtractCore(orOp.Children[i], colRefs, classes).PropagateEquivalences(classes, colRefs));
+                    acc = acc.Union(ExtractCore(orOp.Children[i], inputColumns, colRefs, classes).PropagateEquivalences(classes, colRefs));
                 }
 
                 return acc;
@@ -620,19 +725,13 @@ public sealed partial class ConstraintProperty
 
             case ScaLogical { Operator: LogicalBoolOp.Not, Children: [var child] }:
             {
-                if (child is ScaComp { IsNullSafe: false } negatedComparison
-                    && TryExtractVariableComparison(negatedComparison, colRefs) is { } negated)
-                {
-                    return Empty.AndComparison(negated.Col, negated.Expr, (LessMask | EqualMask | GreaterMask) ^ negated.Mask);
-                }
-
                 if (child is ScaIsNull { Child: ScaColRef isNullCol } isNullInner)
                 {
                     return Empty.Constrain(isNullCol.ColRef, isNullInner.IsNotNull ? ConstraintDomain.NullOnly : ConstraintDomain.NotNull);
                 }
 
                 var twoValued = IsTwoValuedPredicate(child);
-                var inner = ExtractCore(child, colRefs, classes);
+                var inner = ExtractCore(child, inputColumns, colRefs, classes);
                 if (!inner.IsContradiction && inner._domains.Count == 1 && !inner._domains.First().Value.IsUnconstrained)
                 {
                     var (col, dom) = inner._domains.First();
@@ -650,17 +749,14 @@ public sealed partial class ConstraintProperty
             case ScaIsNull { Child: ScaColRef colRef } isNull:
                 return Empty.Constrain(colRef.ColRef, isNull.IsNotNull ? ConstraintDomain.NotNull : ConstraintDomain.NullOnly);
 
-            case ScaComp cmp when TryExtractVariableComparison(cmp, colRefs) is { } variableComparison:
-                return (cmp.IsNullSafe ? Empty : Empty.Constrain(variableComparison.Col, ConstraintDomain.NotNull))
-                    .AndComparison(variableComparison.Col, variableComparison.Expr, variableComparison.Mask);
-
-            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol, IsNullSafe: false }:
+            case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol, IsNullSafe: false }
+                when inputColumns.Contains(lCol.ColRef) && inputColumns.Contains(rCol.ColRef):
                 return Empty.Constrain(lCol.ColRef, ConstraintDomain.NotNull).Constrain(rCol.ColRef, ConstraintDomain.NotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
             {
-                var rVal = rConst.IsNull ? null : rConst.Value;
-                if (!CanExtractExactDomain(lCol.ColRef, rVal, colRefs))
+                var rVal = rConst.IsNull ? null : ColumnValue(lCol.ColRef, rConst.Value, colRefs);
+                if (!CanExtractExactDomain(lCol.ColRef, rConst, rVal, colRefs))
                 {
                     return Empty;
                 }
@@ -670,8 +766,8 @@ public sealed partial class ConstraintProperty
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
             {
-                var lVal = lConst.IsNull ? null : lConst.Value;
-                if (!CanExtractExactDomain(rCol.ColRef, lVal, colRefs))
+                var lVal = lConst.IsNull ? null : ColumnValue(rCol.ColRef, lConst.Value, colRefs);
+                if (!CanExtractExactDomain(rCol.ColRef, lConst, lVal, colRefs))
                 {
                     return Empty;
                 }
@@ -682,10 +778,10 @@ public sealed partial class ConstraintProperty
             case ScaComp { Left: ScaConst lConst, Right: ScaConst rConst } cmp:
                 return EvaluateConstComparison(cmp.Operator, lConst, rConst, cmp.IsNullSafe) ? Empty : Contradiction;
 
-            case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { IsNull: false, Value: string pat }, IsNot: false }
-                when ExtractLikePrefix(pat) is { Length: > 0 } prefix:
+            case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { IsNull: false, Value: string pat } likeConst, IsNot: false }
+                when ExtractLikePrefix(pat) is { Length: > 0 } prefix && !IsTemporalColumn(likeCol.ColRef, colRefs):
             {
-                if (!CanExtractExactDomain(likeCol.ColRef, prefix, colRefs))
+                if (!CanExtractExactDomain(likeCol.ColRef, likeConst, prefix, colRefs))
                 {
                     return Empty;
                 }
@@ -702,10 +798,10 @@ public sealed partial class ConstraintProperty
 
             case ScaBetween { Column: ScaColRef btwCol, Low: ScaConst low, High: ScaConst high } btw:
             {
-                var lowVal = low.IsNull ? null : low.Value;
-                var highVal = high.IsNull ? null : high.Value;
-                if (!CanExtractExactDomain(btwCol.ColRef, lowVal, colRefs)
-                    || !CanExtractExactDomain(btwCol.ColRef, highVal, colRefs))
+                var lowVal = low.IsNull ? null : ColumnValue(btwCol.ColRef, low.Value, colRefs);
+                var highVal = high.IsNull ? null : ColumnValue(btwCol.ColRef, high.Value, colRefs);
+                if (!CanExtractExactDomain(btwCol.ColRef, low, lowVal, colRefs)
+                    || !CanExtractExactDomain(btwCol.ColRef, high, highVal, colRefs))
                 {
                     return Empty;
                 }
@@ -715,8 +811,9 @@ public sealed partial class ConstraintProperty
 
             case ScaInList { Column: ScaColRef inCol } inList when inList.Values.All(v => v is ScaConst):
             {
-                var values = inList.Values.Cast<ScaConst>().Select(c => c.IsNull ? null : c.Value).ToList();
-                if (values.Any(v => !CanExtractExactDomain(inCol.ColRef, v, colRefs)))
+                var constants = inList.Values.Cast<ScaConst>().ToList();
+                var values = constants.Select(c => c.IsNull ? null : ColumnValue(inCol.ColRef, c.Value, colRefs)).ToList();
+                if (constants.Where((c, i) => !CanExtractExactDomain(inCol.ColRef, c, values[i], colRefs)).Any())
                 {
                     return Empty;
                 }
@@ -729,100 +826,167 @@ public sealed partial class ConstraintProperty
         }
     }
 
-    private readonly record struct VariableComparison(ColRefId Col, ScalarOp Expr, int Mask);
-
-    private static VariableComparison? TryExtractVariableComparison(ScaComp cmp, ColRefTable? colRefs)
+    private static bool BuildsInterval(
+        ScalarOp pred,
+        ColRefSet inputColumns,
+        ColRefTable? colRefs,
+        ColRefEquivalenceClasses classes,
+        bool residualWanted)
     {
-        if (colRefs is null)
-        {
-            return null;
-        }
+        bool Builds(ScalarOp child) => BuildsInterval(child, inputColumns, colRefs, classes, residualWanted);
+        bool Accepts(ColRefId column, ScaConst constant) =>
+            constant.IsNull
+            || (residualWanted
+                ? EngineBuildsInterval(column, constant, colRefs)
+                : CanExtractExactDomain(column, constant, ColumnValue(column, constant.Value, colRefs), colRefs));
 
-        var mask = ComparisonMask(cmp.Operator, cmp.IsNullSafe);
-        ScaColRef column;
-        ScalarOp other;
-        if (cmp.Left is ScaColRef leftColumn)
+        return pred switch
         {
-            column = leftColumn;
-            other = cmp.Right;
-        }
-        else if (cmp.Right is ScaColRef rightColumn)
-        {
-            column = rightColumn;
-            other = cmp.Left;
-            mask = CommuteMask(mask);
-        }
-        else
-        {
-            return null;
-        }
-
-        var hasVariable = false;
-        var resolved = ResolveVariableExpression(other, colRefs, ref hasVariable);
-        if (resolved is null || !hasVariable)
-        {
-            return null;
-        }
-
-        return ScalarTypeBinder.ComparisonKeepsOperandBare(column, resolved, colRefs)
-            ? new VariableComparison(column.ColRef, resolved, mask)
-            : null;
+            ScaConst => true,
+            ScaLogical { Operator: LogicalBoolOp.And } andOp =>
+                ConjunctionBuildsInterval(andOp, inputColumns, colRefs, classes, residualWanted),
+            ScaLogical logical => logical.Children.All(Builds),
+            ScaIsNull { Child: ScaColRef } => true,
+            ScaComp { Left: ScaColRef column, Right: ScaConst value } => Accepts(column.ColRef, value),
+            ScaComp { Left: ScaConst value, Right: ScaColRef column } => Accepts(column.ColRef, value),
+            ScaBetween { Column: ScaColRef column, Low: ScaConst low, High: ScaConst high } =>
+                Accepts(column.ColRef, low) && Accepts(column.ColRef, high),
+            ScaInList { Column: ScaColRef column } inList =>
+                inList.Values.All(value => value is ScaConst constant && Accepts(column.ColRef, constant)),
+            ScaLike { Column: ScaColRef column, Pattern: ScaConst { IsNull: false, Value: string pattern } constant, IsNot: false } =>
+                !residualWanted && ExtractLikePrefix(pattern).Length > 0 && EngineBuildsInterval(column.ColRef, constant, colRefs),
+            _ => false,
+        };
     }
 
-    private static ScalarOp? ResolveVariableExpression(ScalarOp expr, ColRefTable colRefs, ref bool hasVariable)
+    private static bool ConjunctionBuildsInterval(
+        ScaLogical andOp,
+        ColRefSet inputColumns,
+        ColRefTable? colRefs,
+        ColRefEquivalenceClasses classes,
+        bool residualWanted)
+    {
+        var conjuncts = new List<ScalarOp>();
+        PredicateConjuncts.CollectConstraintConjuncts(andOp, conjuncts);
+        var accumulated = Empty;
+        foreach (var conjunct in conjuncts)
+        {
+            if (!BuildsInterval(conjunct, inputColumns, colRefs, classes, residualWanted))
+            {
+                return false;
+            }
+
+            accumulated = accumulated.Intersect(ExtractCore(conjunct, inputColumns, colRefs, classes));
+            if (accumulated.IsContradiction)
+            {
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ReadsInputFirst(ScalarOp pred, ColRefSet inputColumns)
+    {
+        var columns = pred.UsedColRefs().ToList();
+        return columns.Count == 0 || inputColumns.Contains(columns[0]);
+    }
+
+    private readonly record struct VariableComparison(ColRefId Col, ScalarOp Expr, int Mask);
+
+    private static VariableComparison? TryExtractOuterComparison(ScalarOp pred, ColRefSet inputColumns, ColRefTable? colRefs)
+    {
+        var negated = pred is ScaLogical { Operator: LogicalBoolOp.Not, Children: [ScaComp { IsNullSafe: false }] };
+        var comparison = negated ? (ScaComp)((ScaLogical)pred).Children[0] : pred as ScaComp;
+        if (comparison is null || colRefs is null)
+        {
+            return null;
+        }
+
+        var leftIsOuter = IsOuterOperand(comparison.Left, inputColumns);
+        if (leftIsOuter == IsOuterOperand(comparison.Right, inputColumns))
+        {
+            return null;
+        }
+
+        if ((leftIsOuter ? comparison.Right : comparison.Left) is not ScaColRef column
+            || !inputColumns.Contains(column.ColRef)
+            || ResolveOuterExpression(leftIsOuter ? comparison.Left : comparison.Right, colRefs) is not { } resolved
+            || !ScalarTypeBinder.ComparisonKeepsOperandBare(column, resolved, colRefs))
+        {
+            return null;
+        }
+
+        var mask = ComparisonMask(comparison.Operator, comparison.IsNullSafe);
+        if (leftIsOuter)
+        {
+            mask = CommuteMask(mask);
+        }
+
+        return new VariableComparison(column.ColRef, resolved, negated ? (LessMask | EqualMask | GreaterMask) ^ mask : mask);
+    }
+
+    private static bool IsOuterOperand(ScalarOp operand, ColRefSet inputColumns) =>
+        !IsFoldedConstant(operand) && !operand.UsedColRefs().Overlaps(inputColumns);
+
+    private static bool IsFoldedConstant(ScalarOp expr) => expr switch
+    {
+        ScaConst => true,
+        ScaConvert convert => !IsLargeObject(convert.TargetType) && IsFoldedConstant(convert.Child),
+        ScaCollate collate => IsFoldedConstant(collate.Child),
+        ScaArithmetic arithmetic => IsFoldedConstant(arithmetic.Left) && IsFoldedConstant(arithmetic.Right),
+        ScaIntrinsic intrinsic => intrinsic.Arguments.Count > 0 && intrinsic.Arguments.All(IsFoldedConstant),
+        _ => false,
+    };
+
+    private static ScalarOp? ResolveOuterExpression(ScalarOp expr, ColRefTable colRefs)
     {
         switch (expr)
         {
             case ScaParam param:
             {
                 var type = param.Type ?? (colRefs.VariableTypes.TryGetValue(param.Name, out var declared) ? declared : null);
-                if (type is null)
-                {
-                    return null;
-                }
-
-                hasVariable = true;
-                return param with { Type = type };
+                return type is null ? null : param with { Type = type };
             }
 
-            case ScaConst { IsNull: false }:
-                return expr;
-
             case ScaArithmetic { Operator: "Subtract", Left: ScaConst { Value: 0 } }:
+            case ScaSubquery or ScaAggFunc or ScaUnsupported:
                 return null;
 
             case ScaArithmetic arithmetic:
             {
-                var left = ResolveVariableExpression(arithmetic.Left, colRefs, ref hasVariable);
-                var right = ResolveVariableExpression(arithmetic.Right, colRefs, ref hasVariable);
+                var left = ResolveOuterExpression(arithmetic.Left, colRefs);
+                var right = ResolveOuterExpression(arithmetic.Right, colRefs);
                 return left is null || right is null ? null : arithmetic with { Left = left, Right = right };
             }
 
             case ScaConvert convert:
-            {
-                var child = ResolveVariableExpression(convert.Child, colRefs, ref hasVariable);
-                return child is null ? null : convert with { Child = child };
-            }
+                return ResolveOuterExpression(convert.Child, colRefs) is { } converted ? convert with { Child = converted } : null;
 
-            case ScaIntrinsic intrinsic when SemanticCacheFreeBuiltins.Contains(intrinsic.FunctionName):
+            case ScaCollate collate:
+                return ResolveOuterExpression(collate.Child, colRefs) is { } collated ? collate with { Child = collated } : null;
+
+            case ScaIntrinsic intrinsic when MatchesRepeatedCall(intrinsic.FunctionName):
             {
                 var arguments = new List<ScalarOp>(intrinsic.Arguments.Count);
                 foreach (var argument in intrinsic.Arguments)
                 {
-                    var resolvedArgument = ResolveVariableExpression(argument, colRefs, ref hasVariable);
-                    if (resolvedArgument is null)
+                    if (ResolveOuterExpression(argument, colRefs) is not { } resolved)
                     {
                         return null;
                     }
 
-                    arguments.Add(resolvedArgument);
+                    arguments.Add(resolved);
                 }
 
-                return intrinsic with { Arguments = EquatableList.From(arguments) };
+                return intrinsic with { FunctionName = intrinsic.FunctionName.ToUpperInvariant(), Arguments = EquatableList.From(arguments) };
             }
 
-            default:
+            case ScaIntrinsic:
                 return null;
+
+            default:
+                return expr;
         }
     }
 
@@ -843,17 +1007,51 @@ public sealed partial class ConstraintProperty
     private static int CommuteMask(int mask) =>
         (mask & ~(LessMask | GreaterMask)) | ((mask & LessMask) != 0 ? GreaterMask : 0) | ((mask & GreaterMask) != 0 ? LessMask : 0);
 
-    private static bool CanExtractExactDomain(ColRefId col, object? value, ColRefTable? colRefs)
+    private static bool IsLargeObject(SqlType type) =>
+        type.IsMax || type.Category is SqlTypeCategory.Text or SqlTypeCategory.NText or SqlTypeCategory.Image or SqlTypeCategory.Xml;
+
+    private static bool EngineBuildsInterval(ColRefId col, ScaConst constant, ColRefTable? colRefs)
     {
-        if (value is null || colRefs is null)
+        if (constant.Type is not { } constantType)
         {
             return true;
         }
 
-        var colType = colRefs.Get(col).Type;
+        var converted = constantType.IsStringFamily && colRefs?.Get(col).Type is { IsStringFamily: false } columnType
+            ? columnType
+            : constantType;
+        return !IsLargeObject(converted);
+    }
+
+    private static bool IsTemporalColumn(ColRefId col, ColRefTable? colRefs) =>
+        colRefs?.Get(col).Type is { } type && TemporalConstant.IsTemporal(type);
+
+    private static object? ColumnValue(ColRefId col, object? value, ColRefTable? colRefs) =>
+        value is not null && colRefs?.Get(col).Type is { } type && TemporalConstant.IsTemporal(type)
+            ? TemporalConstant.TryCreate(type, value) ?? value
+            : value;
+
+    private static bool CanExtractExactDomain(ColRefId col, ScaConst constant, object? value, ColRefTable? colRefs)
+    {
+        if (value is null)
+        {
+            return true;
+        }
+
+        if (!EngineBuildsInterval(col, constant, colRefs))
+        {
+            return false;
+        }
+
+        var colType = colRefs?.Get(col).Type;
         if (colType is null)
         {
             return true;
+        }
+
+        if (TemporalConstant.IsTemporal(colType) && value is not TemporalConstant)
+        {
+            return false;
         }
 
         if (colType.Category is TypeInference.SqlTypeCategory.Real or TypeInference.SqlTypeCategory.Float)
@@ -903,7 +1101,9 @@ public sealed partial class ConstraintProperty
             };
         }
 
-        var cmp = ConstraintBound.FromValue(left.Value, true).CompareTo(ConstraintBound.FromValue(right.Value, true));
+        var temporal = new[] { left.Type, right.Type }.FirstOrDefault(type => type is not null && TemporalConstant.IsTemporal(type));
+        object? Typed(object? value) => temporal is null || value is null ? value : TemporalConstant.TryCreate(temporal, value) ?? value;
+        var cmp = ConstraintBound.FromValue(Typed(left.Value), true).CompareTo(ConstraintBound.FromValue(Typed(right.Value), true));
         return op switch
         {
             ComparisonOperator.Equal => cmp == 0,

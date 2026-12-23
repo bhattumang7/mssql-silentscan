@@ -1,154 +1,233 @@
-using SilentScan.Core.TypeInference;
-
 namespace SilentScan.Core.Optimizer.Ir.Normalization;
 
-public sealed class JoinPredicateAnalysis
+public static class JoinComparisonKinds
 {
-    private const int EqualKind = 2;
+    public const int Equal = 2;
 
-    private const int NullSafeEqualKind = 0x42;
+    public const int NullSafeEqual = 0x42;
+}
 
-    private const byte ComparisonCoercibility = 5;
-
-    private readonly Normalizer normalizer;
-
-    private readonly object arena;
+public sealed class JoinPredicateAnalysis<TExpression>
+    where TExpression : class
+{
+    private readonly IJoinPredicateTerms<TExpression> terms;
 
     private readonly ColRefSet allInputs;
 
-    private readonly List<List<ColRefId>> classes = [];
+    private readonly List<EqualityClass> equal = [];
 
-    private readonly List<BoundExpression> kept = [];
+    private readonly List<EqualityClass> nullSafe = [];
 
-    private JoinPredicateAnalysis(Normalizer normalizer, object arena, ColRefSet allInputs)
+    private readonly List<TExpression> kept = [];
+
+    public JoinPredicateAnalysis(IJoinPredicateTerms<TExpression> terms, ColRefSet allInputs)
     {
-        this.normalizer = normalizer;
-        this.arena = arena;
+        ArgumentNullException.ThrowIfNull(terms);
+        this.terms = terms;
         this.allInputs = allInputs;
     }
 
-    public static JoinPredicateAnalysis Of(Normalizer normalizer, BoundExpression join)
+    public void Add(IEnumerable<TExpression> conjuncts)
     {
-        ArgumentNullException.ThrowIfNull(normalizer);
-        ArgumentNullException.ThrowIfNull(join);
-        var inputs = normalizer.OutputColumns(join.Children[0]!).Union(normalizer.OutputColumns(join.Children[1]!));
-        var analysis = new JoinPredicateAnalysis(normalizer, join.Operator.Arena, inputs);
-        var conjuncts = new List<BoundExpression>();
-        PredicateConjuncts.Collect(join.Children[2] ?? throw new NotSupportedException("a join without a predicate"), conjuncts);
+        ArgumentNullException.ThrowIfNull(conjuncts);
         foreach (var conjunct in conjuncts)
         {
-            analysis.Add(conjunct);
+            Classify(conjunct);
         }
 
-        return analysis;
+        MergeNullSafeClasses();
     }
 
-    private void Add(BoundExpression conjunct)
+    public IReadOnlyList<TExpression> Push(ColRefSet target, out JoinPredicateAnalysis<TExpression> remainder)
     {
-        if (conjunct.Operator is not BoundComparison { Kind: var kind } || (kind != EqualKind && kind != NullSafeEqualKind))
+        var outside = allInputs.Except(target);
+        var rest = new JoinPredicateAnalysis<TExpression>(terms, allInputs);
+        var pushed = new List<TExpression>();
+        PushClasses(JoinComparisonKinds.Equal, equal, rest.equal, target, pushed);
+        PushClasses(JoinComparisonKinds.NullSafeEqual, nullSafe, rest.nullSafe, target, pushed);
+        foreach (var predicate in kept)
         {
-            kept.Add(conjunct);
-            return;
+            (terms.UsedColumns(predicate).Overlaps(outside) ? rest.kept : pushed).Add(predicate);
         }
 
-        if (kind == NullSafeEqualKind)
-        {
-            throw new NotSupportedException("classes of null safe equalities");
-        }
-
-        var left = ColumnOf(conjunct.Children[0]!);
-        var right = ColumnOf(conjunct.Children[1]!);
-        if (left == right)
-        {
-            kept.Add(conjunct);
-            return;
-        }
-
-        var leftMember = left is { } first && allInputs.Contains(first);
-        var rightMember = right is { } second && allInputs.Contains(second);
-        if (leftMember && rightMember)
-        {
-            Join(left!.Value, right!.Value);
-            return;
-        }
-
-        if (!leftMember && !rightMember)
-        {
-            kept.Add(conjunct);
-            return;
-        }
-
-        var other = conjunct.Children[leftMember ? 1 : 0]!;
-        if (normalizer.UsedColumns(other).Overlaps(allInputs))
-        {
-            kept.Add(conjunct);
-            return;
-        }
-
-        throw new NotSupportedException("classes with a compared expression");
+        remainder = pushed.Count == 0 ? this : rest;
+        return pushed;
     }
 
-    private ColRefId? ColumnOf(BoundExpression side) =>
-        side.Operator is IdentifierOperator identifier && identifier.Value.Kind != ValueReferenceKind.Variable
-            ? normalizer.Columns.Of(identifier.Value)
-            : null;
-
-    private void Join(ColRefId left, ColRefId right)
+    public IReadOnlyList<TExpression> Residual()
     {
-        List<ColRefId>? found = null;
+        var output = new List<TExpression>();
+        AddResidual(JoinComparisonKinds.Equal, equal, output);
+        AddResidual(JoinComparisonKinds.NullSafeEqual, nullSafe, output);
+        output.AddRange(kept);
+        return output;
+    }
+
+    private void Classify(TExpression conjunct)
+    {
+        if (!terms.TryComparison(conjunct, out var kind, out var left, out var right))
+        {
+            kept.Add(conjunct);
+            return;
+        }
+
+        var first = terms.ColumnOf(left);
+        var second = terms.ColumnOf(right);
+        if (first == second)
+        {
+            kept.Add(conjunct);
+            return;
+        }
+
+        var firstMember = first is { } l && allInputs.Contains(l);
+        var secondMember = second is { } r && allInputs.Contains(r);
+        if (firstMember && secondMember)
+        {
+            Place(kind, [first!.Value, second!.Value], null, conjunct);
+            return;
+        }
+
+        if (!firstMember && !secondMember)
+        {
+            kept.Add(conjunct);
+            return;
+        }
+
+        var other = firstMember ? right : left;
+        if (terms.UsedColumns(other).Overlaps(allInputs) || terms.BlocksComparand(other))
+        {
+            kept.Add(conjunct);
+            return;
+        }
+
+        Place(kind, [firstMember ? first!.Value : second!.Value], other, conjunct);
+    }
+
+    private void Place(int kind, List<ColRefId> columns, TExpression? comparand, TExpression conjunct)
+    {
+        var classes = kind == JoinComparisonKinds.Equal ? equal : nullSafe;
+        EqualityClass? found = null;
         for (var index = 0; index < classes.Count; index++)
         {
-            var members = classes[index];
-            if (!members.Contains(left) && !members.Contains(right))
+            var current = classes[index];
+            var sameComparand = comparand is not null && current.Comparand is not null && terms.Matches(current.Comparand, comparand);
+            if (!sameComparand && !columns.Exists(current.Columns.Contains))
             {
                 continue;
             }
 
             if (found is null)
             {
-                found = members;
-                Include(found, left, right);
-                continue;
+                if (comparand is not null)
+                {
+                    if (current.Comparand is not null && !sameComparand)
+                    {
+                        kept.Add(conjunct);
+                        return;
+                    }
+
+                    current.Comparand = comparand;
+                }
+
+                found = current;
+            }
+            else
+            {
+                Merge(kind, found, current);
+                classes.RemoveAt(index--);
             }
 
-            found.AddRange(members.Where(column => !found.Contains(column)));
-            classes.RemoveAt(index--);
+            found.Include(columns);
         }
 
         if (found is null)
         {
-            classes.Add([left, right]);
+            classes.Add(new EqualityClass(columns, comparand));
         }
     }
 
-    private static void Include(List<ColRefId> members, params ReadOnlySpan<ColRefId> columns)
+    private void Merge(int kind, EqualityClass into, EqualityClass from)
     {
-        foreach (var column in columns)
+        into.Include(from.Columns);
+        if (from.Comparand is null)
         {
-            if (!members.Contains(column))
+            return;
+        }
+
+        if (into.Comparand is { } previous && !terms.Matches(previous, from.Comparand))
+        {
+            kept.Add(terms.Comparison(kind, into.Columns[0], previous));
+            into.Comparand = from.Comparand;
+        }
+
+        into.Comparand ??= from.Comparand;
+    }
+
+    private void MergeNullSafeClasses()
+    {
+        for (var index = 0; index < nullSafe.Count; index++)
+        {
+            var source = nullSafe[index];
+            EqualityClass? found = null;
+            for (var other = 0; other < equal.Count; other++)
             {
-                members.Add(column);
+                var current = equal[other];
+                if (!source.Columns.Exists(current.Columns.Contains))
+                {
+                    continue;
+                }
+
+                if (found is null)
+                {
+                    found = current;
+                    TakeNullSafeComparand(source, current);
+                    current.Include(source.Columns);
+                }
+                else
+                {
+                    Merge(JoinComparisonKinds.Equal, found, current);
+                    equal.RemoveAt(other--);
+                }
+            }
+
+            if (found is not null)
+            {
+                nullSafe.RemoveAt(index--);
             }
         }
     }
 
-    public BoundExpression? Push(ColRefSet target, out JoinPredicateAnalysis remainder)
+    private void TakeNullSafeComparand(EqualityClass source, EqualityClass into)
     {
-        var outside = allInputs.Except(target);
-        var rest = new JoinPredicateAnalysis(normalizer, arena, allInputs);
-        var pushed = new List<BoundExpression>();
+        if (source.Comparand is not { } comparand)
+        {
+            return;
+        }
+
+        if (into.Comparand is null || terms.Matches(into.Comparand, comparand))
+        {
+            into.Comparand = comparand;
+            return;
+        }
+
+        kept.Add(terms.Comparison(JoinComparisonKinds.Equal, source.Columns[0], comparand));
+    }
+
+    private void PushClasses(int kind, List<EqualityClass> classes, List<EqualityClass> rest, ColRefSet target, List<TExpression> pushed)
+    {
         foreach (var members in classes)
         {
-            var defined = members.Where(target.Contains).ToList();
+            var defined = members.Columns.Where(target.Contains).ToList();
             if (defined.Count == 0)
             {
-                rest.classes.Add(members);
+                rest.Add(members);
                 continue;
             }
 
-            var best = defined.Max();
+            ColRefId? best = members.Comparand is null ? defined.Max() : null;
+            var comparand = members.Comparand ?? terms.Identifier(best!.Value);
             var remaining = new List<ColRefId>();
-            foreach (var column in members)
+            foreach (var column in members.Columns)
             {
                 if (column == best || !target.Contains(column))
                 {
@@ -156,73 +235,52 @@ public sealed class JoinPredicateAnalysis
                 }
                 else
                 {
-                    pushed.Add(Equality(column, Identifier(best)));
+                    pushed.Add(terms.Comparison(kind, column, comparand));
                 }
             }
 
-            if (remaining.Count == members.Count || remaining.Count > 1)
+            if (remaining.Count == members.Columns.Count)
             {
-                rest.classes.Add(remaining);
+                rest.Add(members);
+            }
+            else if (remaining.Count > 1 || (remaining.Count == 1 && members.Comparand is not null))
+            {
+                rest.Add(new EqualityClass(remaining, members.Comparand));
             }
         }
-
-        foreach (var predicate in kept)
-        {
-            (normalizer.UsedColumns(predicate).Overlaps(outside) ? rest.kept : pushed).Add(predicate);
-        }
-
-        if (pushed.Count == 0)
-        {
-            remainder = this;
-            return null;
-        }
-
-        remainder = rest;
-        return Conjunction(pushed);
     }
 
-    public BoundExpression Residual()
+    private void AddResidual(int kind, List<EqualityClass> classes, List<TExpression> output)
     {
-        var output = new List<BoundExpression>();
         foreach (var members in classes)
         {
-            var comparand = Identifier(members[0]);
-            output.AddRange(members.Skip(1).Select(column => Equality(column, comparand)));
+            ColRefId? chosen = members.Comparand is null ? members.Columns[0] : null;
+            var comparand = members.Comparand ?? terms.Identifier(members.Columns[0]);
+            output.AddRange(members.Columns.Where(column => column != chosen).Select(column => terms.Comparison(kind, column, comparand)));
         }
-
-        output.AddRange(kept);
-        return Conjunction(output);
     }
 
-    private BoundExpression Conjunction(List<BoundExpression> predicates)
+    private sealed class EqualityClass
     {
-        if (predicates.Count > 1)
+        public EqualityClass(IEnumerable<ColRefId> columns, TExpression? comparand)
         {
-            throw new NotSupportedException("folding a rebuilt conjunction");
+            Columns = [.. columns];
+            Comparand = comparand;
         }
 
-        return predicates.Count == 1
-            ? predicates[0]
-            : new BoundExpression(new BoundConstant(
-                arena,
-                TypeInfoConstruction.Create(TdsTypeCode.Bit, false),
-                new RuleConstant(false, false, 1),
-                ComparisonCoercibility));
-    }
+        public List<ColRefId> Columns { get; }
 
-    private BoundExpression Identifier(ColRefId column)
-    {
-        var reference = normalizer.Columns.ReferenceOf(column) as TableColumnValueReference
-            ?? throw new NotSupportedException("an identifier of a computed column");
-        return new BoundExpression(new IdentifierOperator(arena, reference.Type, 0, reference));
-    }
+        public TExpression? Comparand { get; set; }
 
-    private BoundExpression Equality(ColRefId column, BoundExpression comparand)
-    {
-        var comparison = new BoundComparison(arena, EqualKind);
-        var identifier = Identifier(column);
-        var nullable = ((identifier.Operator.Type.Flags & comparand.Operator.Type.Flags) & 1) == 0;
-        comparison.SetType(TypeInfoConstruction.Create(TdsTypeCode.Bit, nullable));
-        return new BoundExpression(comparison, identifier, comparand);
+        public void Include(IEnumerable<ColRefId> columns)
+        {
+            foreach (var column in columns)
+            {
+                if (!Columns.Contains(column))
+                {
+                    Columns.Add(column);
+                }
+            }
+        }
     }
 }

@@ -1550,7 +1550,7 @@ public sealed class CardinalityEstimatorUnitTests
         Assert.InRange(paramBtwSel * 1000.0, 160.0, 168.0);
 
         var loRightConstraint = ConstraintProperty.ExtractFromScalar(
-            new ScaComp(ComparisonOperator.Equal, new ScaColRef(bK), new ScaConst(5, intType, false)));
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(bK), new ScaConst(5, intType, false)), (new ScaComp(ComparisonOperator.Equal, new ScaColRef(bK), new ScaConst(5, intType, false))).UsedColRefs());
         var leftOuterIn = new EngineStatsState(100.0, 100.0, new Dictionary<ColRefId, ColRefStatInfo> { [aK] = new(aK, null, "K", null, 10.0, 0.0, 4.0, false, false) }, [], [], ConstraintProperty.Empty);
         var rightOuterIn = new EngineStatsState(50.0, 50.0, new Dictionary<ColRefId, ColRefStatInfo> { [bK] = new(bK, null, "K", null, 50.0, 0.0, 4.0, false, false) }, [], [], loRightConstraint);
         var (_, roStats) = JoinCeCalculator.EstimateJoin(

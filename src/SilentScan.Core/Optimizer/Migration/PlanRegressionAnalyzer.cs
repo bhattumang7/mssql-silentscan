@@ -637,8 +637,109 @@ public static class PlanRegressionAnalyzer
             new ExchangeOptions(
                 IsOrderPreserving: plan.DeliveredOrder.Count > 0,
                 HashKeyBytes: meta.ExchangeHashKeyBytes,
-                HashKeyColumns: meta.ExchangeHashKeyColumns));
+                HashKeyColumns: meta.ExchangeHashKeyColumns,
+                CompatibilityLevel: ctx.CompatibilityLevel));
         return (exchRows, cost);
+    }
+
+    private static double? RecostIndexIntersectionInputs(
+        PhysicalPlanNode plan,
+        List<PhysicalPlanNode> children,
+        EmpiricalCardinalityContext empirical,
+        CostModelContext ctx)
+    {
+        if (!plan.Details.IsIndexIntersection)
+        {
+            return null;
+        }
+
+        var predicates = new List<IFilterPredicate>();
+        CatalogTable? table = null;
+        foreach (var child in plan.Children)
+        {
+            table = CollectAccessPredicates(child, predicates) ?? table;
+        }
+
+        if (table is null)
+        {
+            return null;
+        }
+
+        var baseRows = empirical.TableRowOverrides is not null && empirical.TableRowOverrides.TryGetValue(table.QualifiedName, out var tableOverride)
+            ? Math.Max(1.0, tableOverride)
+            : Math.Max(1.0, table.RowCount ?? plan.EstimatedRows);
+        var rows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(table, new AndFilterPredicate(predicates), plan.EstimatedRows, baseRows, empirical));
+        for (var i = 0; i < children.Count; i++)
+        {
+            children[i] = RaiseAccessRows(children[i], rows, baseRows, ctx);
+        }
+
+        return rows;
+    }
+
+    private static CatalogTable? CollectAccessPredicates(PhysicalPlanNode node, List<IFilterPredicate> predicates)
+    {
+        if (node.Children.Count == 0)
+        {
+            AddConjuncts(node.Details.SeekPredicate, predicates);
+            AddConjuncts(node.Details.ResidualPredicate, predicates);
+            AddConjuncts(node.Details.Predicate, predicates);
+            return node.Details.Table;
+        }
+
+        CatalogTable? table = null;
+        foreach (var child in node.Children)
+        {
+            table = CollectAccessPredicates(child, predicates) ?? table;
+        }
+
+        return table;
+    }
+
+    private static void AddConjuncts(IFilterPredicate? predicate, List<IFilterPredicate> predicates)
+    {
+        if (predicate is AndFilterPredicate and)
+        {
+            foreach (var child in and.Children)
+            {
+                AddConjuncts(child, predicates);
+            }
+        }
+        else if (predicate is not null && !predicates.Contains(predicate))
+        {
+            predicates.Add(predicate);
+        }
+    }
+
+    private static PhysicalPlanNode RaiseAccessRows(PhysicalPlanNode node, double rows, double baseRows, CostModelContext ctx)
+    {
+        if (node.EstimatedRows >= rows)
+        {
+            return node;
+        }
+
+        if (node.Kind is PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.ClusteredIndexSeek)
+        {
+            var pages = Math.Max(1.0, node.Details.Index?.PageCount ?? node.Details.Table?.DataPageCount ?? Math.Ceiling(baseRows / 20.0));
+            return node with
+            {
+                EstimatedRows = rows,
+                Cost = OperatorCostModel.CostRangeScanOrSeek(rows, baseRows, pages, isSeek: true, ctx),
+            };
+        }
+
+        if (node.Kind == PhysicalOperatorKind.Sort)
+        {
+            var child = RaiseAccessRows(node.Children[0], rows, baseRows, ctx);
+            return node with
+            {
+                EstimatedRows = child.EstimatedRows,
+                Cost = OperatorCostModel.CostSort(child.Cost, child.EstimatedRows, child.AverageRowBytes, ctx),
+                Children = [child],
+            };
+        }
+
+        return node;
     }
 
     private static (double Rows, OperatorCost Cost) RecostHashJoin(
@@ -648,9 +749,10 @@ public static class PlanRegressionAnalyzer
         CostModelContext ctx,
         double activeRowGoal)
     {
+        var intersectionRows = RecostIndexIntersectionInputs(plan, children, empirical, ctx);
         var build = children[0];
         var probe = children[1];
-        var outRows = ResolveEmpiricalJoinRows(plan, build, probe, build.EstimatedRows, probe.EstimatedRows, empirical);
+        var outRows = intersectionRows ?? ResolveEmpiricalJoinRows(plan, build, probe, build.EstimatedRows, probe.EstimatedRows, empirical);
         var probeGoal = activeRowGoal > 0.0 && plan.Details.JoinKind != JoinKind.LeftAntiSemi
             ? PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, outRows, activeRowGoal)
             : 0.0;
@@ -673,9 +775,10 @@ public static class PlanRegressionAnalyzer
         CostModelContext ctx,
         double activeRowGoal)
     {
+        var intersectionRows = RecostIndexIntersectionInputs(plan, children, empirical, ctx);
         var left = children[0];
         var right = children[1];
-        var outRows = ResolveEmpiricalJoinRows(plan, left, right, left.EstimatedRows, right.EstimatedRows, empirical);
+        var outRows = intersectionRows ?? ResolveEmpiricalJoinRows(plan, left, right, left.EstimatedRows, right.EstimatedRows, empirical);
         var leftGoal = activeRowGoal > 0.0 ? PhysicalProperties.CalculateChildRowGoal(left.EstimatedRows, outRows, activeRowGoal) : 0.0;
         var rightGoal = activeRowGoal > 0.0 ? PhysicalProperties.CalculateChildRowGoal(right.EstimatedRows, outRows, activeRowGoal) : 0.0;
         var effectiveLeft = leftGoal > 0.0 && leftGoal < left.EstimatedRows ? leftGoal : left.EstimatedRows;
@@ -685,6 +788,13 @@ public static class PlanRegressionAnalyzer
         var compiledRightRows = plan.Children.Count > 1 ? Math.Max(1.0, plan.Children[1].EstimatedRows) : 1.0;
         var leftDistinct = Math.Min(effectiveLeft, (plan.Details.MergeLeftDistinct ?? compiledLeftRows) * Math.Max(1.0, effectiveLeft / compiledLeftRows));
         var rightDistinct = Math.Min(effectiveRight, (plan.Details.MergeRightDistinct ?? compiledRightRows) * Math.Max(1.0, effectiveRight / compiledRightRows));
+        var residualScale = outRows / Math.Max(1.0, plan.EstimatedRows);
+        var withoutResidual = plan.Details.MergeWithoutResidual is { } compiled
+            ? new JoinWithoutResidualEstimate(
+                compiled.OutputCard * residualScale,
+                compiled.LeftAntiCard * residualScale,
+                compiled.RightAntiCard * residualScale)
+            : (JoinWithoutResidualEstimate?)null;
         var cost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(left.Cost, effectiveLeft, left.AverageRowBytes),
             new JoinChildInput(right.Cost, effectiveRight, right.AverageRowBytes),
@@ -694,7 +804,10 @@ public static class PlanRegressionAnalyzer
                 plan.Details.JoinKind ?? JoinKind.Inner,
                 plan.Details.IsManyToMany,
                 leftDistinct,
-                rightDistinct));
+                rightDistinct,
+                KeyColumnCount: plan.Details.KeyColumnCount,
+                HasResidual: plan.Details.HasResidual,
+                WithoutResidual: withoutResidual));
         return (outRows, cost);
     }
 
@@ -709,10 +822,11 @@ public static class PlanRegressionAnalyzer
             child.EstimatedRows,
             plan.AverageRowBytes,
             ctx,
-            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb, plan.IsBatchMode));
+            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb, plan.IsBatchMode, OutputRows: plan.Details.IsDistinctSort ? Math.Min(plan.EstimatedRows, child.EstimatedRows) : null));
+        var keptRows = plan.Details.IsDistinctSort ? Math.Min(plan.EstimatedRows, child.EstimatedRows) : child.EstimatedRows;
         var outRows = plan.Details.IsTopNSort && plan.Details.TopN is > 0
             ? Math.Min(plan.Details.TopN.Value, child.EstimatedRows)
-            : child.EstimatedRows;
+            : keptRows;
         return (outRows, cost);
     }
 

@@ -177,6 +177,8 @@ public sealed record PhysicalPlanMetadata(
 {
     public static readonly PhysicalPlanMetadata Empty = new();
 
+    public bool IsDistinctSort { get; init; }
+
     public double CompiledMemoryGrantKb { get; init; }
 
     public double? AdaptiveThresholdRows { get; init; }
@@ -190,6 +192,10 @@ public sealed record PhysicalPlanMetadata(
     public double? MergeLeftDistinct { get; init; }
 
     public double? MergeRightDistinct { get; init; }
+
+    public bool HasResidual { get; init; }
+
+    public JoinWithoutResidualEstimate? MergeWithoutResidual { get; init; }
 
     public IFilterPredicate? Predicate { get; init; }
 
@@ -205,6 +211,8 @@ public sealed record PhysicalPlanMetadata(
 
     public IReadOnlyList<JoinPredicate>? JoinPredicates { get; init; }
 
+    public bool IsIndexIntersection { get; init; }
+
     public IReadOnlyList<string>? GroupByColumns { get; init; }
 
     public long? Offset { get; init; }
@@ -219,7 +227,7 @@ public sealed record PhysicalPlanMetadata(
 
     public int ExchangeHashKeyColumns { get; init; }
 
-    public int ExchangeHashKeyBytes { get; init; }
+    public double ExchangeHashKeyBytes { get; init; }
 }
 
 public sealed record PhysicalPlanNode(

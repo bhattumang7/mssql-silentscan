@@ -81,6 +81,29 @@ public sealed class CreateTableCompilationOracleTests(CreateTableCompilationData
     [InlineData("CREATE TABLE t(a decimal(39, 2));")]
     [InlineData("CREATE TABLE t(a float(54));")]
     [InlineData("CREATE TABLE t(a int COLLATE Latin1_General_CI_AS);")]
+    [InlineData("CREATE TABLE t(a int, b AS SUM(a));")]
+    [InlineData("CREATE TABLE t(a int) FILESTREAM_ON [PRIMARY];")]
+    [InlineData("CREATE TABLE t(a int, INDEX i (a) WITH (IGNORE_DUP_KEY = ON));")]
+    [InlineData("CREATE TABLE t(a int, b AS GETDATE() PERSISTED);")]
+    [InlineData("CREATE TABLE t(a int, b AS RAND() PERSISTED);")]
+    [InlineData("CREATE TABLE t(a int, b AS DATEPART(weekday, GETDATE()) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a datetime, b AS DATEPART(weekday, a) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a varchar(30), b AS CAST(a AS datetime) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a varchar(30), b AS CONVERT(datetime, a, 100) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a datetime, b AS CONVERT(varchar(30), a) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a datetime, b AS DATEDIFF(day, '20000101', a) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a sql_variant, b AS CAST(a AS int) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a int, b AS GETDATE() UNIQUE);")]
+    [InlineData("CREATE TABLE t(a int, b AS GETDATE(), INDEX i (b));")]
+    [InlineData("CREATE TABLE t(a float, b AS a * 2 UNIQUE);")]
+    [InlineData("CREATE TABLE t(a int, b AS CAST(a AS bigint) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a float, b AS a * 2 PERSISTED UNIQUE);")]
+    [InlineData("CREATE TABLE t(a datetime, b AS CONVERT(varchar(30), a, 112) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a date, b AS CAST(a AS varchar(30)) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a varchar(30), b AS CONVERT(date, a, 23) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a int, b AS GETDATE());")]
+    [InlineData("CREATE TABLE t(a int, b AS RAND(1) PERSISTED);")]
+    [InlineData("CREATE TABLE t(a int PRIMARY KEY WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON, FILLFACTOR = 90) ON [PRIMARY]) ON [PRIMARY];")]
     public async Task TheFirstErrorNumberMatchesTheServer(string sql) => await Compare(sql);
 
     [Theory]
@@ -89,12 +112,52 @@ public sealed class CreateTableCompilationOracleTests(CreateTableCompilationData
     public async Task TheColumnLimitMatchesTheServer(int count) =>
         await Compare($"CREATE TABLE t({string.Join(", ", Enumerable.Range(0, count).Select(i => $"c{i} int"))});");
 
+    [Theory]
+    [InlineData("date")]
+    [InlineData("datetime")]
+    [InlineData("datetime2")]
+    [InlineData("smalldatetime")]
+    [InlineData("time")]
+    [InlineData("datetimeoffset")]
+    public async Task DateConversionDeterminismMatchesTheServer(string type)
+    {
+        var expressions = new[]
+        {
+            (Source: type, Expression: "CONVERT(varchar(40), a, 0)"),
+            (Source: type, Expression: "CONVERT(varchar(40), a, 121)"),
+            (Source: type, Expression: "CAST(a AS varchar(40))"),
+            (Source: "varchar(40)", Expression: $"CONVERT({type}, a, 0)"),
+            (Source: "varchar(40)", Expression: $"CONVERT({type}, a, 121)"),
+            (Source: "varchar(40)", Expression: $"CAST(a AS {type})"),
+        };
+        foreach (var (source, expression) in expressions)
+        {
+            await Compare($"CREATE TABLE t(a {source}, b AS {expression} PERSISTED);");
+        }
+    }
+
+    [Theory]
+    [InlineData("QUOTED_IDENTIFIER", "OFF", "CREATE TABLE t(a int, b AS a PERSISTED);")]
+    [InlineData("QUOTED_IDENTIFIER", "OFF", "CREATE TABLE t(a int, b AS GETDATE() PERSISTED);")]
+    [InlineData("QUOTED_IDENTIFIER", "OFF", "CREATE TABLE t(a int, b AS a UNIQUE);")]
+    [InlineData("NUMERIC_ROUNDABORT", "ON", "CREATE TABLE t(a int, b AS a PERSISTED);")]
+    [InlineData("ANSI_NULLS", "OFF", "CREATE TABLE t(a int, b AS a UNIQUE);")]
+    [InlineData("ANSI_NULLS", "OFF", "CREATE TABLE t(a int, b AS a PERSISTED);")]
+    public async Task SetOptionErrorsMatchTheServer(string option, string value, string sql) =>
+        Assert.Equal(await ServerNumber(sql, $"SET {option} {value};"), EngineNumber(sql, option));
+
     private async Task Compare(string sql) => Assert.Equal(await ServerNumber(sql), EngineNumber(sql));
 
-    private async Task<int> ServerNumber(string sql)
+    private async Task<int> ServerNumber(string sql, string? setStatement = null)
     {
         await using var connection = new SqlConnection(database.ConnectionString);
         await connection.OpenAsync();
+        if (setStatement is not null)
+        {
+            await using var set = new SqlCommand(setStatement, connection);
+            await set.ExecuteNonQueryAsync();
+        }
+
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
         await using var command = new SqlCommand(sql, connection, transaction);
         try
@@ -108,13 +171,14 @@ public sealed class CreateTableCompilationOracleTests(CreateTableCompilationData
         }
     }
 
-    private static int EngineNumber(string sql)
+    private static int EngineNumber(string sql, params string[] incorrectSetOptions)
     {
         var binder = new DdlStatementBinder(
             new BindSession { Settings = new BindSettings { LedgerDatabase = false } },
             StringComparer.OrdinalIgnoreCase)
         {
             AnsiNullDefaultOn = true,
+            IncorrectSetOptions = incorrectSetOptions,
         };
         var script = (TSqlScript)SqlScriptParser.ParseText("ddl.sql", sql).Fragment!;
         try

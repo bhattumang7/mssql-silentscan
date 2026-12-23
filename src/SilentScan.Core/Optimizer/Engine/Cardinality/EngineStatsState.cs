@@ -14,7 +14,12 @@ public sealed record ColRefStatInfo(
     double NullFraction,
     double AvgLength,
     bool IsUnique,
-    bool IsAscendingKey);
+    bool IsAscendingKey)
+{
+    internal WalkHistogram? AlignedHistogram { get; init; }
+
+    internal ConstraintDomain? AlignedDomain { get; init; }
+}
 
 public sealed record MultiColDensity(
     EquatableList<ColRefId> Columns,
@@ -59,6 +64,28 @@ public sealed class EngineStatsState
 
     public ConstraintProperty Constraints { get; }
 
+    internal EngineStatsState WithColumns(IReadOnlyCollection<ColRefStatInfo> replaced)
+    {
+        if (replaced.Count == 0)
+        {
+            return this;
+        }
+
+        var columns = new Dictionary<ColRefId, ColRefStatInfo>(ColumnStats);
+        foreach (var info in replaced)
+        {
+            columns[info.ColRef] = info;
+        }
+
+        return new EngineStatsState(RowCount, BaseRowCount, columns, MultiColDensities, FilteredStats, Constraints)
+        {
+            IsFilteredLeaf = IsFilteredLeaf,
+            NullExtendedColumns = NullExtendedColumns,
+            KeyedNullExtendedColumns = KeyedNullExtendedColumns,
+            ParameterBoundColumns = ParameterBoundColumns,
+        };
+    }
+
     public static EngineStatsState Empty(double rowCount = 0.0) =>
         new(rowCount, Math.Max(1.0, rowCount), new Dictionary<ColRefId, ColRefStatInfo>(), [], [], ConstraintProperty.Empty);
 
@@ -99,7 +126,7 @@ public sealed class EngineStatsState
                 b.ColRef,
                 table,
                 b.ColumnName,
-                stat,
+                WalkHistogram.ForUniqueColumn(table, b.ColumnName, stat, baseRowCount, options),
                 distinctCount,
                 nullFraction,
                 avgLength,

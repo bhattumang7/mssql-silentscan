@@ -120,7 +120,16 @@ public sealed class BoundConvert : ConvertOperator
     {
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(derivation);
-        return Inserted || derivation.DeriveExplicitConversion(node, raise);
+        if (Inserted)
+        {
+            return true;
+        }
+
+        var source = node.Children[0]!.Operator.Type.Xvt;
+        var writtenStyle = Style;
+        var derived = derivation.DeriveExplicitConversion(node, raise);
+        derivation.CheckConversionDeterminism(source, Type.Xvt, writtenStyle);
+        return derived;
     }
 }
 

@@ -22,6 +22,8 @@ public sealed class DdlStatementBinder
 
     public bool? AnsiNullDefaultOn { get; init; }
 
+    public IReadOnlyList<string> IncorrectSetOptions { get; init; } = [];
+
     public void Bind(TSqlStatement statement)
     {
         ArgumentNullException.ThrowIfNull(statement);
@@ -38,9 +40,12 @@ public sealed class DdlStatementBinder
         }
     }
 
-    internal EngineErrorException Raise(int number, int state, params object?[] arguments)
+    internal EngineErrorException Raise(int number, int state, params object?[] arguments) =>
+        RaiseWithSeverity(ErrorSeverity, number, state, arguments);
+
+    internal EngineErrorException RaiseWithSeverity(int severity, int number, int state, params object?[] arguments)
     {
-        session.Report(new EngineError(number, ErrorSeverity, state, arguments));
+        session.Report(new EngineError(number, severity, state, arguments));
         return new EngineErrorException(number);
     }
 
@@ -56,7 +61,7 @@ public sealed class DdlStatementBinder
 
     internal bool CanCollateNonNChar(int collationWord) => session.CanCollateNonNChar(collationWord);
 
-    internal TypeInfo BindSelected(SelectStatement select, DatabaseCatalog catalog)
+    internal (TypeInfo Type, uint PropertyFlags) BindSelected(SelectStatement select, DatabaseCatalog catalog)
     {
         var inner = new BindSession
         {
@@ -68,7 +73,8 @@ public sealed class DdlStatementBinder
         {
             var selection = new SelectBinder(inner);
             var tree = new QueryTreeBuilder(inner, selection.Arena).Build(select);
-            return selection.Bind(tree)[0].Type;
+            var type = selection.Bind(tree)[0].Type;
+            return (type, selection.PropertyFlags);
         }
         catch (EngineErrorException)
         {

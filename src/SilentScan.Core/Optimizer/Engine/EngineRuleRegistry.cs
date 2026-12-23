@@ -47,6 +47,7 @@ public sealed class EngineRuleRegistry
         registry.Register(new GbAggOnEmptyRule());
         registry.Register(new RedundantDistinctRemovalRule());
         registry.Register(new ApplyDecorrelationRule());
+        registry.Register(new JoinToApplyRule());
         registry.Register(new IndexedViewSubstitutionRule());
         registry.Register(new ExpandDistinctGbAggRule());
         registry.Register(new PullProjectOverTopRule());

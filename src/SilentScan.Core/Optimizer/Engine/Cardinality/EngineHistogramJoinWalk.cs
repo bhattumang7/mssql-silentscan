@@ -5,6 +5,13 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
+internal enum HistogramWalkerKind
+{
+    Coarse,
+    Linear,
+    ContainmentBased,
+}
+
 internal enum HistogramJoinKind
 {
     Inner,
@@ -256,6 +263,12 @@ internal sealed partial class WalkHistogram
             previous = key;
         }
 
+        if (stat.UniqueColumnRebuild && keyed.Count == 2)
+        {
+            var bucket = keyed[1].Step.RangeRows + keyed[1].Step.EqualRows;
+            steps = [new WalkStep(previous, bucket, bucket, bucket)];
+        }
+
         return new WalkHistogram(
             new WalkKey(first.Key, 0),
             density,
@@ -271,8 +284,8 @@ internal sealed partial class WalkHistogram
 
     private static bool IsDiscreteType(SqlType type) =>
         type.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
-        || (type.Category == SqlTypeCategory.Decimal && (type.Scale ?? 0) == 0)
-        || type.Category is not (SqlTypeCategory.Decimal or SqlTypeCategory.Float or SqlTypeCategory.Real or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney);
+            or SqlTypeCategory.Date or SqlTypeCategory.Bit
+        || (type.Category == SqlTypeCategory.Decimal && (type.Scale ?? 0) == 0);
 
     private static bool IsNumericKey(object value) =>
         value is byte or short or int or long or decimal or double or float or DateTime or TimeSpan;
@@ -372,13 +385,18 @@ internal sealed class EngineHistogramJoinWalk
     private readonly int _cmp;
     private readonly HistogramJoinKind _kind;
     private readonly bool _simpleContainment;
+    private readonly HistogramWalkerKind _walker;
+    private readonly List<WalkStep> _outSteps = [];
+    private (WalkKey Key, double Density, double Distinct, double Upper)? _outMin;
+    private (double Density, double Distinct)? _outNulls;
     private readonly double[] _total = new double[2];
     private readonly double[] _walked = new double[2];
     private double _outRows;
     private bool _firstEmitted;
 
-    private EngineHistogramJoinWalk(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment)
+    private EngineHistogramJoinWalk(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment, HistogramWalkerKind walker)
     {
+        _walker = walker == HistogramWalkerKind.ContainmentBased && !IsEquals(cmp) ? HistogramWalkerKind.Linear : walker;
         _hist = [left, right];
         _cmp = cmp;
         _kind = kind;
@@ -402,11 +420,11 @@ internal sealed class EngineHistogramJoinWalk
         _ => null,
     };
 
-    public static double? EstimateSelectivity(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment = false)
+    public static double? EstimateSelectivity(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment = false, HistogramWalkerKind walker = HistogramWalkerKind.Coarse)
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        var walk = new EngineHistogramJoinWalk(left, right, cmp, kind, simpleContainment);
+        var walk = new EngineHistogramJoinWalk(left, right, cmp, kind, simpleContainment, walker);
         if (!walk.Run())
         {
             return null;
@@ -426,6 +444,68 @@ internal sealed class EngineHistogramJoinWalk
 
         return Math.Min(joined / denominator, 1.0);
     }
+
+    internal static WalkHistogram? JoinOutput(WalkHistogram left, WalkHistogram right, int cmp, bool simpleContainment, HistogramWalkerKind walker)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        var walk = new EngineHistogramJoinWalk(left, right, cmp, HistogramJoinKind.Inner, simpleContainment, walker);
+        if (!walk.Run() || walk._outMin is not { } minimum)
+        {
+            return null;
+        }
+
+        var nulls = walk._outNulls ?? (0.0, 0.0);
+        var output = new WalkHistogram(
+            minimum.Key,
+            minimum.Density,
+            minimum.Distinct,
+            minimum.Upper,
+            walk._outSteps.ToArray(),
+            nulls.Density,
+            nulls.Distinct,
+            nulls.Distinct,
+            left.Kind,
+            left.Discrete);
+        return output.TotalRows > 0.0 ? output : null;
+    }
+
+    private void EmitMinimum(WalkKey key, double density, double distinct, double upper)
+    {
+        var upperValue = upper > 0.0 ? upper : distinct;
+        if (density < 1.0)
+        {
+            distinct = Clamp(distinct * density);
+            upperValue = Clamp(upperValue * density);
+            density = 1.0;
+        }
+
+        _outMin = (key, density, distinct, upperValue);
+    }
+
+    private void EmitStep(WalkKey key, double rows, double distinct, double upper)
+    {
+        var step = new WalkStep(key, rows, distinct, upper > 0.0 ? upper : distinct);
+        if (_outSteps.Count > 0 && _outSteps[^1].Key.CompareTo(key) >= 0)
+        {
+            var last = _outSteps[^1];
+            _outSteps[^1] = new WalkStep(last.Key, Clamp(last.Rows + step.Rows), Math.Max(last.Distinct, step.Distinct), Math.Max(last.DistinctUpper, step.DistinctUpper));
+            return;
+        }
+
+        if (_outSteps.Count == 0 && _outMin is { } minimum && minimum.Key.CompareTo(key) >= 0)
+        {
+            var merged = Math.Max(0.0, ProbOrDistinct(minimum.Distinct, Math.Min(step.Distinct, 1.0)));
+            var mergedUpper = Math.Max(0.0, ProbOrDistinct(minimum.Upper, Math.Min(step.DistinctUpper, 1.0)));
+            var density = merged > 0.0 ? Clamp(Clamp(Clamp(minimum.Distinct * minimum.Density) + step.Rows) / merged) : 1.0;
+            EmitMinimum(minimum.Key, density, merged, mergedUpper);
+            return;
+        }
+
+        _outSteps.Add(step);
+    }
+
+    private static double ProbOrDistinct(double first, double second) => Clamp(Clamp(first + second) - Clamp(first * second));
 
     internal static int NullSafeCode => NullSafeEqual;
 
@@ -485,7 +565,7 @@ internal sealed class EngineHistogramJoinWalk
         var walkers = new Walker[2];
         for (var i = 0; i < 2; i++)
         {
-            walkers[i] = new Walker(_hist[i]);
+            walkers[i] = new Walker(_hist[i], _walker);
             if (!walkers[i].Start(startKey, startsAtOwnMin[i]))
             {
                 return false;
@@ -493,7 +573,7 @@ internal sealed class EngineHistogramJoinWalk
 
             if (!startsAtOwnMin[i] && FAddUnmatched(true, i))
             {
-                DumpHead(walkers[i], i);
+                DumpHead(walkers[i], i, startKey);
             }
         }
 
@@ -505,16 +585,20 @@ internal sealed class EngineHistogramJoinWalk
                 valueStats[i] = walkers[i].ExtractValueStats();
             }
 
-            CombineMinStats(valueStats);
+            CombineMinStats(startKey, valueStats);
             while (!walkers[0].Finished && !walkers[1].Finished)
             {
-                var compare = _hist[0].LastKey.CompareTo(_hist[1].LastKey);
+                var next = new[] { walkers[0].NextKey, walkers[1].NextKey };
+                var compare = next[0].CompareTo(next[1]);
                 var toEnd = new[] { compare <= 0, compare >= 0 };
-                var key = compare <= 0 ? _hist[0].LastKey : _hist[1].LastKey;
+                var key = compare <= 0 ? next[0] : next[1];
+                var matched = _walker == HistogramWalkerKind.ContainmentBased
+                    ? new[] { walkers[1].CardDistinctNextStep(), walkers[0].CardDistinctNextStep() }
+                    : new double[2];
                 var stats = new (double Rows, double A, double B)[2];
                 for (var i = 0; i < 2; i++)
                 {
-                    if (!walkers[i].Advance(key, toEnd[i]))
+                    if (!walkers[i].Advance(key, toEnd[i], matched[i]))
                     {
                         return false;
                     }
@@ -522,7 +606,7 @@ internal sealed class EngineHistogramJoinWalk
                     stats[i] = walkers[i].ExtractStepStats();
                 }
 
-                CombineStepStats(stats);
+                CombineStepStats(key, stats);
             }
         }
 
@@ -546,6 +630,7 @@ internal sealed class EngineHistogramJoinWalk
         var (newA, _, density) = ComputeNewValueInfo(0, a, b, dens);
         if (newA > 0.0 && density > 0.0)
         {
+            _outNulls = density < 1.0 ? (1.0, Clamp(density * newA)) : (density, newA);
             _outRows += Clamp(density * newA);
         }
     }
@@ -565,7 +650,7 @@ internal sealed class EngineHistogramJoinWalk
         return head && (_cmp & 5) != 0;
     }
 
-    private void DumpHead(Walker walker, int side)
+    private void DumpHead(Walker walker, int side, WalkKey startKey)
     {
         if (walker.Idx == 0)
         {
@@ -582,7 +667,7 @@ internal sealed class EngineHistogramJoinWalk
 
         if (!walker.AtEnd)
         {
-            AddUnmatchedStepInfo(Truncate(walker.Hist.Steps[walker.Idx - 1], walker.Frac), side);
+            AddUnmatchedStepInfo(Truncate(walker.Hist.Steps[walker.Idx - 1], walker.Frac) with { Key = startKey }, side);
         }
 
         walker.HeadDumped = true;
@@ -610,7 +695,7 @@ internal sealed class EngineHistogramJoinWalk
     private static WalkStep Truncate(WalkStep step, double fraction) =>
         new(step.Key, Clamp(step.Rows * fraction), Clamp(step.Distinct * fraction), Clamp(step.DistinctUpper * fraction));
 
-    private void CombineMinStats((double Density, double A, double B)[] vs)
+    private void CombineMinStats(WalkKey key, (double Density, double A, double B)[] vs)
     {
         var rows = new[] { Clamp(vs[0].Density * vs[0].A), Clamp(vs[1].Density * vs[1].A) };
         if (!_firstEmitted)
@@ -618,7 +703,8 @@ internal sealed class EngineHistogramJoinWalk
             var a = new[] { vs[0].A, vs[1].A };
             var b = new[] { vs[0].B, vs[1].B };
             var dens = new[] { vs[0].Density, vs[1].Density };
-            var (newA, _, density) = ComputeNewValueInfo(0, a, b, dens);
+            var (newA, newB, density) = ComputeNewValueInfo(0, a, b, dens);
+            EmitMinimum(key, density, newA, newB);
             _outRows += density * newA;
             _firstEmitted = true;
             _walked[0] += rows[0];
@@ -629,13 +715,14 @@ internal sealed class EngineHistogramJoinWalk
         _walked[1] += rows[1];
     }
 
-    private void CombineStepStats((double Rows, double A, double B)[] stats)
+    private void CombineStepStats(WalkKey key, (double Rows, double A, double B)[] stats)
     {
         var a = new[] { stats[0].A, stats[1].A };
         var b = new[] { stats[0].B, stats[1].B };
         var r = new[] { stats[0].Rows, stats[1].Rows };
         var dens = new[] { a[0] > 0.0 ? Clamp(r[0] / a[0]) : 0.0, a[1] > 0.0 ? Clamp(r[1] / a[1]) : 0.0 };
-        var (_, _, rows) = ComputeNewStepInfo(0, a, b, dens, r);
+        var (newA, newB, rows) = ComputeNewStepInfo(0, a, b, dens, r);
+        EmitStep(key, rows, newA, newB);
         _walked[0] += r[0];
         _walked[1] += r[1];
         _outRows += rows;
@@ -656,7 +743,8 @@ internal sealed class EngineHistogramJoinWalk
         a[side] = hist.MinDistinct;
         b[side] = hist.MinDistinctUpper;
         dens[side] = hist.MinDensity;
-        var (newA, _, density) = ComputeNewValueInfo(0, a, b, dens);
+        var (newA, newB, density) = ComputeNewValueInfo(0, a, b, dens);
+        EmitMinimum(hist.MinKey, density, newA, newB);
         _walked[0] += rows;
         _outRows += density * newA;
         _firstEmitted = true;
@@ -678,7 +766,8 @@ internal sealed class EngineHistogramJoinWalk
         b[side] = step.DistinctUpper;
         dens[side] = step.Distinct > 0.0 ? Clamp(step.Rows / step.Distinct) : 0.0;
         r[side] = step.Rows;
-        var (_, _, rows) = ComputeNewStepInfo(0, a, b, dens, r);
+        var (newA, newB, rows) = ComputeNewStepInfo(0, a, b, dens, r);
+        EmitStep(step.Key, rows, newA, newB);
         _walked[0] += step.Rows;
         _outRows += rows;
     }
@@ -914,7 +1003,7 @@ internal sealed class EngineHistogramJoinWalk
 
         if (hist.Kind == WalkKeyKind.SortOrderString)
         {
-            return TryStringFraction(search, lower, upper, out fraction);
+            return TryStringFraction(search, lower, upper, out fraction, out _);
         }
 
         if (hist.Kind != WalkKeyKind.Numeric
@@ -942,9 +1031,10 @@ internal sealed class EngineHistogramJoinWalk
         return true;
     }
 
-    internal static bool TryStringFraction(WalkKey search, WalkKey lower, WalkKey upper, out double fraction)
+    internal static bool TryStringFraction(WalkKey search, WalkKey lower, WalkKey upper, out double fraction, out bool interpolatedFromKeys)
     {
         fraction = 0.5;
+        interpolatedFromKeys = false;
         if (search.Value is not SqlSortString searchText
             || lower.Value is not SqlSortString lowerText
             || upper.Value is not SqlSortString upperText
@@ -973,6 +1063,7 @@ internal sealed class EngineHistogramJoinWalk
         if (outcome == EngineSqlSortOrder.InterpolationOutcome.Interpolated)
         {
             fraction = interpolated;
+            interpolatedFromKeys = true;
         }
 
         return true;
@@ -999,9 +1090,12 @@ internal sealed class EngineHistogramJoinWalk
 
     private sealed class Walker
     {
-        public Walker(WalkHistogram hist)
+        private readonly HistogramWalkerKind _kind;
+
+        public Walker(WalkHistogram hist, HistogramWalkerKind kind)
         {
             Hist = hist;
+            _kind = kind;
         }
 
         public WalkHistogram Hist { get; }
@@ -1026,6 +1120,11 @@ internal sealed class EngineHistogramJoinWalk
 
         public bool Finished => Idx >= Hist.Steps.Length && AtEnd;
 
+        public WalkKey NextKey => _kind == HistogramWalkerKind.Coarse ? Hist.LastKey : Hist.Boundary(AtEnd ? Idx + 1 : Idx);
+
+        public double CardDistinctNextStep() =>
+            AtEnd ? Hist.Steps[Idx].Distinct : Clamp(Clamp(1.0 - Frac) * Hist.Steps[Idx - 1].Distinct);
+
         public bool Start(WalkKey key, bool atOwnMin)
         {
             if (atOwnMin)
@@ -1048,6 +1147,12 @@ internal sealed class EngineHistogramJoinWalk
             StartFrac = location.Fraction;
             AtEnd = location.Exact || location.Index >= Hist.Steps.Length + 1;
             Dirty = true;
+            if (_kind == HistogramWalkerKind.ContainmentBased && !AtEnd && Idx > 0 && Hist.Steps[Idx - 1].Distinct > 0.0)
+            {
+                Frac = Clamp(1.0 / Hist.Steps[Idx - 1].Distinct);
+                StartFrac = Frac;
+            }
+
             return true;
         }
 
@@ -1077,7 +1182,105 @@ internal sealed class EngineHistogramJoinWalk
             return (density, a, b);
         }
 
-        public bool Advance(WalkKey key, bool toEnd)
+        public bool Advance(WalkKey key, bool toEnd, double matchedDistinct) => _kind switch
+        {
+            HistogramWalkerKind.Linear => AdvanceLinear(key, toEnd),
+            HistogramWalkerKind.ContainmentBased => AdvanceContainment(key, toEnd, matchedDistinct),
+            _ => AdvanceCoarse(key, toEnd),
+        };
+
+        private bool AdvanceContainment(WalkKey key, bool toEnd, double matchedDistinct)
+        {
+            if (toEnd || Hist.Steps[AtEnd ? Idx : Idx - 1].Distinct == 0.0)
+            {
+                return AdvanceLinear(key, toEnd);
+            }
+
+            var distinct = Hist.Steps[AtEnd ? Idx : Idx - 1].Distinct;
+
+            EnterNextStep();
+            var share = Clamp(matchedDistinct / distinct);
+            var rest = Clamp(1.0 - Frac);
+            StartFrac = share > rest ? rest : share;
+            Frac = Clamp(Frac + StartFrac);
+            Dirty = true;
+            return true;
+        }
+
+        private void EnterNextStep()
+        {
+            if (AtEnd)
+            {
+                Frac = 0.0;
+                Idx++;
+                AtEnd = false;
+            }
+        }
+
+        private bool AdvanceLinear(WalkKey key, bool toEnd)
+        {
+            EnterNextStep();
+            var target = 1.0;
+            if (toEnd)
+            {
+                AtEnd = true;
+            }
+            else if (!TryLinearPosition(key, Hist.Boundary(Idx - 1), Hist.Boundary(Idx), out target))
+            {
+                return false;
+            }
+
+            StartFrac = Clamp(target - Frac);
+            Frac = target;
+            Dirty = true;
+            return true;
+        }
+
+        private bool TryLinearPosition(WalkKey key, WalkKey lower, WalkKey upper, out double position)
+        {
+            position = Clamp(Clamp(1.0 + Frac) * 0.5);
+            if (key.CompareTo(lower) < 0 || key.CompareTo(upper) > 0)
+            {
+                return true;
+            }
+
+            double interpolated;
+            if (Hist.Kind == WalkKeyKind.SortOrderString)
+            {
+                if (!TryStringFraction(key, lower, upper, out interpolated, out var fromKeys))
+                {
+                    return false;
+                }
+
+                if (!fromKeys)
+                {
+                    return true;
+                }
+            }
+            else if (!TryDouble(key.Value, out var v) || !TryDouble(lower.Value, out var lo) || !TryDouble(upper.Value, out var hi))
+            {
+                return true;
+            }
+            else if (hi == lo)
+            {
+                interpolated = lo > v ? 0.0 : 1.0;
+            }
+            else
+            {
+                var ratio = Clamp(Clamp(v - lo) / Clamp(hi - lo));
+                var capped = ratio > 1.0 ? 1.0 : ratio;
+                interpolated = capped < 0.0 ? 0.0 : capped;
+            }
+
+            if (!(Frac >= interpolated))
+            {
+                position = interpolated;
+            }
+
+            return true;
+        }
+
+        private bool AdvanceCoarse(WalkKey key, bool toEnd)
         {
             var steps = Hist.Steps;
             var count = steps.Length;
@@ -1151,7 +1354,13 @@ internal sealed class EngineHistogramJoinWalk
         public (double Rows, double A, double B) ExtractStepStats()
         {
             Dirty = false;
-            return (AccRows, AccA, AccB);
+            if (_kind == HistogramWalkerKind.Coarse)
+            {
+                return (AccRows, AccA, AccB);
+            }
+
+            var step = Hist.Steps[Idx - 1];
+            return (Clamp(StartFrac * step.Rows), Clamp(StartFrac * step.Distinct), Clamp(StartFrac * step.DistinctUpper));
         }
     }
 }

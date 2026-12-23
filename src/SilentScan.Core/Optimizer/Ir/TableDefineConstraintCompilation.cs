@@ -14,7 +14,10 @@ public enum PendingConstraintOptions
 
 public sealed record ConstraintKeyColumn(string Name, uint Flags);
 
-public sealed record ConstraintIndexShape(IReadOnlyList<ConstraintKeyColumn> Keys, bool Unique, bool Filtered);
+public sealed record ConstraintIndexShape(IReadOnlyList<ConstraintKeyColumn> Keys, bool Unique, bool Filtered)
+{
+    public bool IgnoreDuplicateKey { get; init; }
+}
 
 public sealed class PendingConstraint(int kind)
 {

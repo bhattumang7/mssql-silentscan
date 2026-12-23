@@ -1,6 +1,8 @@
+using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
@@ -17,12 +19,46 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
     public Action<IndexStrategyState>? StrategyBuilt { get; set; }
 
+    public Action<IndexStrategyDriverResult>? PlansBuilt { get; set; }
+
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 15;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSelect && expr.ChildGroupIds.Count == 1;
 
-    public static IndexStrategyState? BuildStrategy(EngineGroupExpr expr, EngineRuleContext context)
+    public static IndexStrategyDriverResult? BuildPlans(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (StrategyInput(expr, context) is not { } input)
+        {
+            return null;
+        }
+
+        var parallel = context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1;
+        var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
+        return IndexStrategyDriver.Run(new IndexStrategyDriverInput(input, ctx, context.Group.AverageRowBytes)
+        {
+            Parallel = parallel,
+        });
+    }
+
+    private static IndexStrategyDriverResult? TryBuildPlans(EngineGroupExpr expr, EngineRuleContext context)
+    {
+        try
+        {
+            return BuildPlans(expr, context);
+        }
+        catch (Exception exception) when (exception is NotSupportedException or UnmodeledEstimateException)
+        {
+            return new IndexStrategyDriverResult(null, [], exception.Message);
+        }
+    }
+
+    public static IndexStrategyState? BuildStrategy(EngineGroupExpr expr, EngineRuleContext context) =>
+        StrategyInput(expr, context) is { } input ? IndexStrategyConstructor.Construct(input) : null;
+
+    private static IndexStrategyConstructorInput? StrategyInput(EngineGroupExpr expr, EngineRuleContext context)
     {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(context);
@@ -34,7 +70,7 @@ public sealed class SelectToIndexSeekRule : IEngineRule
             return null;
         }
 
-        var input = IndexStrategyInputFactory.TryCreate(new IndexStrategyFactoryRequest(
+        return IndexStrategyInputFactory.TryCreate(new IndexStrategyFactoryRequest(
             childGroup,
             context.Memo.ColRefs,
             [sel.Predicate],
@@ -42,10 +78,8 @@ public sealed class SelectToIndexSeekRule : IEngineRule
             IndexStrategyInputFactory.Context(context.CeOptions, context.Memo.Catalog))
         {
             CeOptions = context.CeOptions,
-            RequiredOrder = context.RequiredProperties.RequiredOrder,
             Selectivity = context.Group.EstimatedRows,
         });
-        return input is null ? null : IndexStrategyConstructor.Construct(input);
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -54,6 +88,14 @@ public sealed class SelectToIndexSeekRule : IEngineRule
         {
             built(strategy);
         }
+
+        var driver = TryBuildPlans(expr, context);
+        if (driver is not null)
+        {
+            PlansBuilt?.Invoke(driver);
+        }
+
+        var supported = driver is { Unsupported: null } or { Solutions.Count: > 0 };
 
         var sel = (RelSelect)expr.Op;
         var childId = expr.ChildGroupIds[0];
@@ -70,26 +112,34 @@ public sealed class SelectToIndexSeekRule : IEngineRule
             var childGoal = context.RequiredProperties.RowGoal > 0.0
                 ? PhysicalProperties.CalculateChildRowGoal(childGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal)
                 : 0.0;
+            var unbound = !childGroup.Properties.OuterRefs.IsEmpty;
             var childPlan = context.OptimizeChild(
                 childId,
-                new RequiredProperties(context.RequiredProperties.RequiredOrder, parallel, childGoal));
+                new RequiredProperties(
+                    context.RequiredProperties.RequiredOrder,
+                    parallel,
+                    childGoal,
+                    Context: LoopJoinChildContext.Rebind(context.RequiredProperties.Context, unbound)));
             if (childPlan is not null)
             {
                 var filterInRows = childGoal > 0.0 && childGoal < childGroup.EstimatedRows
                     ? childGoal
                     : childGroup.EstimatedRows;
+                var pushable = !supported || NonSargablePredicatePush.CanPush(sel.Predicate, context.Memo.ColRefs);
                 var foldsIntoScan = childPlan.Node.Kind is PhysicalOperatorKind.ClusteredIndexScan
                     or PhysicalOperatorKind.TableScan
                     or PhysicalOperatorKind.IndexScan
-                    && childPlan.Node.Details.Predicate is null;
+                    && childPlan.Node.Details.Predicate is null
+                    && pushable;
                 var predicateUnits = foldsIntoScan && childGoal <= 0.0 ? ScanPredicateCost.TryUnits(sel.Predicate) : null;
-                var baseLines = childPlan.Node.Cost.Lines;
+                var baseLines = childPlan.Node.Cost.Lines
+                    ?? (supported && predicateUnits is not null && !parallel ? ScanLines(childPlan.Node, childGroup, ctx) : null);
                 var foldedLines = predicateUnits is { } units && baseLines is not null
                     ? baseLines.WithCard(group.EstimatedRows)?.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(baseLines.RowsRead, units))
                     : null;
                 var filterCost = foldedLines is not null
                     ? childPlan.Node.Cost with { SubtreeCost = foldedLines.Displayed().InitialAtGoal(0.0), Lines = foldedLines }
-                    : OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx, outputRows: group.EstimatedRows);
+                    : OperatorCostModel.CostFilter(childPlan.Node.Cost, filterInRows, ctx, outputRows: group.EstimatedRows, childHasUnboundParameters: unbound);
                 var filterPred = EngineCardinalityBridge.ToFilterPredicate(sel.Predicate, context.Memo.ColRefs);
                 var selEqBound = EngineAccessHelper.ExtractEqualityBoundColumns(sel.Predicate, childGroup.Properties.OutputCols);
                 var mergedEqBound = childPlan.EqualityBound.Union(selEqBound);
@@ -109,6 +159,7 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                     or PhysicalOperatorKind.TableScan
                     or PhysicalOperatorKind.IndexScan
                     && childPlan.Node.Details.Predicate is null
+                    && pushable
                     ? new PhysicalPlanNode(
                         childPlan.Node.Kind,
                         childPlan.Node.Description,
@@ -145,6 +196,16 @@ public sealed class SelectToIndexSeekRule : IEngineRule
             }
         }
 
+        if (supported && driver is not null)
+        {
+            foreach (var substitute in DriverSubstitutes(driver, sel, childGroup, context, parallel))
+            {
+                yield return substitute;
+            }
+
+            yield break;
+        }
+
         if (!EngineAccessHelper.TryBuildSeekRuleContext(expr, context, out var seekCtx))
         {
             yield break;
@@ -166,6 +227,59 @@ public sealed class SelectToIndexSeekRule : IEngineRule
                 yield return EngineSubstitute.FromPhysical(delivered);
             }
         }
+    }
+
+    private static IEnumerable<EngineSubstitute> DriverSubstitutes(
+        IndexStrategyDriverResult driver,
+        RelSelect select,
+        EngineGroup childGroup,
+        EngineRuleContext context,
+        bool parallel)
+    {
+        var get = childGroup.Expressions.Select(static child => child.Op).OfType<RelGet>().First();
+        var equalityBound = EngineAccessHelper.ExtractEqualityBoundColumns(select.Predicate, childGroup.Properties.OutputCols);
+        foreach (var solution in driver.Solutions.Select(static solution => solution.Plan).OfType<PhysicalPlanNode>())
+        {
+            var plan = WithTableScanShape(solution, context.CostContext.EstimatedPagesCached);
+            var index = AccessIndex(plan);
+            var order = index is null
+                ? EquatableList<ColRefSortKey>.Empty
+                : EngineAccessHelper.GetIndexOrder(index, get.ColumnBindings);
+            yield return EngineSubstitute.FromPhysical(
+                new DeliveredPlan(plan, order, equalityBound, parallel, IsBatchMode: false));
+        }
+    }
+
+    private static PhysicalPlanNode WithTableScanShape(PhysicalPlanNode plan, double cachedPages)
+    {
+        if (plan.Kind != PhysicalOperatorKind.TableScan || plan.IsParallel || plan.Cost.Lines is not { } range)
+        {
+            return plan;
+        }
+
+        var vectors = HeapScanCostModel.TableScanVectors(range.RowsRead, range.Pages, cachedPages);
+        var shaped = HeapScanCostModel.ToOperatorCost(vectors, range.RowsRead, range.Pages, range.Card, 0.0);
+        var lines = shaped.Lines!.WithPredicateCpu(range.PredicateCpu) ?? shaped.Lines!;
+        var alternate = plan with { Cost = shaped with { SubtreeCost = lines.Displayed().InitialAtGoal(0.0), Lines = lines } };
+        return plan with { Metadata = plan.Details with { HeapScanAlternate = alternate } };
+    }
+
+    private static CatalogIndex? AccessIndex(PhysicalPlanNode node) =>
+        node.Kind is PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.MergeJoin
+            ? null
+            : node.Children.Count == 0 ? node.Details.Index : AccessIndex(node.Children[0]);
+
+    private static OptCostLines? ScanLines(PhysicalPlanNode scan, EngineGroup tableGroup, CostModelContext ctx)
+    {
+        if (scan.Details is not { Table: { } table, Index: { } index })
+        {
+            return null;
+        }
+
+        var rows = Math.Max(1.0, tableGroup.BaseRows);
+        var pages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, index, EngineAccessHelper.EstimateTablePages(table, rows)));
+        var vectors = IndexSeekCostModel.Vectors(rows, rows, pages, double.MaxValue, ctx.EstimatedPagesCached, null, 1.0);
+        return HeapScanCostModel.ToOperatorCost(vectors, rows, pages, rows, 0.0).Lines;
     }
 
     private static PhysicalPlanNode? WithFoldedCard(PhysicalPlanNode? alternate, double rows, double predicateUnits)

@@ -38,6 +38,8 @@ public sealed class ConstraintDefinitionNode(ConstraintKind kind) : TableDefinit
 
     public bool Nonclustered { get; init; }
 
+    public bool IgnoreDuplicateKey { get; init; }
+
     public bool NotNull { get; init; }
 
     public List<string>? KeyColumns { get; set; }

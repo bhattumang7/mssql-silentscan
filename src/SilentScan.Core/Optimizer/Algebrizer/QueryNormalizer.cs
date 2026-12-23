@@ -35,6 +35,8 @@ public static class QueryNormalizer
 
         current = JoinEliminator.Eliminate(current, colTable, catalog);
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
+        current = UnusedAggregateRemoval.Apply(current, colTable);
+        current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
         current = SimplifyRedundantOps(current, colTable);
         return current;
     }
@@ -638,7 +640,7 @@ public static class QueryNormalizer
                     return EmptyConstTable(props.OutputCols);
                 }
 
-                var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.EquivalenceClasses, colTable);
+                var predProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, childProps.OutputCols, childProps.EquivalenceClasses, colTable);
                 if (predProp.IsContradiction)
                 {
                     return EmptyConstTable(props.OutputCols);
@@ -650,7 +652,7 @@ public static class QueryNormalizer
                     return EmptyConstTable(props.OutputCols);
                 }
 
-                return sel with { Child = child };
+                return sel with { Child = child, Predicate = ImpliedConjuncts.Drop(sel.Predicate, colTable) };
             }
 
             case RelProject proj:
@@ -762,7 +764,11 @@ public static class QueryNormalizer
 
         if (join.ResidualPredicate is { } residual)
         {
-            combined = combined.Intersect(ConstraintProperty.ExtractFromScalar(residual, eq, colTable));
+            combined = combined.Intersect(ConstraintProperty.ExtractFromScalar(
+                residual,
+                LogicalPropertyDeriver.Derive(left, colTable).OutputCols.Union(LogicalPropertyDeriver.Derive(right, colTable).OutputCols),
+                eq,
+                colTable));
         }
 
         return combined.PropagateEquivalences(eq).IsContradiction;
@@ -774,7 +780,11 @@ public static class QueryNormalizer
             ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable),
         RelSelect sel =>
             ExtractSubtreeConstraints(sel.Child, colTable, catalog)
-                .Intersect(ConstraintProperty.ExtractFromScalar(sel.Predicate, LogicalPropertyDeriver.Derive(sel.Child, colTable).EquivalenceClasses, colTable)),
+                .Intersect(ConstraintProperty.ExtractFromScalar(
+                    sel.Predicate,
+                    LogicalPropertyDeriver.Derive(sel.Child, colTable).OutputCols,
+                    LogicalPropertyDeriver.Derive(sel.Child, colTable).EquivalenceClasses,
+                    colTable)),
         RelProject proj => ExtractProjectConstraints(proj, colTable, catalog),
         RelSort sort => ExtractSubtreeConstraints(sort.Child, colTable, catalog),
         RelTop top => ExtractSubtreeConstraints(top.Child, colTable, catalog),
@@ -1179,7 +1189,7 @@ public static class QueryNormalizer
         ScaComp { IsNullSafe: true, Left: ScaConst l, Right: ScaConst r } =>
             l.IsNull == r.IsNull && (l.IsNull || Equals(l.Value, r.Value)),
         ScaComp { IsNullSafe: false, Left: ScaConst { IsNull: false } l, Right: ScaConst { IsNull: false } r } cmp =>
-            ConstraintProperty.ExtractFromScalar(cmp) is { IsContradiction: false } && cmp.Operator switch
+            ConstraintProperty.ExtractFromScalar(cmp, ColRefSet.Empty) is { IsContradiction: false } && cmp.Operator switch
             {
                 ComparisonOperator.Equal => Equals(l.Value, r.Value),
                 ComparisonOperator.NotEqual => !Equals(l.Value, r.Value),

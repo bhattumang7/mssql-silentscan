@@ -97,9 +97,9 @@ public sealed class IndexStrategyPlanTests
 
         var plan = Assemble(fixture, 0);
 
-        Assert.Equal(PhysicalOperatorKind.Filter, plan.Kind);
-        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, Assert.Single(plan.Children).Kind);
-        Assert.Equal(100000.0, plan.Children[0].EstimatedRows);
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, plan.Kind);
+        Assert.NotNull(plan.Details.Predicate);
+        Assert.Equal(7.0, plan.EstimatedRows);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public sealed class IndexStrategyPlanTests
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
-    public void TwoIndexesBecomeALogicalJoinOnTheLocatorAndStop(bool nonNull, bool nullSafe)
+    public void TwoIndexesBecomeAJoinOnTheLocator(bool nonNull, bool nullSafe)
     {
         var fixture = Build(SeekOnB);
         var input = fixture.Input with { NonNullJoinColumns = nonNull ? ColRefSet.Singleton(fixture.A) : ColRefSet.Empty };
@@ -150,7 +150,10 @@ public sealed class IndexStrategyPlanTests
         Assert.IsType<IndexStrategyAccess>(join.Right);
         Assert.Equal(new JoinColPredicate(fixture.A, fixture.A, ComparisonOperator.Equal, nullSafe), Assert.Single(join.Predicates));
         Assert.Equal(7.0, join.Rows);
-        Assert.Throws<NotSupportedException>(() => result.Plan);
+        Assert.Contains(result.Plan.Kind, new[] { PhysicalOperatorKind.HashJoin, PhysicalOperatorKind.MergeJoin });
+        Assert.All(result.Plan.Children, static child => Assert.Equal(
+            PhysicalOperatorKind.IndexSeek,
+            child.Kind == PhysicalOperatorKind.Sort ? child.Children[0].Kind : child.Kind));
     }
 
     [Fact]
@@ -164,7 +167,7 @@ public sealed class IndexStrategyPlanTests
         var plain = new IndexStrategyPlanAssembler(fixture.Input).IndexPlan(1, fixture.Input.RequiredColumns);
         var computed = fixture.Input with
         {
-            ComputedExpressions = new Dictionary<ColRefId, ScalarOp> { [fixture.C] = new ScaColRef(fixture.B) },
+            ComputedColumns = ColRefSet.Singleton(fixture.C),
         };
 
         var plan = new IndexStrategyPlanAssembler(computed).IndexPlan(1, fixture.Input.RequiredColumns);
@@ -208,7 +211,7 @@ public sealed class IndexStrategyPlanTests
     }
 
     [Fact]
-    public void TheSourceSortsAnUnorderedSolutionAndStopsAtAnIndexJoin()
+    public void TheSourceSortsAnUnorderedSolutionAndThenOffersTheIndexJoin()
     {
         var fixture = Build((a, b, c) =>
         [
@@ -226,8 +229,9 @@ public sealed class IndexStrategyPlanTests
         Assert.True(solutions.BuildNext(callerHandlesRemap: false, out var plan, out var ordinal));
         Assert.Equal(0, ordinal);
         Assert.Equal(PhysicalOperatorKind.Sort, plan!.Kind);
-        Assert.Equal(PhysicalOperatorKind.Filter, plan.Children[0].Kind);
-        Assert.Throws<NotSupportedException>(() => solutions.BuildNext(callerHandlesRemap: false, out _, out _));
+        Assert.Equal(PhysicalOperatorKind.ClusteredIndexScan, plan.Children[0].Kind);
+        Assert.True(solutions.BuildNext(callerHandlesRemap: false, out var joined, out _));
+        Assert.NotNull(joined);
     }
 
     private static IndexStrategySelectionInput Selection(

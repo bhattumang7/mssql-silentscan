@@ -34,14 +34,19 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         var errors = new TableDefineErrors(binder, _ => throw DdlStatementBinder.NotPorted("AlterErrorDelay"), state);
         new TableDefineColumnCompilation(binder, settings, names, state, errors).Compile(
             statement.Definition.ColumnDefinitions,
-            statement.TextImageOn is not null);
-        CompileConstraints(state, errors, definition);
+            statement.TextImageOn is not null,
+            statement.FileStreamOn is not null);
+        var constraints = definition.OfType<ConstraintDefinitionNode>().Select(Pending).OfType<PendingConstraint>().ToList();
+        CompileConstraints(state, errors, constraints);
         TableDefineHekatonColumnCheck.Check(
             state,
             binder,
             null,
             new HekatonRowLayout(() => throw DdlStatementBinder.NotPorted("HekatonRowSize")),
             new HekatonColumnInput([], null, null, null));
+        var determinism = new TableDefineDeterminism(binder, names, state);
+        determinism.CheckPersisted();
+        determinism.CheckIndexKeys(constraints);
         throw DdlStatementBinder.NotPorted("TableCreationExecution");
     }
 
@@ -54,9 +59,8 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         }
     }
 
-    private void CompileConstraints(TableDefineState state, TableDefineErrors errors, List<TableDefinitionNode> definition)
+    private void CompileConstraints(TableDefineState state, TableDefineErrors errors, List<PendingConstraint> constraints)
     {
-        var constraints = definition.OfType<ConstraintDefinitionNode>().Select(Pending).OfType<PendingConstraint>().ToList();
         var indexes = new IndexConstraintCompilation(binder, settings, names, state, errors);
         var host = new CreateTableConstraintHost(binder, indexes);
         new TableDefineConstraintCompilation(state, errors, binder, host).Compile(
@@ -99,6 +103,9 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
                     (node.KeyColumns ?? []).Select(key => new ConstraintKeyColumn(key, 0)).ToList(),
                     node.Kind != ConstraintKind.Index,
                     Filtered: false)
+                {
+                    IgnoreDuplicateKey = node.IgnoreDuplicateKey,
+                }
                 : null,
         };
     }
@@ -113,7 +120,6 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
             || statement.AsEdge
             || statement.Definition.SystemTimePeriod is not null
             || statement.SchemaObjectName.ServerIdentifier is not null
-            || statement.FileStreamOn is not null
             || statement.FederationScheme is not null
             || statement.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 })
         {
@@ -253,8 +259,7 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
 
     private static ConstraintDefinitionNode UniqueConstraint(UniqueConstraintDefinition unique, string name, bool columnLevel)
     {
-        if (unique.IndexOptions.Count != 0
-            || unique.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 }
+        if (unique.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 }
             || unique.IndexType is { IndexTypeKind: not (null or IndexTypeKind.Clustered or IndexTypeKind.NonClustered) })
         {
             throw DdlStatementBinder.NotPorted(ParserStep);
@@ -265,6 +270,7 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         {
             Name = name,
             ColumnLevel = columnLevel,
+            IgnoreDuplicateKey = IgnoresDuplicateKey(unique.IndexOptions),
             Clustered = unique.Clustered == true || unique.IndexType?.IndexTypeKind == IndexTypeKind.Clustered,
             Nonclustered = unique.Clustered == false || unique.IndexType?.IndexTypeKind == IndexTypeKind.NonClustered,
             KeyColumns = keys,
@@ -273,8 +279,7 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
 
     private static ConstraintDefinitionNode Index(IndexDefinition index, bool columnLevel)
     {
-        if (index.IndexOptions.Count != 0
-            || index.FilterPredicate is not null
+        if (index.FilterPredicate is not null
             || index.IncludeColumns.Count != 0
             || index.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 }
             || index.IndexType is { IndexTypeKind: not (null or IndexTypeKind.Clustered or IndexTypeKind.NonClustered) })
@@ -286,9 +291,35 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         {
             IndexName = index.Name.Value,
             ColumnLevel = columnLevel,
+            IgnoreDuplicateKey = IgnoresDuplicateKey(index.IndexOptions),
             Clustered = index.IndexType?.IndexTypeKind == IndexTypeKind.Clustered,
             KeyColumns = index.Columns.Count == 0 ? null : index.Columns.Select(KeyName).ToList(),
         };
+    }
+
+    private static bool IgnoresDuplicateKey(IList<IndexOption> options)
+    {
+        var ignores = false;
+        foreach (var option in options)
+        {
+            switch (option)
+            {
+                case IndexStateOption { OptionKind: IndexOptionKind.IgnoreDupKey } state:
+                    ignores = state.OptionState == OptionState.On;
+                    break;
+                case IndexStateOption
+                {
+                    OptionKind: IndexOptionKind.PadIndex or IndexOptionKind.StatisticsNoRecompute or IndexOptionKind.AllowRowLocks
+                        or IndexOptionKind.AllowPageLocks or IndexOptionKind.OptimizeForSequentialKey,
+                }:
+                case IndexExpressionOption { OptionKind: IndexOptionKind.FillFactor, Expression: IntegerLiteral }:
+                    break;
+                default:
+                    throw DdlStatementBinder.NotPorted(ParserStep);
+            }
+        }
+
+        return ignores;
     }
 
     private static string KeyName(ColumnWithSortOrder column) =>

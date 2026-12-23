@@ -1837,7 +1837,7 @@ public sealed partial class LiveCatalogReader
             FROM sys.stats_columns sc
             JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id
             JOIN sys.objects o ON o.object_id = sc.object_id AND o.type IN ('U', 'V')
-            WHERE sc.stats_column_id = 1 AND c.system_type_id IN (167, 175) AND o.is_ms_shipped = 0;
+            WHERE sc.stats_column_id = 1 AND c.system_type_id IN (167, 175, 231, 239) AND o.is_ms_shipped = 0;
             """;
 
         var result = new Dictionary<(int ObjectId, int StatsId), byte[]>();

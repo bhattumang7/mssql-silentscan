@@ -48,6 +48,8 @@ public readonly record struct RecordColumn(int MaxBytes, bool IsVariable, bool I
 public readonly record struct HashRecordSize(uint FixedPart, long MaxBytes)
 {
     public double Width => (FixedPart + (uint)MaxBytes) >> 1;
+
+    public double AverageBytes => (FixedPart + (double)(uint)MaxBytes) / 2.0;
 }
 
 public readonly record struct HashAggregateRecord(double Width, double KeyBytes);
@@ -69,6 +71,8 @@ public static class HashRecordWidth
     }
 
     public static HashRecordSize Measure(IReadOnlyList<RecordColumn> columns) => Measure(columns, HashColumnCount);
+
+    public static HashRecordSize MeasureKeys(IReadOnlyList<RecordColumn> columns) => Measure(columns, 0);
 
     public static long? TemporaryRecordBytes(IReadOnlyList<RecordColumn> columns)
     {

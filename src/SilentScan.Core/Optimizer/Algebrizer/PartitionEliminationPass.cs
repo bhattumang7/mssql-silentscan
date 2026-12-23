@@ -57,41 +57,17 @@ public static class PartitionEliminationPass
             return 1.0;
         }
 
-        var boundaries = new List<ConstraintBound?>(partitionFunction.BoundaryValues.Count);
+        var boundaries = new List<object?>(partitionFunction.BoundaryValues.Count);
         foreach (var raw in partitionFunction.BoundaryValues)
         {
-            boundaries.Add(ParseBoundary(raw));
+            boundaries.Add(ParseBoundary(raw, partColumn?.Type));
         }
 
         var activePartitions = 0;
         for (var p = 0; p < totalPartitions; p++)
         {
-            var prevBound = p == 0 ? null : boundaries[p - 1];
-            var nextBound = p == totalPartitions - 1 ? null : boundaries[p];
-
-            bool allowsNull;
-            if (p < totalPartitions - 1 && nextBound is null)
-            {
-                allowsNull = partitionFunction.IsRangeRight;
-            }
-            else if (p > 0 && prevBound is null)
-            {
-                allowsNull = !partitionFunction.IsRangeRight;
-            }
-            else
-            {
-                allowsNull = p == 0;
-            }
-
-            var low = prevBound is { } prev
-                ? prev with { IsInclusive = partitionFunction.IsRangeRight }
-                : ConstraintBound.NegativeInfinity;
-            var high = nextBound is { } next
-                ? next with { IsInclusive = !partitionFunction.IsRangeRight }
-                : ConstraintBound.PositiveInfinity;
-
-            var partInterval = new ConstraintInterval(low, high);
-            if ((allowsNull && domain.AllowsNull) || domain.Intervals.Any(iv => iv.Intersect(partInterval) is not null))
+            var partition = ConstraintProperty.FromPartitionOrdinal(p, boundaries, partitionFunction.IsRangeRight).ToDomain();
+            if (!domain.Intersect(partition).IsContradiction)
             {
                 activePartitions++;
             }
@@ -103,28 +79,33 @@ public static class PartitionEliminationPass
     private static bool IsUnmodelledStringBound(ConstraintBound bound, SilentScan.Core.TypeInference.SqlType type) =>
         bound.StringValue is { } text && !Engine.Cardinality.EngineSqlSortOrder.StringDomainOrderIsModelled(type, text);
 
-    private static ConstraintBound? ParseBoundary(string? raw)
+    private static object? ParseBoundary(string? raw, SilentScan.Core.TypeInference.SqlType? type)
     {
         if (raw is null || string.Equals(raw, "NULL", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
+        if (type is not null && TemporalConstant.IsTemporal(type))
+        {
+            return TemporalConstant.TryCreate(type, raw) ?? (object)raw;
+        }
+
         if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var num))
         {
-            return ConstraintBound.FromValue(num, isInclusive: true);
+            return num;
         }
 
         if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt))
         {
-            return ConstraintBound.FromValue(dt, isInclusive: true);
+            return dt;
         }
 
         if (Guid.TryParse(raw, out var guid))
         {
-            return ConstraintBound.FromValue(guid, isInclusive: true);
+            return guid;
         }
 
-        return ConstraintBound.FromValue(raw, isInclusive: true);
+        return raw;
     }
 }

@@ -271,7 +271,7 @@ public sealed class OptimizerIrUnitTests
             EquatableList.Of<ScalarOp>(
                 new ScaComp(ComparisonOperator.Equal, new ScaColRef(colA), new ScaConst(1, null, false)),
                 new ScaComp(ComparisonOperator.Equal, new ScaColRef(colB), new ScaConst(2, null, false))));
-        var prop = ConstraintProperty.ExtractFromScalar(pred, eq);
+        var prop = ConstraintProperty.ExtractFromScalar(pred, pred.UsedColRefs(), eq);
         Assert.True(prop.IsContradiction);
     }
 
@@ -372,7 +372,12 @@ public sealed class OptimizerIrUnitTests
                 EquatableList.Of<ScalarOp>(
                     new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(catCol), new ScaConst(2, null, false)),
                     new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(catCol), new ScaConst(5, null, false)),
-                    new ScaIsNull(new ScaColRef(catCol), IsNotNull: true))));
+                    new ScaIsNull(new ScaColRef(catCol), IsNotNull: true))), (new ScaLogical(
+                LogicalBoolOp.And,
+                EquatableList.Of<ScalarOp>(
+                    new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(catCol), new ScaConst(2, null, false)),
+                    new ScaComp(ComparisonOperator.GreaterThan, new ScaColRef(catCol), new ScaConst(5, null, false)),
+                    new ScaIsNull(new ScaColRef(catCol), IsNotNull: true)))).UsedColRefs(), null);
         Assert.False(subsumed.IsContradiction);
         Assert.Single(subsumed.Conjuncts);
 
@@ -690,7 +695,7 @@ public sealed class OptimizerIrUnitTests
         var like = new ScaLike(new ScaColRef(col), new ScaConst("%b%", strType, false), IsNot: false);
 
         var normalized = FilterSubsumptionEngine.Normalize(
-            new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>(eq, like)));
+            new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>(eq, like)), (new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>(eq, like))).UsedColRefs(), null);
 
         Assert.False(normalized.IsContradiction);
         Assert.Equal(2, normalized.Conjuncts.Count);
@@ -706,16 +711,16 @@ public sealed class OptimizerIrUnitTests
         var b = new ColRefId(1);
 
         var notNull = ConstraintProperty.ExtractFromScalar(
-            new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaIsNull(new ScaColRef(a), IsNotNull: false))));
+            new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaIsNull(new ScaColRef(a), IsNotNull: false))), (new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaIsNull(new ScaColRef(a), IsNotNull: false)))).UsedColRefs());
         Assert.False(notNull.GetDomain(a).AllowsNull);
 
         var notLt = ConstraintProperty.ExtractFromScalar(
-            new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.LessThan, new ScaColRef(a), new ScaConst(5, intType, false)))));
-        var ge = ConstraintProperty.ExtractFromScalar(new ScaComp(ComparisonOperator.GreaterThanOrEqual, new ScaColRef(a), new ScaConst(5, intType, false)));
+            new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.LessThan, new ScaColRef(a), new ScaConst(5, intType, false)))), (new ScaLogical(LogicalBoolOp.Not, EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.LessThan, new ScaColRef(a), new ScaConst(5, intType, false))))).UsedColRefs());
+        var ge = ConstraintProperty.ExtractFromScalar(new ScaComp(ComparisonOperator.GreaterThanOrEqual, new ScaColRef(a), new ScaConst(5, intType, false)), (new ScaComp(ComparisonOperator.GreaterThanOrEqual, new ScaColRef(a), new ScaConst(5, intType, false))).UsedColRefs());
         Assert.True(notLt.Implies(ge));
         Assert.True(ge.Implies(notLt));
 
-        var colEq = ConstraintProperty.ExtractFromScalar(new ScaComp(ComparisonOperator.Equal, new ScaColRef(a), new ScaColRef(b)));
+        var colEq = ConstraintProperty.ExtractFromScalar(new ScaComp(ComparisonOperator.Equal, new ScaColRef(a), new ScaColRef(b)), (new ScaComp(ComparisonOperator.Equal, new ScaColRef(a), new ScaColRef(b))).UsedColRefs());
         Assert.False(colEq.GetDomain(a).AllowsNull);
         Assert.False(colEq.GetDomain(b).AllowsNull);
     }
@@ -952,9 +957,9 @@ public sealed class OptimizerIrUnitTests
 
         var col = new ColRefId(1);
         var constFalse = new ScaComp(ComparisonOperator.Equal, new ScaConst(1, new SqlType(SqlTypeCategory.Int), false), new ScaConst(2, new SqlType(SqlTypeCategory.Int), false));
-        Assert.True(ConstraintProperty.ExtractFromScalar(constFalse).IsContradiction);
+        Assert.True(ConstraintProperty.ExtractFromScalar(constFalse, constFalse.UsedColRefs()).IsContradiction);
 
-        var likeProp = ConstraintProperty.ExtractFromScalar(new ScaLike(new ScaColRef(col), new ScaConst("abc%", new SqlType(SqlTypeCategory.VarChar), false), IsNot: false));
+        var likeProp = ConstraintProperty.ExtractFromScalar(new ScaLike(new ScaColRef(col), new ScaConst("abc%", new SqlType(SqlTypeCategory.VarChar), false), IsNot: false), (new ScaLike(new ScaColRef(col), new ScaConst("abc%", new SqlType(SqlTypeCategory.VarChar), false), IsNot: false)).UsedColRefs());
         Assert.False(likeProp.GetDomain(col).AllowsNull);
     }
 
@@ -1139,7 +1144,7 @@ public sealed class OptimizerIrUnitTests
         var isDistinctFrom5 = new ScaLogical(
             LogicalBoolOp.Not,
             EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.Equal, new ScaColRef(oCat), new ScaConst(5, intType, false), IsNullSafe: true)));
-        var distinct5Prop = ConstraintProperty.ExtractFromScalar(isDistinctFrom5);
+        var distinct5Prop = ConstraintProperty.ExtractFromScalar(isDistinctFrom5, isDistinctFrom5.UsedColRefs());
         Assert.True(distinct5Prop.GetDomain(oCat).AllowsNull);
 
         var notDistinctNull = new ScaLogical(
@@ -1147,7 +1152,7 @@ public sealed class OptimizerIrUnitTests
             EquatableList.Of<ScalarOp>(new ScaLogical(
                 LogicalBoolOp.Not,
                 EquatableList.Of<ScalarOp>(new ScaComp(ComparisonOperator.Equal, new ScaColRef(oCat), new ScaConst(null, intType, true), IsNullSafe: true)))));
-        var notDistinctNullProp = ConstraintProperty.ExtractFromScalar(notDistinctNull);
+        var notDistinctNullProp = ConstraintProperty.ExtractFromScalar(notDistinctNull, notDistinctNull.UsedColRefs());
         Assert.False(notDistinctNullProp.IsContradiction);
         Assert.True(notDistinctNullProp.GetDomain(oCat).AllowsNull);
         Assert.Empty(notDistinctNullProp.GetDomain(oCat).Intervals);
@@ -1379,7 +1384,8 @@ public sealed class OptimizerIrUnitTests
             new RequiredProperties(EquatableList.Of(new ColRefSortKey(oId, true)), Parallel: true),
             ColRefEquivalenceClasses.Empty,
             colTable,
-            costCtx);
+            costCtx,
+            outputColumns: 2, childHasUnboundParameters: false);
         Assert.Equal(PhysicalOperatorKind.Sort, enforcedParallelBack.Node.Kind);
 
         var serialFilterOverScan = new DeliveredPlan(
@@ -1398,7 +1404,8 @@ public sealed class OptimizerIrUnitTests
             new RequiredProperties(EquatableList.Of(new ColRefSortKey(oId, true)), Parallel: false),
             ColRefEquivalenceClasses.Empty,
             colTable,
-            costCtx);
+            costCtx,
+            outputColumns: 2, childHasUnboundParameters: false);
         Assert.Equal(PhysicalOperatorKind.Filter, enforcedSerialFilterBack.Node.Kind);
 
         var serialUnordered = new DeliveredPlan(
@@ -1412,7 +1419,8 @@ public sealed class OptimizerIrUnitTests
             new RequiredProperties(EquatableList.Of(new ColRefSortKey(oId, false)), Parallel: true),
             ColRefEquivalenceClasses.Empty,
             colTable,
-            costCtx);
+            costCtx,
+            outputColumns: 2, childHasUnboundParameters: false);
         Assert.Equal(PhysicalOperatorKind.Sort, enforcedDistSort.Node.Kind);
         Assert.Equal(PhysicalOperatorKind.ParallelExchange, enforcedDistSort.Node.Children[0].Kind);
         Assert.True(enforcedDistSort.Node.IsParallel);

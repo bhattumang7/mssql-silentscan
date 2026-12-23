@@ -30,6 +30,8 @@ public sealed class TableDefineColumnCompilation(
 
     private const int TextImageWithoutLargeObject = 1709;
 
+    private const int FileStreamWithoutFileStreamColumn = 1716;
+
     private const int CollationOnType = 447;
 
     private const int CollationNotForNonNational = 459;
@@ -54,7 +56,7 @@ public sealed class TableDefineColumnCompilation(
 
     private const int LargestInt32Digits = 9;
 
-    public void Compile(IList<ColumnDefinition> columns, bool hasTextImageClause)
+    public void Compile(IList<ColumnDefinition> columns, bool hasTextImageClause, bool hasFileStreamClause = false)
     {
         ArgumentNullException.ThrowIfNull(columns);
         var declared = new HashSet<string>(names);
@@ -64,6 +66,11 @@ public sealed class TableDefineColumnCompilation(
         {
             regular++;
             CompileColumn(column, declared, computed, regular);
+        }
+
+        if (hasFileStreamClause)
+        {
+            throw binder.Raise(FileStreamWithoutFileStreamColumn, 1);
         }
 
         if (hasTextImageClause && (state.Facts & TableDefinitionFacts.LargeObject) == 0)

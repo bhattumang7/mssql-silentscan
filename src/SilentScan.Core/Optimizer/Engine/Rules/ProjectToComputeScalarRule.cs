@@ -67,7 +67,14 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
             aliasToSource,
             overwrittenNonIdentity);
 
+        var computes = !proj.Assignments.All(a => a.Expression is ScaColRef);
         var childReq = context.RequiredProperties with { RequiredOrder = mappedReqOrder };
+        var unbound = !context.Memo.GetGroup(expr.ChildGroupIds[0]).Properties.OuterRefs.IsEmpty;
+        if (computes)
+        {
+            childReq = childReq with { Context = LoopJoinChildContext.Rebind(childReq.Context, unbound) };
+        }
+
         var childPlan = context.OptimizeChild(expr.ChildGroupIds[0], childReq);
         if (childPlan is null)
         {
@@ -91,9 +98,9 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
             }
         }
 
-        var cost = proj.Assignments.All(a => a.Expression is ScaColRef)
+        var cost = !computes
             ? childPlan.Node.Cost
-            : OperatorCostModel.CostComputeScalar(childPlan.Node.Cost, childPlan.Node.EstimatedRows, context.CostContext);
+            : OperatorCostModel.CostComputeScalar(childPlan.Node.Cost, childPlan.Node.EstimatedRows, context.CostContext, childHasUnboundParameters: unbound);
         var node = childPlan.Node with { Cost = cost };
         yield return EngineSubstitute.FromPhysical(
             childPlan with

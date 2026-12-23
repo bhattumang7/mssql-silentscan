@@ -164,6 +164,37 @@ public sealed class CascadesOptimizerUnitTests
     }
 
     [Fact]
+    public void RecostingAnIndexIntersectionAppliesTheMeasuredRowsOfItsCombinedFilter()
+    {
+        var catalog = BuildSampleCatalog();
+        var costCtx = CostModelContext.Serial();
+        var plan = CascadesEngine.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1 AND RegionCode = 1;"),
+            catalog,
+            CardinalityModelOptions.New(160),
+            costCtx).Plan!;
+        Assert.True(plan.Details.IsIndexIntersection);
+        var tableRows = (double)catalog.Find("dbo.Orders")!.RowCount!.Value;
+
+        var measured = PlanRegressionAnalyzer.RecostPlan(
+            plan,
+            new EmpiricalCardinalityContext(FilterSelectivityOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [EmpiricalCardinalityContext.FilterKey("dbo.Orders", ["CategoryCode", "RegionCode"])] = 0.8,
+            }),
+            costCtx);
+        Assert.Equal(tableRows * 0.8, measured.EstimatedRows, 6);
+        Assert.All(measured.Children, child => Assert.True(child.EstimatedRows >= measured.EstimatedRows));
+        Assert.True(measured.Cost.SubtreeCost > plan.Cost.SubtreeCost);
+
+        var grown = PlanRegressionAnalyzer.RecostPlan(
+            plan,
+            new EmpiricalCardinalityContext(TableRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["dbo.Orders"] = tableRows * 10.0 }),
+            costCtx);
+        Assert.Equal(plan.EstimatedRows * 10.0, grown.EstimatedRows, 6);
+    }
+
+    [Fact]
     public void CorrelatedInnerIndexSeek_CtesDerivedTablesSemiJoinsUnionAllAndDml_AllOptimizeCleanly()
     {
         var catalog = BuildSampleCatalog();
@@ -997,6 +1028,9 @@ public sealed class CascadesOptimizerUnitTests
         Assert.NotNull(insertedPlan.Plan);
     }
 
+    private static IEnumerable<PhysicalPlanNode> AccessNodes(PhysicalPlanNode node) =>
+        node.Children.Count == 0 ? [node] : node.Children.SelectMany(AccessNodes);
+
     [Fact]
     public void Recost_PreservesScanIoWithResidual_SpooledNl_BlockingSortRowGoal_TopNWork_AndTrivialPlan()
     {
@@ -1008,7 +1042,7 @@ public sealed class CascadesOptimizerUnitTests
             ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 5 AND RegionCode = 1;"),
             catalog, ceOpts, costCtx);
         var recostSeek = PlanRegressionAnalyzer.RecostPlan(seekWithResidual.Plan!, EmpiricalCardinalityContext.Empty, costCtx);
-        Assert.True(recostSeek.Cost.IoCost > 0.0);
+        Assert.All(AccessNodes(recostSeek), access => Assert.True(access.Cost.IoCost > 0.0));
 
         var topBlockingSort = CascadesEngine.Optimize(
             ParseSelect("SELECT TOP (5) OrderId, Payload FROM dbo.Orders ORDER BY Payload;"),
@@ -2172,13 +2206,13 @@ public sealed class CascadesOptimizerUnitTests
 
         var sortNode = new PhysicalPlanNode(PhysicalOperatorKind.Sort, "Sort", 10, 16, new OperatorCost(0.01, 0, 0.01), []);
         var sortDelivered = new DeliveredPlan(sortNode, descOrder, ColRefSet.Empty, IsParallel: false, IsBatchMode: false);
-        var enforcedSort = EnginePropertyEnforcer.Enforce(sortDelivered, required, ColRefEquivalenceClasses.Empty, colRefs, ctx);
+        var enforcedSort = EnginePropertyEnforcer.Enforce(sortDelivered, required, ColRefEquivalenceClasses.Empty, colRefs, ctx, outputColumns: 2, childHasUnboundParameters: false);
         Assert.Equal(PhysicalOperatorKind.Sort, enforcedSort.Node.Kind);
         Assert.Single(enforcedSort.Node.Children);
 
         var scanNode = new PhysicalPlanNode(PhysicalOperatorKind.IndexScan, "Index Scan", 10, 16, new OperatorCost(0.01, 0, 0.01), []);
         var scanDelivered = new DeliveredPlan(scanNode, descOrder, ColRefSet.Empty, IsParallel: false, IsBatchMode: false);
-        var enforcedScan = EnginePropertyEnforcer.Enforce(scanDelivered, required, ColRefEquivalenceClasses.Empty, colRefs, ctx);
+        var enforcedScan = EnginePropertyEnforcer.Enforce(scanDelivered, required, ColRefEquivalenceClasses.Empty, colRefs, ctx, outputColumns: 2, childHasUnboundParameters: false);
         Assert.Equal(PhysicalOperatorKind.IndexScan, enforcedScan.Node.Kind);
     }
 

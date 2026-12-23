@@ -33,12 +33,14 @@ public sealed class GroupByToAggregateRule : IEngineRule
             .ToList();
         var sortKeys = EquatableList.From(gb.GroupByCols.Select(c => new ColRefSortKey(c)));
 
+        var childContext = LoopJoinChildContext.Rebind(
+            context.RequiredProperties.Context, !childGroup.Properties.OuterRefs.IsEmpty);
         var streamRowGoal = StreamAggregateChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows);
         if (!context.ForceHashGroup)
         {
             if (gb.GroupByCols.Count > 1)
             {
-                var unreqChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: streamRowGoal));
+                var unreqChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: streamRowGoal, Context: childContext));
                 if (unreqChild is not null && IsOrderPermutationOfGroupBy(unreqChild.DeliveredOrder, gb.GroupByCols))
                 {
                     var permOrder = EquatableList.From(unreqChild.DeliveredOrder.Take(gb.GroupByCols.Count).ToList());
@@ -48,7 +50,8 @@ public sealed class GroupByToAggregateRule : IEngineRule
                         group.EstimatedRows,
                         gb.HasAggregateExpressions,
                         ctx,
-                        context.RequiredProperties.RowGoal);
+                        context.RequiredProperties.RowGoal,
+                        !childGroup.Properties.OuterRefs.IsEmpty);
                     var permNode = new PhysicalPlanNode(
                         PhysicalOperatorKind.StreamAggregate,
                         $"Stream Aggregate ({string.Join(", ", gbColNames)})",
@@ -66,7 +69,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             }
 
             var streamChild = gb.GroupByCols.Count > 0 || !parallel
-                ? context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel, RowGoal: streamRowGoal))
+                ? context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel, RowGoal: streamRowGoal, Context: childContext))
                 : null;
             if (streamChild is not null)
             {
@@ -76,7 +79,8 @@ public sealed class GroupByToAggregateRule : IEngineRule
                     group.EstimatedRows,
                     gb.HasAggregateExpressions,
                     ctx,
-                    context.RequiredProperties.RowGoal);
+                    context.RequiredProperties.RowGoal,
+                    !childGroup.Properties.OuterRefs.IsEmpty);
                 var streamNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.StreamAggregate,
                     $"Stream Aggregate ({string.Join(", ", gbColNames)})",
@@ -93,12 +97,43 @@ public sealed class GroupByToAggregateRule : IEngineRule
             }
         }
 
+        if (!context.ForceHashGroup
+            && !gb.HasAggregateExpressions
+            && !gb.HasGroupingSets
+            && gb.GroupByCols.Count > 0
+            && !childGroup.Properties.HasUniqueKey(ColRefSet.From(gb.GroupByCols)))
+        {
+            var sortChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: childContext));
+            if (sortChild is not null)
+            {
+                var sortCost = OperatorCostModel.CostSort(
+                    sortChild.Node.Cost,
+                    childGroup.EstimatedRows,
+                    group.AverageRowBytes,
+                    ctx,
+                    new SortOptions(ChildHasUnboundParameters: !childGroup.Properties.OuterRefs.IsEmpty, OutputRows: group.EstimatedRows));
+                var sortNode = new PhysicalPlanNode(
+                    PhysicalOperatorKind.Sort,
+                    "Sort (Distinct Sort)",
+                    group.EstimatedRows,
+                    group.AverageRowBytes,
+                    sortCost,
+                    [sortChild.Node],
+                    new PhysicalPlanMetadata { IsDistinctSort = true })
+                {
+                    IsParallel = parallel,
+                };
+                yield return EngineSubstitute.FromPhysical(
+                    new DeliveredPlan(sortNode, sortKeys, ColRefSet.Empty, parallel, IsBatchMode: false));
+            }
+        }
+
         if (gb.GroupByCols.Count > 0 && !context.ForceOrderGroup)
         {
             var flowDistinctGoal = !gb.HasAggregateExpressions
                 ? FlowDistinctChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows)
                 : 0.0;
-            var hashChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: flowDistinctGoal));
+            var hashChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: flowDistinctGoal, Context: childContext));
             if (hashChild is not null)
             {
                 var batchMode = ctx.BatchModeEnabled
@@ -110,6 +145,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
                 {
                     RowGoal = context.RequiredProperties.RowGoal,
                     FlowDistinct = !gb.HasAggregateExpressions,
+                    ChildHasUnboundParameters = !childGroup.Properties.OuterRefs.IsEmpty,
                 };
                 var hashCost = OperatorCostModel.CostHashAggregate(
                     hashChild.Node.Cost,

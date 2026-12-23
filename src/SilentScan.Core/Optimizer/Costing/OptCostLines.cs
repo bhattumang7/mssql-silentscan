@@ -89,6 +89,17 @@ public sealed record OptCostLines(
         return FromVectors(shifted, Card) with { RowsRead = RowsRead, Pages = Pages, PredicateCpu = predicateCpu };
     }
 
+    public OptCostLines RebindsAsRewinds() => this with
+    {
+        RebindSlope = RewindSlope,
+        RebindIntercept = RewindIntercept,
+        RebindFloor = RewindFloor,
+        Vectors = Vectors is null
+            ? null
+            : Vectors with { RebindFirstRow = Vectors.RewindFirstRow, RebindLastRow = Vectors.RewindLastRow },
+        DisplayedLines = DisplayedLines?.RebindsAsRewinds(),
+    };
+
     public OptCostLines Displayed()
     {
         if (DisplayedLines is not null)

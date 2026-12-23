@@ -153,9 +153,17 @@ public static class JoinCeCalculator
             }
         }
 
-        double Distinct(int side, ColRefSet columns) => JoinUtility.FilteringJoin(joinType)
-            ? FilteringSideDistinct(stats[side], columns.ToList(), JoinUtility.SideExposed(joinType, side == 0), options)
-            : MultiColDistinct(stats[side], columns.ToList(), InnerSideCardinality(stats[side], options), options);
+        double Distinct(int side, ColRefSet columns, bool useContext)
+        {
+            if (UsesCollectionDistinct(stats[side], columns.ToList(), options))
+            {
+                return LeafColumnsDistinct(stats[side], columns, useContext, options);
+            }
+
+            return JoinUtility.FilteringJoin(joinType)
+                ? FilteringSideDistinct(stats[side], columns.ToList(), JoinUtility.SideExposed(joinType, side == 0), options)
+                : MultiColDistinct(stats[side], columns.ToList(), InnerSideCardinality(stats[side], options), options);
+        }
 
         var request = new SemiSimpleJoinRequest(
             predicate.Condition,
@@ -168,12 +176,12 @@ public static class JoinCeCalculator
             PlanOneSidedConjuncts: null,
             CountOneSidedColumns: columns => columns.Count,
             PlanOneSidedPredicate: (_, _) => null,
-            CardDistinct: (side, plan, _) => plan.Kind switch
-            {
-                DistinctPlanKind.Trivial => 1.0,
-                DistinctPlanKind.UniqueKey => stats[side].RowCount,
-                _ => Distinct(side, plan.CoveredColumns.Except(sides[side].OffsetB0Columns)),
-            },
+            CardDistinct: (side, plan, useContext) => CardUtilSql12.CardDistinct(
+                plan.Kind,
+                useContext,
+                stats[side].RowCount,
+                () => LeafCardForColumns(stats[side], plan.CoveredColumns, useContext, options),
+                () => Distinct(side, plan.CoveredColumns.Except(sides[side].OffsetB0Columns), useContext)),
             long.MaxValue,
             UnmodeledErrorSink.Instance);
         return SemiSimpleJoinProbability(request);
@@ -436,8 +444,60 @@ public static class JoinCeCalculator
         }
 
         var outStats = leftStats.CombineForJoin(rightStats, estRows, join.Kind, leftNullExtFrac, rightNullExtFrac, leftProps?.OutputCols ?? default, rightProps?.OutputCols ?? default);
-        return (estRows, outStats);
+        return (estRows, outStats.WithColumns(AlignedJoinColumns(leftStats, rightStats, join, options, outStats)));
     }
+
+    private static List<ColRefStatInfo> AlignedJoinColumns(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        RelJoin join,
+        CardinalityModelOptions options,
+        EngineStatsState outStats)
+    {
+        var aligned = new List<ColRefStatInfo>();
+        if (options.Estimator != CardinalityEstimator.New
+            || join.Kind is not (JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter)
+            || join.Predicates.Count != 1
+            || join.ResidualPredicate is not null
+            || join.Predicates[0] is not { Operator: ComparisonOperator.Equal, IsNullSafeEqual: false } pred
+            || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } cmp
+            || !leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo)
+            || !rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo)
+            || ColumnType(lInfo)?.Category != ColumnType(rInfo)?.Category
+            || !string.Equals(ColumnType(lInfo)?.Collation?.Name, ColumnType(rInfo)?.Collation?.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return aligned;
+        }
+
+        var assumeDependent = options.AssumeJoinPredicateDependsOnFilters;
+        var leftHist = JoinInputHistogram(lInfo, leftStats, pred.LeftCol, assumeDependent, options.IntervalTranslationLevel);
+        var rightHist = JoinInputHistogram(rInfo, rightStats, pred.RightCol, assumeDependent, options.IntervalTranslationLevel);
+        if (leftHist is null || rightHist is null)
+        {
+            return aligned;
+        }
+
+        Carry(pred.LeftCol, EngineHistogramJoinWalk.JoinOutput(leftHist, rightHist, cmp, assumeDependent, options.HistogramWalker));
+        Carry(pred.RightCol, EngineHistogramJoinWalk.JoinOutput(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), assumeDependent, options.HistogramWalker));
+        return aligned;
+
+        void Carry(ColRefId column, WalkHistogram? histogram)
+        {
+            if (histogram is not null && outStats.ColumnStats.TryGetValue(column, out var info))
+            {
+                aligned.Add(info with { AlignedHistogram = histogram });
+            }
+        }
+    }
+
+    internal static WalkHistogram? JoinInputHistogram(ColRefStatInfo? info, EngineStatsState stats, ColRefId column, bool munge, int compatibilityLevel) =>
+        info?.AlignedHistogram is { } aligned
+        && (HasNoValueConstraint(stats.Constraints.GetDomain(column)) || HasSameValues(info.AlignedDomain, stats.Constraints.GetDomain(column)))
+            ? aligned
+            : BuildRangeJoinHistogram(info, stats, munge, compatibilityLevel);
+
+    private static bool HasSameValues(ConstraintDomain? left, ConstraintDomain right) =>
+        left is not null && left.AllowsNull == right.AllowsNull && left.Intervals.SequenceEqual(right.Intervals);
 
     private static double EstimateGuessedAntiRows(double leftRows, double rightRows, JoinKind kind, double selectivity, CardinalityModelOptions options)
     {
@@ -620,16 +680,10 @@ public static class JoinCeCalculator
         }
 
         var exposedRows = Math.Max(1.0, rawExposedRows);
-        if (residualSel < 1.0)
-        {
-            var semiKind = isLeftExposed ? JoinKind.LeftSemi : JoinKind.RightSemi;
-            var semiRows = EstimateFilteringJoinRows(leftStats, rightStats, predicates, semiKind, semiKind, 1.0, options);
-            var matchProb = Math.Clamp((semiRows / exposedRows) * residualSel, 0.0, 1.0);
-            return exposedRows * (1.0 - matchProb);
-        }
-
-        var antiKind = isLeftExposed ? JoinKind.LeftAntiSemi : JoinKind.RightAntiSemi;
-        return EstimateFilteringJoinRows(leftStats, rightStats, predicates, antiKind, antiKind, 1.0, options);
+        var semiKind = isLeftExposed ? JoinKind.LeftSemi : JoinKind.RightSemi;
+        var semiRows = EstimateFilteringJoinRows(leftStats, rightStats, predicates, semiKind, semiKind, 1.0, options);
+        var matchProb = Math.Clamp((semiRows / exposedRows) * residualSel, 0.0, 1.0);
+        return exposedRows * (1.0 - matchProb);
     }
 
     private static double EstimateFilteringJoinRows(
@@ -771,8 +825,149 @@ public static class JoinCeCalculator
         return Math.Max(0.0, exposedRows * (1.0 - semiSel));
     }
 
+    internal static bool UsesCollectionDistinct(EngineStatsState stats, IReadOnlyList<ColRefId> cols, CardinalityModelOptions options) =>
+        stats.IsFilteredLeaf
+        && options.Estimator == CardinalityEstimator.New
+        && cols.Count > 1
+        && cols.All(column => HasUsableDistinctInput(stats, column, options));
+
+    private static bool HasUsableDistinctInput(EngineStatsState stats, ColRefId column, CardinalityModelOptions options)
+    {
+        if (!stats.ColumnStats.TryGetValue(column, out var info))
+        {
+            return false;
+        }
+
+        var hasHistogram = info.LeadingStats is { HistogramSteps.Count: > 0 };
+        if (!hasHistogram && !info.IsUnique)
+        {
+            return false;
+        }
+
+        var domain = stats.Constraints.GetDomain(column);
+        return !IsFilteredByMoreThanHalfARow(stats)
+            || HasNoValueConstraint(domain)
+            || AllowsOnlyNull(domain)
+            || (hasHistogram && BuildRangeJoinHistogram(info, stats, false, options.IntervalTranslationLevel) is not null);
+    }
+
+    internal static double LeafColumnsDistinct(EngineStatsState stats, ColRefSet columns, bool useContext, CardinalityModelOptions options)
+    {
+        var child = LeafSide(stats);
+        if (!IsFilteredByMoreThanHalfARow(stats))
+        {
+            var plan = CardUtilSql12.PlanCollectionDistinct(child, columns, 0)
+                ?? throw new UnmodeledEstimateException("A distinct count without a calculation plan is not modelled.");
+            return CardUtilSql12.CardDistinct(
+                DistinctPlanKind.Collection,
+                useContext,
+                child.Cardinality,
+                () => child.Cardinality,
+                () => CardUtilSql12.CollectionDistinct(child, plan, 1.0, new Dictionary<ColRefId, double>(), options));
+        }
+
+        var side = FilteredSide(stats, child, options);
+        var filteredPlan = CardUtilSql12.PlanFilteredDistinct(side, columns, 0)
+            ?? throw new UnmodeledEstimateException("A distinct count without a calculation plan is not modelled.");
+        return CardUtilSql12.CardDistinct(
+            DistinctPlanKind.Collection,
+            useContext,
+            side.Cardinality,
+            () => CardUtilSql12.FilterCardForColumns(side, columns, useContext),
+            () => CardUtilSql12.FilteredDistinct(side, filteredPlan, columns, useContext, options));
+    }
+
+    private static double LeafCardForColumns(EngineStatsState stats, ColRefSet columns, bool useContext, CardinalityModelOptions options) =>
+        stats.IsFilteredLeaf && options.Estimator == CardinalityEstimator.New && IsFilteredByMoreThanHalfARow(stats)
+            ? CardUtilSql12.FilterCardForColumns(FilteredSide(stats, LeafSide(stats), options), columns, useContext)
+            : stats.RowCount;
+
+    private static bool IsFilteredByMoreThanHalfARow(EngineStatsState stats) => stats.RowCount < stats.BaseRowCount - 0.5;
+
+    private static LeafDistinctSide LeafSide(EngineStatsState stats)
+    {
+        var card = stats.BaseRowCount;
+        return new LeafDistinctSide(
+            card,
+            ColRefSet.From(stats.ColumnStats.Keys),
+            stats.MultiColDensities
+                .Where(d => d.AllDensity > 0.0)
+                .GroupBy(d => ColRefSet.From(d.Columns))
+                .Select(g => new MultiColumnStatistics(g.Key, g.Max(d => 1.0 / (float)d.AllDensity)))
+                .ToList(),
+            column => stats.ColumnStats.TryGetValue(column, out var info) && (info.IsUnique || info.LeadingStats is not null),
+            (column, selectivity) =>
+            {
+                if (!stats.ColumnStats.TryGetValue(column, out var info))
+                {
+                    return null;
+                }
+
+                if (info.IsUnique)
+                {
+                    return CardUtilSql12.CardDistinctMunged(card, card, 1.0, selectivity * card);
+                }
+
+                if (info.LeadingStats is not { } stat)
+                {
+                    return null;
+                }
+
+                var histogram = stat.HistogramSteps.Count > 0 ? WalkHistogram.Build(stat, ColumnType(info)) : null;
+                return histogram?.CardDistinctMunged(Math.Min(selectivity, 1.0)) ?? info.DistinctCount;
+            });
+    }
+
+    private static FilteredDistinctSide FilteredSide(EngineStatsState stats, LeafDistinctSide child, CardinalityModelOptions options) => new(
+        child,
+        stats.RowCount,
+        ColRefSet.From(stats.ColumnStats
+            .Where(c => c.Value.LeadingStats is { HistogramSteps.Count: > 0 }
+                && !HasNoValueConstraint(stats.Constraints.GetDomain(c.Key)))
+            .Select(c => c.Key)),
+        column => LocalSelectivity(stats, column, options),
+        (column, useContext) => FilteredColumnDistinct(stats, column, useContext, options));
+
+    private static bool AllowsOnlyNull(ConstraintDomain domain) => domain.Intervals.Count == 0 && domain.AllowsNull;
+
+    private static double? LocalSelectivity(EngineStatsState stats, ColRefId column, CardinalityModelOptions options)
+    {
+        var info = stats.ColumnStats[column];
+        if (AllowsOnlyNull(stats.Constraints.GetDomain(column)))
+        {
+            return info.NullFraction;
+        }
+
+        var full = info.LeadingStats is { } stat ? WalkHistogram.Build(stat, ColumnType(info)) : null;
+        var truncated = BuildRangeJoinHistogram(info, stats, false, options.IntervalTranslationLevel);
+        return full is { TotalRows: > 0.0 } && truncated is not null
+            ? EngineHistogramJoinWalk.Clamp(truncated.TotalRows / full.TotalRows)
+            : null;
+    }
+
+    private static double? FilteredColumnDistinct(EngineStatsState stats, ColRefId column, bool useContext, CardinalityModelOptions options)
+    {
+        var info = stats.ColumnStats[column];
+        if (info.LeadingStats is not { HistogramSteps.Count: > 0 })
+        {
+            return null;
+        }
+
+        if (AllowsOnlyNull(stats.Constraints.GetDomain(column)))
+        {
+            return 1.0;
+        }
+
+        return BuildRangeJoinHistogram(info, stats, useContext, options.IntervalTranslationLevel)?.TotalDistinct ?? info.DistinctCount;
+    }
+
     private static double MultiColDistinct(EngineStatsState stats, IReadOnlyList<ColRefId> cols, double targetRows, CardinalityModelOptions options)
     {
+        if (UsesCollectionDistinct(stats, cols, options))
+        {
+            return LeafColumnsDistinct(stats, ColRefSet.From(cols), targetRows < stats.BaseRowCount, options);
+        }
+
         var (matched, remaining) = stats.PartitionMultiColDensities(cols);
         if (matched.Count == 1 && remaining.Count == 0)
         {
@@ -880,7 +1075,7 @@ public static class JoinCeCalculator
             var own = 1.0;
             if (constrained)
             {
-                if (!EngineHistogramIntervalFilter.TryFilter(histogram, elements!, compatibilityLevel, out var ownHistogram))
+                if (!EngineHistogramIntervalFilter.TryFilter(histogram, elements!, domain.AllowsNull, compatibilityLevel, out var ownHistogram))
                 {
                     return null;
                 }
@@ -908,7 +1103,7 @@ public static class JoinCeCalculator
             return source;
         }
 
-        if (!EngineHistogramIntervalFilter.TryFilter(source, elements!, compatibilityLevel, out var filtered)
+        if (!EngineHistogramIntervalFilter.TryFilter(source, elements!, domain.AllowsNull, compatibilityLevel, out var filtered)
             || filtered is null
             || filtered.TotalRows <= 0.0)
         {
@@ -1062,7 +1257,6 @@ public static class JoinCeCalculator
     {
         selectivity = 0.0;
         if (options.Estimator != CardinalityEstimator.New
-            || options.UseFineHistogramJoinAlignment
             || EngineHistogramJoinWalk.CmpCode(pred.Operator) is not { } plainCmp
             || (options.AssumeJoinPredicateDependsOnFilters && pred.Operator != ComparisonOperator.Equal))
         {
@@ -1089,8 +1283,8 @@ public static class JoinCeCalculator
         var filteringJoin = actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi;
         var leftExposedJoin = actualKind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi;
         var assumeDependent = options.AssumeJoinPredicateDependsOnFilters;
-        var leftHist = BuildRangeJoinHistogram(lInfo, leftStats, assumeDependent || (filteringJoin && !leftExposedJoin), options.IntervalTranslationLevel);
-        var rightHist = BuildRangeJoinHistogram(rInfo, rightStats, assumeDependent || (filteringJoin && leftExposedJoin), options.IntervalTranslationLevel);
+        var leftHist = JoinInputHistogram(lInfo, leftStats, pred.LeftCol, assumeDependent || (filteringJoin && !leftExposedJoin), options.IntervalTranslationLevel);
+        var rightHist = JoinInputHistogram(rInfo, rightStats, pred.RightCol, assumeDependent || (filteringJoin && leftExposedJoin), options.IntervalTranslationLevel);
         if (pred.Operator == ComparisonOperator.Equal
             && ((leftHist is null && IsConstrainedNonIntegerHistogramColumn(lInfo, leftStats, pred.LeftCol))
                 || (rightHist is null && IsConstrainedNonIntegerHistogramColumn(rInfo, rightStats, pred.RightCol))))
@@ -1109,8 +1303,8 @@ public static class JoinCeCalculator
         }
 
         double? Walk(HistogramJoinKind walkKind) => exposedIsLeft
-            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, walkKind, options.AssumeJoinPredicateDependsOnFilters)
-            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), walkKind, options.AssumeJoinPredicateDependsOnFilters);
+            ? EngineHistogramJoinWalk.EstimateSelectivity(leftHist, rightHist, cmp, walkKind, options.AssumeJoinPredicateDependsOnFilters, options.HistogramWalker)
+            : EngineHistogramJoinWalk.EstimateSelectivity(rightHist, leftHist, EngineHistogramJoinWalk.Commute(cmp), walkKind, options.AssumeJoinPredicateDependsOnFilters, options.HistogramWalker);
 
         if (Walk(kind) is not { } edgeSelectivity)
         {

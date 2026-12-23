@@ -275,7 +275,8 @@ public static class EngineCostingPipeline
                     new ExchangeOptions(
                         IsOrderPreserving: node.DeliveredOrder.Count > 0,
                         HashKeyColumns: node.Details.ExchangeHashKeyColumns,
-                        HashKeyBytes: node.Details.ExchangeHashKeyBytes));
+                        HashKeyBytes: node.Details.ExchangeHashKeyBytes,
+                        CompatibilityLevel: ctx.CompatibilityLevel));
                 return node with
                 {
                     EstimatedRows = outRows,
@@ -329,7 +330,10 @@ public static class EngineCostingPipeline
                         Kind: node.Details.JoinKind ?? JoinKind.Inner,
                         IsManyToMany: node.Details.IsManyToMany,
                         LeftDistinct: node.Details.MergeLeftDistinct ?? newLeft.EstimatedRows,
-                        RightDistinct: node.Details.MergeRightDistinct ?? newRight.EstimatedRows));
+                        RightDistinct: node.Details.MergeRightDistinct ?? newRight.EstimatedRows,
+                        KeyColumnCount: node.Details.KeyColumnCount,
+                        HasResidual: node.Details.HasResidual,
+                        WithoutResidual: node.Details.MergeWithoutResidual));
                 return node with
                 {
                     EstimatedRows = outRows,

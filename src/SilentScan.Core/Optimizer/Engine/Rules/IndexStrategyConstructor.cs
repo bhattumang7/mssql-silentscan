@@ -31,6 +31,8 @@ public sealed record IndexStrategyConstructorInput(
 {
     public IndexStrategyIndexBuildCallees? Callees { get; init; }
 
+    public IndexStrategyCalleeSources? Sources { get; init; }
+
     public Func<IndexStrategyConjunct, IndexStrategyColumnRef, IndexStrategyPredicateInfo, IndexStrategyPredicateInfo>? IntervalPredicate
     {
         get;

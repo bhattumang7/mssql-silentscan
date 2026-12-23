@@ -131,7 +131,7 @@ public static class CascadesEngine
 
         void Consider(DeliveredPlan? candidate, OptimizationStage stage)
         {
-            if (candidate is not null && (bestPlan is null || BestPlanComparison.ReplacesIncumbent(bestPlan.Node.Cost.SubtreeCost, candidate.Node.Cost.SubtreeCost)))
+            if (candidate is not null && (bestPlan is null || Replaces(bestPlan, candidate, rootSerialReq)))
             {
                 bestPlan = candidate;
                 completedStage = stage;
@@ -365,7 +365,10 @@ public static class CascadesEngine
                         new SearchSettings(ceOptions, costContext),
                         required,
                         new SearchSwitches(allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
-                        (childId, childReq) => OptimizeGroup(childId, childReq, bestCost));
+                        (childId, childReq) => OptimizeGroup(
+                            childId,
+                            childReq,
+                            Repeats(required) || Repeats(childReq) ? double.PositiveInfinity : bestCost));
 
                     foreach (var rule in registry.GetMatchingRules(expr, EngineRuleKind.Implementation, stage, ruleCtx))
                     {
@@ -376,15 +379,30 @@ public static class CascadesEngine
                                 continue;
                             }
 
+                            if (!group.Properties.OuterRefs.IsEmpty)
+                            {
+                                candidate = candidate with { Node = Rules.JoinToNestedLoopsRule.UnderItsFilter(candidate.Node) };
+                            }
+
+                            if (Repeats(required))
+                            {
+                                candidate = candidate with
+                                {
+                                    Node = Rules.JoinToNestedLoopsRule.PreferCheaperHeapShape(
+                                        candidate.Node, required.RowGoal, required.Context!.GoalRewinds, required.Context.GoalRebinds),
+                                };
+                            }
+
                             var enforced = EnginePropertyEnforcer.Enforce(
-                                candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext);
+                                candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty);
+                            var sortChildContext = LoopJoinChildContext.Rebind(required.Context, !group.Properties.OuterRefs.IsEmpty);
                             if (enforced.Node.Kind == PhysicalOperatorKind.Sort
-                                && required.RowGoal > 0.0
-                                && candidate.Node.ActiveRowGoal > 0.0)
+                                && ((required.RowGoal > 0.0 && candidate.Node.ActiveRowGoal > 0.0)
+                                    || sortChildContext != required.Context))
                             {
                                 var fullCandidate = OptimizeGroup(
                                     groupId,
-                                    new RequiredProperties(EquatableList<ColRefSortKey>.Empty, required.Parallel, 0.0),
+                                    new RequiredProperties(EquatableList<ColRefSortKey>.Empty, required.Parallel, 0.0, Context: sortChildContext),
                                     bestCost);
                                 if (fullCandidate is null)
                                 {
@@ -392,10 +410,10 @@ public static class CascadesEngine
                                 }
 
                                 enforced = EnginePropertyEnforcer.Enforce(
-                                    fullCandidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext);
+                                    fullCandidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty);
                             }
                             var candidateCost = enforced.Node.Cost.SubtreeCost;
-                            if (best is null ? candidateCost < bestCost : BestPlanComparison.ReplacesIncumbent(bestCost, candidateCost))
+                            if (best is null ? candidateCost < bestCost || Repeats(required) : Replaces(best, enforced, required))
                             {
                                 best = enforced;
                                 bestCost = candidateCost;
@@ -423,6 +441,24 @@ public static class CascadesEngine
         }
 
         return OptimizeGroup(rootGroupId, rootRequired, double.PositiveInfinity);
+    }
+
+    private static bool Repeats(RequiredProperties required) =>
+        required.Context is { } context && context.GoalRewinds + context.GoalRebinds > 0.0;
+
+    private static bool Replaces(DeliveredPlan incumbent, DeliveredPlan candidate, RequiredProperties required)
+    {
+        if (incumbent.Node is { IsBatchMode: false, Cost.Lines: { } held }
+            && candidate.Node is { IsBatchMode: false, Cost.Lines: { } offered })
+        {
+            var rewinds = required.Context?.GoalRewinds ?? 0.0;
+            var rebinds = required.Context?.GoalRebinds ?? 0.0;
+            return BestPlanComparison.ReplacesIncumbent(
+                held.TotalToGoal(required.RowGoal, rewinds, rebinds),
+                offered.TotalToGoal(required.RowGoal, rewinds, rebinds));
+        }
+
+        return BestPlanComparison.ReplacesIncumbent(incumbent.Node.Cost.SubtreeCost, candidate.Node.Cost.SubtreeCost);
     }
 
     private static string? FindUnmodeledReason(RelOp op) => op switch

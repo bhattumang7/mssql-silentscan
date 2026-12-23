@@ -35,8 +35,7 @@ public sealed record IndexStrategyPlanInput(
 
     public bool SkipsFirstLocatorColumn { get; init; }
 
-    public IReadOnlyDictionary<ColRefId, ScalarOp> ComputedExpressions { get; init; } =
-        new Dictionary<ColRefId, ScalarOp>();
+    public ColRefSet ComputedColumns { get; init; }
 
     public IReadOnlySet<int>? ConjunctsToApply { get; init; }
 
@@ -51,7 +50,10 @@ public sealed record IndexStrategyPlanInput(
 
 public abstract record IndexStrategyLogical;
 
-public sealed record IndexStrategyAccess(PhysicalPlanNode Node) : IndexStrategyLogical;
+public sealed record IndexStrategyAccess(PhysicalPlanNode Node) : IndexStrategyLogical
+{
+    public bool OrderedByLocator { get; init; }
+}
 
 public sealed record IndexStrategyJoinIdx(
     IndexStrategyLogical Left,
@@ -63,12 +65,8 @@ public sealed record IndexStrategyFetch(IndexStrategyLogical Input) : IndexStrat
 
 public sealed record IndexStrategySelect(IndexStrategyLogical Input, ScalarOp? Predicate, double Rows) : IndexStrategyLogical;
 
-public sealed record IndexStrategyPlanAssembly(IndexStrategyLogical Expression)
+public sealed record IndexStrategyPlanAssembly(IndexStrategyLogical Expression, PhysicalPlanNode Plan)
 {
-    public PhysicalPlanNode Plan => Expression is IndexStrategyAccess access
-        ? access.Node
-        : throw new NotSupportedException("The memo cannot hold an index join for the join rules to implement.");
-
     public ScalarOp? DeferredResidual { get; init; }
 
     public bool NeedsLookup { get; init; }

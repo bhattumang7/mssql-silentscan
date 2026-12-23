@@ -19,7 +19,7 @@ public static class SingleTableCeCalculator
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
-        var normalized = FilterSubsumptionEngine.Normalize(predicate, inputStats.Constraints, equivalences);
+        var normalized = FilterSubsumptionEngine.Normalize(predicate, ColRefSet.From(inputStats.ColumnStats.Keys), colRefs, inputStats.Constraints, equivalences);
         if (normalized.IsContradiction)
         {
             var zeroRows = CardinalityConstants.ApplyRowFloor(0.0, options.DisableOneRowFloor);
@@ -28,7 +28,7 @@ public static class SingleTableCeCalculator
 
         var selectivity = EvaluateConjunctList(inputStats, normalized.Conjuncts, colRefs, options);
         var estRows = CardinalityConstants.ApplyRowFloor(inputStats.RowCount * selectivity, options.DisableOneRowFloor);
-        var predConstraints = ConstraintProperty.ExtractFromScalar(predicate, equivalences);
+        var predConstraints = ConstraintProperty.ExtractFromScalar(predicate, ColRefSet.From(inputStats.ColumnStats.Keys), equivalences, colRefs);
         return (estRows, inputStats.ScaleRowsForFilter(estRows, predConstraints, predicate.UsedColRefs(), options, ParameterBoundColumnsOf(predicate)));
     }
 
@@ -70,7 +70,7 @@ public static class SingleTableCeCalculator
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
-        var normalized = FilterSubsumptionEngine.Normalize(predicate, stats.Constraints);
+        var normalized = FilterSubsumptionEngine.Normalize(predicate, ColRefSet.From(stats.ColumnStats.Keys), colRefs, stats.Constraints);
         if (normalized.IsContradiction)
         {
             return 0.0;
@@ -112,6 +112,7 @@ public static class SingleTableCeCalculator
             throw new UnmodeledEstimateException("A conjunct implied by a filtered statistic's filter is part of a range on the same column.");
         }
 
+        var exclusionGroups = GroupExclusions(stats, conjuncts);
         var selectivities = new List<double>(conjuncts.Count);
         var kept = new List<ScalarOp>(conjuncts.Count);
         for (var i = 0; i < conjuncts.Count; i++)
@@ -129,6 +130,18 @@ public static class SingleTableCeCalculator
                 }
 
                 selectivities.Add(EvaluateStringSummaryGroup(stats, conjuncts, summaryMembers, isAnd: true));
+                kept.Add(conjuncts[i]);
+                continue;
+            }
+
+            if (exclusionGroups.TryGetValue(i, out var exclusions))
+            {
+                if (exclusions.Members[0] != i)
+                {
+                    continue;
+                }
+
+                selectivities.Add(EvaluateExclusions(stats, conjuncts, exclusions, colRefs, options, fullPredicate));
                 kept.Add(conjuncts[i]);
                 continue;
             }
@@ -224,7 +237,7 @@ public static class SingleTableCeCalculator
                 continue;
             }
 
-            var conjunctConstraint = ConstraintProperty.ExtractFromScalar(conjuncts[i]);
+            var conjunctConstraint = ConstraintProperty.ExtractFromScalar(conjuncts[i], ColRefSet.From(stats.ColumnStats.Keys), colRefs: colRefs);
             var touchesFilter = false;
             foreach (var (column, filterDomain) in selectedFilter.Domains)
             {
@@ -301,6 +314,53 @@ public static class SingleTableCeCalculator
     }
 
     private sealed record RangeGroup(ColRefId ColRef, int Leader, FilterCardinalityEstimator.ScalarInterval Interval);
+
+    private sealed record ExclusionGroup(ColRefId ColRef, IReadOnlyList<int> Members);
+
+    private static Dictionary<int, ExclusionGroup> GroupExclusions(EngineStatsState stats, IReadOnlyList<ScalarOp> conjuncts)
+    {
+        var groups = new Dictionary<int, ExclusionGroup>();
+        var byColumn = Enumerable.Range(0, conjuncts.Count)
+            .Select(i => (Index: i, Columns: conjuncts[i].UsedColRefs()))
+            .Where(static entry => entry.Columns.Count == 1)
+            .GroupBy(static entry => entry.Columns.ToList()[0], static entry => entry.Index);
+        foreach (var column in byColumn)
+        {
+            var members = column.ToList();
+            if (members.Count < 2
+                || !members.TrueForAll(i => IsExcludedNumber(conjuncts[i]))
+                || !stats.ColumnStats.TryGetValue(column.Key, out var info)
+                || info.LeadingStats is null)
+            {
+                continue;
+            }
+
+            var group = new ExclusionGroup(column.Key, members);
+            foreach (var member in members)
+            {
+                groups[member] = group;
+            }
+        }
+
+        return groups;
+    }
+
+    private static bool IsExcludedNumber(ScalarOp conjunct) => conjunct is
+        ScaComp { Operator: ComparisonOperator.NotEqual, IsNullSafe: false, Left: ScaColRef, Right: ScaConst { IsNull: false, Value: byte or short or int or long or decimal } }
+        or ScaComp { Operator: ComparisonOperator.NotEqual, IsNullSafe: false, Left: ScaConst { IsNull: false, Value: byte or short or int or long or decimal }, Right: ScaColRef };
+
+    private static double EvaluateExclusions(
+        EngineStatsState stats,
+        IReadOnlyList<ScalarOp> conjuncts,
+        ExclusionGroup exclusions,
+        ColRefTable colRefs,
+        CardinalityModelOptions options,
+        ScalarOp fullPredicate)
+    {
+        var sum = exclusions.Members.Sum(i => EvaluateSingle(stats, conjuncts[i], colRefs, options, fullPredicate));
+        var nonNull = EvaluateNullPredicate(stats, exclusions.ColRef, isNotNull: true);
+        return CardinalityConstants.ClampSelectivity(sum - ((exclusions.Members.Count - 1) * nonNull));
+    }
 
     private static Dictionary<int, RangeGroup> GroupRangeConjuncts(EngineStatsState stats, IReadOnlyList<ScalarOp> conjuncts)
     {
@@ -472,7 +532,10 @@ public static class SingleTableCeCalculator
                 return EvaluateInList(stats, inCol.ColRef, inList.Values, inList.IsNot, colRefs, options);
 
             case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { Value: string pat } } like:
-                return EvaluateLike(stats, likeCol.ColRef, pat, like.IsNot, like.Escape is not null, colRefs, options);
+                return EvaluateLike(stats, likeCol.ColRef, pat, like.IsNot, like.Escape, colRefs, options);
+
+            case ScaLike { Column: ScaColRef likeCol, Pattern: ScaParam or ScaColRef } like when options.Estimator == CardinalityEstimator.New:
+                return LikeEstimation.Negate(CardinalityConstants.SelectivityLike, like.IsNot, EvaluateNullPredicate(stats, likeCol.ColRef, isNotNull: false));
 
             case ScaIntrinsic { FunctionName: var fn } when fn.Equals("REGEXP_LIKE", StringComparison.OrdinalIgnoreCase):
                 return (double)0.09f;
@@ -1129,57 +1192,19 @@ public static class SingleTableCeCalculator
         ColRefId colRef,
         string pattern,
         bool isNot,
-        bool hasEscape,
+        ScalarOp? escape,
         ColRefTable colRefs,
         CardinalityModelOptions options)
     {
-        var nullFraction = EvaluateNullPredicate(stats, colRef, isNotNull: false);
-        var wildcardIdx = pattern.IndexOfAny(['%', '_', '[']);
-        double sel;
-        if (wildcardIdx < 0)
-        {
-            sel = EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, pattern, false), colRefs, options);
-        }
-        else if (pattern.All(static ch => ch == '%'))
-        {
-            sel = CardinalityConstants.ClampSelectivity(1.0 - nullFraction);
-        }
-        else if (wildcardIdx > 0)
-        {
-            if (stats.ColumnStats.TryGetValue(colRef, out var patternWithPrefixInfo) && patternWithPrefixInfo.LeadingStats is not null)
-            {
-                if (TryEvaluateStringSummaryLike(patternWithPrefixInfo, pattern, isNot, hasEscape, out var prefixSummarySel))
-                {
-                    return prefixSummarySel;
-                }
-
-                throw new UnmodeledEstimateException("A pattern with a literal prefix on a column with statistics is estimated from the string summary, which is not modelled.");
-            }
-
-            sel = CardinalityConstants.SelectivityGreaterThan * CardinalityConstants.SelectivityGreaterThan;
-            if (wildcardIdx < pattern.Length - 1 || pattern[wildcardIdx] != '%')
-            {
-                sel = CardinalityConstants.ClampSelectivity(sel * CardinalityConstants.SelectivityLike);
-            }
-        }
-        else
-        {
-            if (stats.ColumnStats.TryGetValue(colRef, out var patternInfo) && patternInfo.LeadingStats is not null)
-            {
-                if (TryEvaluateStringSummaryLike(patternInfo, pattern, isNot, hasEscape, out var summarySel))
-                {
-                    return summarySel;
-                }
-
-                throw new UnmodeledEstimateException("A pattern with a leading wildcard on a column with statistics is estimated from the string summary, which is not modelled.");
-            }
-
-            sel = CardinalityConstants.SelectivityLike;
-        }
-
-        return isNot
-            ? CardinalityConstants.ClampSelectivity(1.0 - sel - nullFraction)
-            : sel;
+        var info = stats.ColumnStats.GetValueOrDefault(colRef);
+        return LikeEstimation.Estimate(
+            new LikeEstimation.Predicate(pattern, isNot, escape),
+            info?.LeadingStats,
+            info is null ? null : ColumnTypeOf(info),
+            EvaluateNullPredicate(stats, colRef, isNotNull: false),
+            options,
+            info is { IsUnique: true } ? stats.RowCount : null,
+            literal => EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, literal, false), colRefs, options));
     }
 
     private readonly record struct StringSummaryTerm(ColRefId Column, string Pattern, bool Negated);
@@ -1370,30 +1395,13 @@ public static class SingleTableCeCalculator
         var info = stats.ColumnStats[column];
         if (info.LeadingStats is not { FilterDefinition: null, StatsStreamRaw: { } stream }
             || !EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId)
-            || EngineStringSummary.TryParse(stream) is not { } summary
+            || EngineStringSummary.TryParse(stream, ColumnTypeOf(info)) is not { } summary
             || !summary.TryProbability(terms, isAnd, sortId, out var probability))
         {
             throw new UnmodeledEstimateException("The string summary of the column cannot answer the combined pattern predicates.");
         }
 
         return CardinalityConstants.ClampSelectivity(probability);
-    }
-
-    private static bool TryEvaluateStringSummaryLike(ColRefStatInfo info, string pattern, bool isNot, bool hasEscape, out double selectivity)
-    {
-        selectivity = 0.0;
-        if (hasEscape
-            || info.LeadingStats is not { FilterDefinition: null, StatsStreamRaw: { } stream }
-            || (!pattern.Contains('%') && !pattern.Contains('_'))
-            || !EngineStringSummary.IsSupportedColumn(ColumnTypeOf(info), out var sortId)
-            || EngineStringSummary.TryParse(stream) is not { } summary
-            || !summary.TryProbability(pattern, isNot, sortId, out var probability))
-        {
-            return false;
-        }
-
-        selectivity = CardinalityConstants.ClampSelectivity(probability);
-        return true;
     }
 
     private static ColRefId? TryGetNullRejectingColumn(ScalarOp expr) => expr switch

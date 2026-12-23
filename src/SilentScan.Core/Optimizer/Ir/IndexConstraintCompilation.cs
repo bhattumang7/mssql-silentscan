@@ -32,7 +32,7 @@ public sealed class IndexConstraintCompilation(
             (constraint.Flags & PendingConstraintOptions.Clustered) != 0,
             primary || constraint.Kind == UniqueKind,
             Columnstore: false,
-            IgnoreDuplicateKey: false);
+            index.IgnoreDuplicateKey);
         new IndexDefinitionCompilation(binder, settings, names).Compile(definition);
         foreach (var key in index.Keys)
         {

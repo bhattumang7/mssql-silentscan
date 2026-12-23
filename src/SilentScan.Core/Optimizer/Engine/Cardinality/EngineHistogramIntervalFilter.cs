@@ -151,6 +151,7 @@ internal static class EngineHistogramIntervalFilter
     public static bool TryFilter(
         WalkHistogram hist,
         IReadOnlyList<IntervalElement> elements,
+        bool nullIncluded,
         int compatibilityLevel,
         out WalkHistogram? result)
     {
@@ -177,14 +178,14 @@ internal static class EngineHistogramIntervalFilter
 
         if (hist.IsEmpty)
         {
-            result = elements.Count == 0 ? hist : hist.WithoutNulls();
+            result = nullIncluded ? hist : hist.WithoutNulls();
             return true;
         }
 
         var boundaries = Translate(hist, elements, compatibilityLevel);
         if (boundaries is { Count: 0 })
         {
-            result = hist;
+            result = nullIncluded ? hist : hist.WithoutNulls();
             return true;
         }
 
@@ -194,6 +195,9 @@ internal static class EngineHistogramIntervalFilter
             Truncate(hist, boundaries, output);
         }
 
+        var (nullDensity, nullDistinct, nullDistinctUpper) = nullIncluded
+            ? (hist.NullDensity, hist.NullDistinct, hist.NullDistinctUpper)
+            : (0.0, 0.0, 0.0);
         if (output.Min is null)
         {
             if (output.Steps.Count > 0)
@@ -201,12 +205,12 @@ internal static class EngineHistogramIntervalFilter
                 return false;
             }
 
-            result = new WalkHistogram(hist.MinKey, 0.0, 0.0, 0.0, [], 0.0, 0.0, 0.0, hist.Kind, hist.Discrete);
+            result = new WalkHistogram(hist.MinKey, 0.0, 0.0, 0.0, [], nullDensity, nullDistinct, nullDistinctUpper, hist.Kind, hist.Discrete);
             return true;
         }
 
         var min = output.Min.Value;
-        result = new WalkHistogram(min.Key, min.Density, min.Distinct, min.Upper, output.Steps.ToArray(), 0.0, 0.0, 0.0, hist.Kind, hist.Discrete);
+        result = new WalkHistogram(min.Key, min.Density, min.Distinct, min.Upper, output.Steps.ToArray(), nullDensity, nullDistinct, nullDistinctUpper, hist.Kind, hist.Discrete);
         return true;
     }
 
@@ -574,7 +578,7 @@ internal static class EngineHistogramIntervalFilter
 
         if (value.Value is SqlSortString)
         {
-            if (!EngineHistogramJoinWalk.TryStringFraction(value, low, high, out var stringFraction))
+            if (!EngineHistogramJoinWalk.TryStringFraction(value, low, high, out var stringFraction, out _))
             {
                 throw new UnmodeledEstimateException("A string key that cannot be reduced to single-byte sort-order weights is not modelled in the histogram interval filter.");
             }

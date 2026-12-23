@@ -54,9 +54,13 @@ public sealed class JoinToHashJoinRule : IEngineRule
 
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
-        var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel);
+        var buildContext = LoopJoinChildContext.Rebind(
+            context.RequiredProperties.Context, !leftGroup.Properties.OuterRefs.IsEmpty);
+        var probeContext = LoopJoinChildContext.Rebind(
+            context.RequiredProperties.Context, !rightGroup.Properties.OuterRefs.IsEmpty);
+        var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: buildContext);
         var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(join.Kind, rightGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
-        var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal);
+        var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal, Context: probeContext);
         var buildPlan = context.OptimizeChild(leftId, buildReq);
         var probePlan = context.OptimizeChild(rightId, probeReq);
         if (buildPlan is null || probePlan is null)

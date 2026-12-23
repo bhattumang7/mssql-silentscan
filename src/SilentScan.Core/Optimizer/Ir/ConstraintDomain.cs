@@ -1,14 +1,164 @@
 using System.Globalization;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Ir;
+
+public sealed record TemporalConstant(string Text, long Ticks)
+{
+    private const long DateTimeUnitsPerSecond = 300;
+
+    private const long SmallDateTimeRoundUp = TimeSpan.TicksPerMinute - 29_999 * TimeSpan.TicksPerMillisecond;
+
+    private const int MaximumScale = 7;
+
+    private const string CanonicalFormat = "yyyy-MM-ddTHH:mm:ss.fffffff";
+
+    private static readonly string[] UnseparatedFormats =
+        ["yyyyMMdd", "yyyyMMdd HH:mm", "yyyyMMdd HH:mm:ss", "yyyyMMdd HH:mm:ss.FFFFFFF"];
+
+    private static readonly long BaseDateTicks = new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Unspecified).Ticks;
+
+    public static bool IsTemporal(SqlType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        return type.Category is SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.SmallDateTime
+            or SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset;
+    }
+
+    public static TemporalConstant? TryCreate(SqlType type, object value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(value);
+
+        if (value is TemporalConstant constant)
+        {
+            return constant;
+        }
+
+        if (type.Category == SqlTypeCategory.DateTimeOffset)
+        {
+            return TryReadOffset(value) is { } offset
+                ? new TemporalConstant(TextOf(value), RoundToScale(offset.UtcTicks, type.Scale))
+                : null;
+        }
+
+        if (TryReadClock(value) is not { } clock)
+        {
+            return null;
+        }
+
+        var ticks = type.Category switch
+        {
+            SqlTypeCategory.Date => clock.Date.Ticks,
+            SqlTypeCategory.Time => RoundToScale(clock.TimeOfDay.Ticks, type.Scale),
+            SqlTypeCategory.DateTime2 => RoundToScale(OnBaseDate(clock), type.Scale),
+            SqlTypeCategory.DateTime => RoundToDateTime(OnBaseDate(clock)),
+            SqlTypeCategory.SmallDateTime => (OnBaseDate(clock) + SmallDateTimeRoundUp) / TimeSpan.TicksPerMinute * TimeSpan.TicksPerMinute,
+            _ => throw new ArgumentException("Not a date or time type.", nameof(type)),
+        };
+        return new TemporalConstant(TextOf(value), ticks);
+    }
+
+    internal static long? TicksOfText(string text) => TryReadClock(text) is { } clock ? OnBaseDate(clock) : null;
+
+    internal static TemporalConstant? FromClrValue(object value) => value switch
+    {
+        DateTime moment => new TemporalConstant(TextOf(moment), moment.Ticks),
+        DateTimeOffset offset => new TemporalConstant(TextOf(offset), offset.UtcTicks),
+        DateOnly date => new TemporalConstant(TextOf(date), date.ToDateTime(TimeOnly.MinValue).Ticks),
+        TimeOnly time => new TemporalConstant(TextOf(time), time.Ticks),
+        TimeSpan span => new TemporalConstant(TextOf(span), span.Ticks),
+        _ => null,
+    };
+
+    private static string TextOf(object value) => value switch
+    {
+        string text => text,
+        DateTime moment => moment.ToString(CanonicalFormat, CultureInfo.InvariantCulture),
+        DateTimeOffset offset => offset.ToString(CanonicalFormat + "zzz", CultureInfo.InvariantCulture),
+        DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+    };
+
+    private static DateTime? TryReadClock(object value)
+    {
+        switch (value)
+        {
+            case DateTime moment:
+                return moment;
+            case DateTimeOffset offset:
+                return offset.DateTime;
+            case DateOnly date:
+                return date.ToDateTime(TimeOnly.MinValue);
+            case TimeOnly time:
+                return new DateTime(time.Ticks, DateTimeKind.Unspecified);
+            case TimeSpan span when span >= TimeSpan.Zero && span.Ticks < TimeSpan.TicksPerDay:
+                return new DateTime(span.Ticks, DateTimeKind.Unspecified);
+            case string text:
+            {
+                const DateTimeStyles styles =
+                    DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal;
+                return DateTime.TryParseExact(text, UnseparatedFormats, CultureInfo.InvariantCulture, styles, out var exact)
+                    || DateTime.TryParse(text, CultureInfo.InvariantCulture, styles, out exact)
+                        ? exact
+                        : null;
+            }
+
+            default:
+                return null;
+        }
+    }
+
+    private static DateTimeOffset? TryReadOffset(object value)
+    {
+        if (value is DateTimeOffset offset)
+        {
+            return offset;
+        }
+
+        if (value is not string text)
+        {
+            return TryReadClock(value) is { } clock ? new DateTimeOffset(OnBaseDate(clock), TimeSpan.Zero) : null;
+        }
+
+        const DateTimeStyles styles = DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal;
+        return DateTimeOffset.TryParseExact(text, UnseparatedFormats, CultureInfo.InvariantCulture, styles, out var exact)
+            || DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, styles, out exact)
+                ? exact
+                : null;
+    }
+
+    private static long OnBaseDate(DateTime clock) =>
+        clock.Date == DateTime.MinValue ? BaseDateTicks + clock.Ticks : clock.Ticks;
+
+    private static long RoundToScale(long ticks, int? scale)
+    {
+        var unit = 1L;
+        for (var i = scale ?? MaximumScale; i < MaximumScale; i++)
+        {
+            unit *= 10;
+        }
+
+        return (ticks + unit / 2) / unit * unit;
+    }
+
+    private static long RoundToDateTime(long ticks)
+    {
+        var day = ticks - ticks % TimeSpan.TicksPerDay;
+        var units = (ticks % TimeSpan.TicksPerDay * DateTimeUnitsPerSecond + TimeSpan.TicksPerSecond / 2) / TimeSpan.TicksPerSecond;
+        return day + units * TimeSpan.TicksPerSecond / DateTimeUnitsPerSecond;
+    }
+}
 
 public readonly record struct ConstraintBound(
     decimal? NumericValue,
     string? StringValue,
     bool IsInclusive,
     bool IsNegativeInfinity,
-    bool IsPositiveInfinity) : IComparable<ConstraintBound>
+    bool IsPositiveInfinity,
+    long? TemporalTicks = null) : IComparable<ConstraintBound>
 {
     public static readonly ConstraintBound NegativeInfinity = new(null, null, false, IsNegativeInfinity: true, IsPositiveInfinity: false);
 
@@ -19,6 +169,11 @@ public readonly record struct ConstraintBound(
         if (value is null)
         {
             return NegativeInfinity;
+        }
+
+        if ((value as TemporalConstant ?? TemporalConstant.FromClrValue(value)) is { } temporal)
+        {
+            return new ConstraintBound(null, temporal.Text, isInclusive, false, false, temporal.Ticks);
         }
 
         if (TryConvertDecimal(value, out var num))
@@ -47,6 +202,13 @@ public readonly record struct ConstraintBound(
             return 1;
         }
 
+        if ((TemporalTicks.HasValue || other.TemporalTicks.HasValue)
+            && (TemporalTicks ?? Ticks(StringValue)) is { } leftTicks
+            && (other.TemporalTicks ?? Ticks(other.StringValue)) is { } rightTicks)
+        {
+            return leftTicks.CompareTo(rightTicks);
+        }
+
         if (NumericValue.HasValue && other.NumericValue.HasValue)
         {
             return NumericValue.Value.CompareTo(other.NumericValue.Value);
@@ -56,6 +218,8 @@ public readonly record struct ConstraintBound(
         var rightStr = other.StringValue ?? other.NumericValue?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
         return string.Compare(leftStr, rightStr, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static long? Ticks(string? text) => text is null ? null : TemporalConstant.TicksOfText(text);
 
     public static bool operator <(ConstraintBound left, ConstraintBound right) => left.CompareTo(right) < 0;
 
@@ -210,7 +374,7 @@ public sealed class ConstraintDomain
         {
             if (isNullSafe && op == ComparisonOperator.NotEqual)
             {
-                return NotNull.WithIntervalObject();
+                return NotNull;
             }
 
             return isNullSafe && op == ComparisonOperator.Equal ? NullOnly : Contradiction;

@@ -117,7 +117,7 @@ public class ConstraintPropertyConstantSetTests
         var againstValue = ConstraintDomain.FromComparison(ComparisonOperator.NotEqual, 5, isNullSafe: true);
 
         Assert.False(againstNull.AllowsNull);
-        Assert.True(againstNull.HasIntervalObject);
+        Assert.False(againstNull.HasIntervalObject);
         Assert.Single(againstNull.Intervals);
         Assert.True(againstValue.AllowsNull);
         Assert.Equal(2, againstValue.Intervals.Count);
@@ -211,7 +211,7 @@ public class ConstraintPropertyConstantSetTests
                 new ScaComp(ComparisonOperator.Equal, new ScaColRef(A), new ScaColRef(B), IsNullSafe: true),
                 new ScaComp(ComparisonOperator.Equal, new ScaColRef(A), new ScaConst(5, IntType, IsNull: false))));
 
-        var property = ConstraintProperty.ExtractFromScalar(predicate, colRefs: Columns(IntType, IntType));
+        var property = ConstraintProperty.ExtractFromScalar(predicate, predicate.UsedColRefs(), colRefs: Columns(IntType, IntType));
 
         var domain = property.GetDomain(B);
         Assert.False(domain.AllowsNull);
@@ -221,7 +221,7 @@ public class ConstraintPropertyConstantSetTests
     [Fact]
     public void A_null_predicate_is_a_contradiction()
     {
-        Assert.True(ConstraintProperty.ExtractFromScalar(new ScaConst(null, null, IsNull: true)).IsContradiction);
+        Assert.True(ConstraintProperty.ExtractFromScalar(new ScaConst(null, null, IsNull: true), (new ScaConst(null, null, IsNull: true)).UsedColRefs()).IsContradiction);
     }
 
     [Fact]

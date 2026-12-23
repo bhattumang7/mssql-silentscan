@@ -202,9 +202,31 @@ public sealed class IndexStrategySeekRuleTests
 
         var substitutes = rule.Apply(setup.Expression, setup.Context).ToList();
 
-        Assert.Single(substitutes);
+        var plans = substitutes.Select(static substitute => substitute.PhysicalPlan!.Node).ToList();
+        Assert.Equal(2, plans.Count);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, plans[0].Kind);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, plans[0].Children[0].Kind);
+        Assert.Contains(plans[1].Kind, new[] { PhysicalOperatorKind.HashJoin, PhysicalOperatorKind.MergeJoin });
         Assert.Single(built);
         Assert.Single(built[0].Conjuncts);
+    }
+
+    [Fact]
+    public void TheRuleHandsOverTheDriverPlansForAForcedIndex()
+    {
+        var setup = Build(
+            columns => Compare(ComparisonOperator.Equal, columns.B, 5),
+            new LogGetTableHints(ForcedIndexes: ["IX_B"]));
+        var built = new List<IndexStrategyDriverResult>();
+        var rule = new SelectToIndexSeekRule { PlansBuilt = built.Add };
+
+        _ = rule.Apply(setup.Expression, setup.Context).ToList();
+
+        var result = Assert.Single(built);
+        Assert.Null(result.Unsupported);
+        var solution = Assert.Single(result.Solutions);
+        Assert.Equal(PhysicalOperatorKind.NestedLoopsJoin, solution.Plan!.Kind);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, solution.Plan.Children[0].Kind);
     }
 
     [Fact]

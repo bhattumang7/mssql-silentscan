@@ -1716,8 +1716,8 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var oppLookup = FindNodeByKind(oppOpt.Plan!, PhysicalOperatorKind.KeyLookup);
         Assert.NotNull(oppLookup);
         Assert.StartsWith("RID Lookup", oppLookup!.Description, StringComparison.Ordinal);
-        var oppNl = FindNodeByKind(oppOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin)!;
-        Assert.NotNull(oppNl.Details.ResidualPredicate);
+        Assert.NotNull(FindNodeByKind(oppOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin));
+        Assert.NotNull(FindNodeByKind(oppOpt.Plan!, PhysicalOperatorKind.IndexSeek)!.Details.ResidualPredicate);
 
         const string capSql = "SELECT Pad FROM dbo.SeekHeap WITH (INDEX(ix_ab_asc)) WHERE A IN (1,2,3,4,5,6,7,8,9) AND B IN (1,2,3,4,5,6,7,8,9);";
         var capXml = await CaptureShowplanAsync(connStr, capSql);
@@ -1728,8 +1728,8 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
 
         var capOpt = CascadesEngine.Optimize(ParseSelect(capSql), catalog, ce, ctx);
         Assert.NotNull(capOpt.Plan);
-        var capNl = FindNodeByKind(capOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin)!;
-        Assert.NotNull(capNl.Details.ResidualPredicate);
+        Assert.NotNull(FindNodeByKind(capOpt.Plan!, PhysicalOperatorKind.NestedLoopsJoin));
+        Assert.NotNull(FindNodeByKind(capOpt.Plan!, PhysicalOperatorKind.IndexSeek)!.Details.ResidualPredicate);
     }
 
     [Fact]
@@ -1769,7 +1769,7 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         Assert.Contains(XDocument.Parse(escLikeXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
         var escOpt = CascadesEngine.Optimize(ParseSelect(escLikeSql), catalog, ce, ctx);
         Assert.Null(escOpt.Plan);
-        Assert.Contains("string summary, which is not modelled", escOpt.UnmodeledReason, StringComparison.Ordinal);
+        Assert.Contains("LikeRangeStart and LikeRangeEnd bounds", escOpt.UnmodeledReason, StringComparison.Ordinal);
 
         var table = catalog.Find("dbo.LikeStr")!;
         var colTable = new SilentScan.Core.Optimizer.Ir.ColRefTable();

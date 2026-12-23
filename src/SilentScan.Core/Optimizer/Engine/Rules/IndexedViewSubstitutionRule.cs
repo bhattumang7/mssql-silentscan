@@ -183,8 +183,8 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
             }
 
             var viewPred = SqlAlgebrizer.BindStandaloneFilter(viewWhere, colMap, context.Memo.ColRefs);
-            var viewProp = ConstraintProperty.ExtractFromScalar(viewPred, ColRefEquivalenceClasses.Empty, context.Memo.ColRefs);
-            var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.EquivalenceClasses, context.Memo.ColRefs);
+            var viewProp = ConstraintProperty.ExtractFromScalar(viewPred, ColRefSet.From(colMap.Values), ColRefEquivalenceClasses.Empty, context.Memo.ColRefs);
+            var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.OutputCols, context.Group.Properties.EquivalenceClasses, context.Memo.ColRefs);
             if (queryProp.IsContradiction || !queryProp.Implies(viewProp))
             {
                 return false;
@@ -192,7 +192,7 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
         }
         else if (op is RelSelect sel)
         {
-            var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.EquivalenceClasses, context.Memo.ColRefs);
+            var queryProp = ConstraintProperty.ExtractFromScalar(sel.Predicate, context.Group.Properties.OutputCols, context.Group.Properties.EquivalenceClasses, context.Memo.ColRefs);
             if (queryProp.IsContradiction)
             {
                 return false;

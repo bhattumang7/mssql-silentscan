@@ -38,7 +38,9 @@ public static class FilteredStatsSelector
             return null;
         }
 
-        var queryConstraint = ConstraintProperty.ExtractFromScalar(fullPredicate).Intersect(stats.Constraints);
+        var queryConstraint = ConstraintProperty
+            .ExtractWithResidual(fullPredicate, ColRefSet.From(stats.ColumnStats.Keys), null, colRefs, out _)
+            .Intersect(stats.Constraints);
         if (queryConstraint.IsContradiction || queryConstraint.Domains.Count == 0)
         {
             return null;
@@ -54,7 +56,6 @@ public static class FilteredStatsSelector
         }
 
         CatalogStatisticsInfo? best = null;
-        var bestRows = double.PositiveInfinity;
 
         foreach (var fStat in stats.FilteredStats)
         {
@@ -70,23 +71,21 @@ public static class FilteredStatsSelector
                 continue;
             }
 
-            var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(fStat.FilterDefinition, bindings, colRefs);
+            var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(fStat.FilterDefinition, bindings, colRefs, out var hasResidual);
             if (filterConstraint.Domains.Count == 0)
             {
                 throw new UnmodeledEstimateException("A filtered statistic's filter predicate has no modelled value domain.");
             }
 
-            if (!queryConstraint.Implies(filterConstraint))
+            if (hasResidual || !queryConstraint.Implies(filterConstraint))
             {
                 continue;
             }
 
             impliedCount++;
-            var fRows = fStat.Properties?.Rows ?? stats.BaseRowCount;
-            if (fRows < bestRows)
+            if (bestFilter is null || filterConstraint.Implies(bestFilter))
             {
                 best = fStat;
-                bestRows = fRows;
                 bestFilter = filterConstraint;
             }
         }

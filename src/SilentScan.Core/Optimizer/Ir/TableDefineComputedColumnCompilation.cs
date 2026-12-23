@@ -18,6 +18,10 @@ public sealed class TableDefineComputedColumnCompilation(
 
     private const int DuplicateColumn = 2705;
 
+    private const int AggregateInComputedColumn = 175;
+
+    private const int AggregateSeverity = 15;
+
     private const int PersistedPlanState = 0xa;
 
     private static readonly HashSet<string> Aggregates = new(StringComparer.OrdinalIgnoreCase)
@@ -74,15 +78,10 @@ public sealed class TableDefineComputedColumnCompilation(
             throw DdlStatementBinder.NotPorted("TableWithoutDataColumn");
         }
 
-        var type = Bind(expression);
+        var (type, propertyFlags) = Bind(expression);
         if (targets.Count > 0)
         {
             throw ComputedReference(targets[0].Column);
-        }
-
-        if (column.IsPersisted && parts.MayBeNondeterministic)
-        {
-            throw DdlStatementBinder.NotPorted("PersistedDeterminism");
         }
 
         var sqlType = SqlTypeInfo.ToSqlType(type, word => CollationWords.TryGetName(word, out var collation) && collation is not null ? new Collation(collation) : null)
@@ -95,6 +94,7 @@ public sealed class TableDefineComputedColumnCompilation(
             SqlType = sqlType,
             Computed = true,
             Persisted = column.IsPersisted,
+            PropertyFlags = propertyFlags,
             NullabilityUnknown = referenced.Exists(reference => state.FindColumn(reference, names) is { NullabilityUnknown: true }),
         };
         if (column.Constraints.OfType<NullableConstraintDefinition>().Any(constraint => !constraint.Nullable))
@@ -110,16 +110,21 @@ public sealed class TableDefineComputedColumnCompilation(
         state.AddColumn(defined);
     }
 
-    private static void CheckShape(ExpressionParts parts)
+    private void CheckShape(ExpressionParts parts)
     {
         if (parts.HasSubquery)
         {
             throw DdlStatementBinder.NotPorted("ConstraintExpressionParse");
         }
 
-        if (parts.Calls.Exists(call => call.OverClause is not null || (call.CallTarget is null && Aggregates.Contains(call.FunctionName.Value))))
+        if (parts.Calls.Exists(call => call.OverClause is not null))
         {
-            throw DdlStatementBinder.NotPorted("ComputedColumnAggregate");
+            throw DdlStatementBinder.NotPorted("ComputedColumnWindowFunction");
+        }
+
+        if (parts.Calls.Exists(call => call.CallTarget is null && Aggregates.Contains(call.FunctionName.Value)))
+        {
+            throw binder.RaiseWithSeverity(AggregateSeverity, AggregateInComputedColumn, 1);
         }
 
         if (parts.Calls.Exists(call => call.CallTarget is not null))
@@ -148,7 +153,7 @@ public sealed class TableDefineComputedColumnCompilation(
     private EngineErrorException ComputedReference(ColumnDefinition referenced) =>
         binder.Raise(ComputedOnComputed, 0, referenced.ColumnIdentifier.Value, state.TableName);
 
-    private TypeInfo Bind(ScalarExpression expression)
+    private (TypeInfo Type, uint PropertyFlags) Bind(ScalarExpression expression)
     {
         var tokens = expression.ScriptTokenStream;
         var text = string.Concat(Enumerable.Range(expression.FirstTokenIndex, expression.LastTokenIndex - expression.FirstTokenIndex + 1)
@@ -172,8 +177,6 @@ public sealed class TableDefineComputedColumnCompilation(
 
         public bool HasSubquery { get; private set; }
 
-        public bool MayBeNondeterministic { get; private set; }
-
         public static ExpressionParts Of(TSqlFragment expression)
         {
             var parts = new ExpressionParts();
@@ -181,34 +184,10 @@ public sealed class TableDefineComputedColumnCompilation(
             return parts;
         }
 
-        public override void Visit(FunctionCall node)
-        {
-            Calls.Add(node);
-            MayBeNondeterministic = true;
-        }
+        public override void Visit(FunctionCall node) => Calls.Add(node);
 
         public override void Visit(ColumnReferenceExpression node) => References.Add(node);
 
         public override void Visit(QuerySpecification node) => HasSubquery = true;
-
-        public override void Visit(ParameterlessCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(GlobalVariableExpression node) => MayBeNondeterministic = true;
-
-        public override void Visit(CastCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(ConvertCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(TryCastCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(TryConvertCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(ParseCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(TryParseCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(AtTimeZoneCall node) => MayBeNondeterministic = true;
-
-        public override void Visit(NextValueForExpression node) => MayBeNondeterministic = true;
     }
 }

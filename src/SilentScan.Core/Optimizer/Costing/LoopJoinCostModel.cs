@@ -65,11 +65,12 @@ public static class LoopJoinCostModel
         CorrelatedRewindsAndRebinds? correlated = null,
         double rowGoal = 0.0,
         LoopJoinContext? context = null,
-        double? distinctOuter = null)
+        double? distinctOuter = null,
+        bool outerHasUnboundParameters = false)
     {
         ArgumentNullException.ThrowIfNull(outer);
         ArgumentNullException.ThrowIfNull(inner);
-        return CalcCachedInfo(outer.Card, inner.Card, kind, outputRows, hasPredicate, correlated, rowGoal, context, distinctOuter);
+        return CalcCachedInfo(outer.Card, inner.Card, kind, outputRows, hasPredicate, correlated, rowGoal, context, distinctOuter, outerHasUnboundParameters);
     }
 
     public static LoopJoinCachedInfo? CalcCachedInfo(
@@ -81,7 +82,8 @@ public static class LoopJoinCostModel
         CorrelatedRewindsAndRebinds? correlated = null,
         double rowGoal = 0.0,
         LoopJoinContext? context = null,
-        double? distinctOuter = null)
+        double? distinctOuter = null,
+        bool outerHasUnboundParameters = false)
     {
         if (!IsSupported(kind))
         {
@@ -92,6 +94,7 @@ public static class LoopJoinCostModel
         {
             HasPredicate = hasPredicate,
             InnerHasUnboundParameters = correlated is not null,
+            OuterHasUnboundParameters = outerHasUnboundParameters,
             Context = (context ?? new LoopJoinContext()) with { RowGoal = rowGoal },
             References = correlated is { } counts
                 ? new LoopJoinReboundReferences([0], distinctOuter ?? (counts.Rebinds + 1.0), [], []) { KnownExecutions = counts }
@@ -362,9 +365,11 @@ public static class LoopJoinCostModel
         double outerSubtreeIo = 0.0,
         double innerSubtreeIo = 0.0,
         CorrelatedRewindsAndRebinds? correlated = null,
-        double rowGoal = 0.0)
+        double rowGoal = 0.0,
+        bool outerHasUnboundParameters = false,
+        double? residualTreeUnits = null)
     {
-        var info = CalcCachedInfo(outer, inner, kind, outputRows, comparisonConjuncts > 0, correlated, rowGoal);
+        var info = CalcCachedInfo(outer, inner, kind, outputRows, comparisonConjuncts > 0, correlated, rowGoal, outerHasUnboundParameters: outerHasUnboundParameters);
         if (info is null)
         {
             return null;
@@ -372,7 +377,8 @@ public static class LoopJoinCostModel
 
         var lines = LoopJoinCombineCost.Combine(new LoopJoinCombineInput(outer, inner, info)
         {
-            PredicateUnits = comparisonConjuncts > 0 ? ResidualPredicateUnits(comparisonConjuncts) : null,
+            PredicateUnits = residualTreeUnits ?? (comparisonConjuncts > 0 ? ResidualPredicateUnits(comparisonConjuncts) : null),
+            OuterHasUnboundParameters = outerHasUnboundParameters,
             InnerHasUnboundParameters = correlated is not null,
         });
 

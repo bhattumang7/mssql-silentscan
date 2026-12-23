@@ -54,13 +54,19 @@ public sealed record MergeJoinOptions(
     bool IsManyToMany = false,
     double? LeftDistinct = null,
     double? RightDistinct = null,
-    double RowGoal = 0.0);
+    double RowGoal = 0.0,
+    int KeyColumnCount = 1,
+    bool HasResidual = false,
+    JoinWithoutResidualEstimate? WithoutResidual = null,
+    IReadOnlyList<MergeFrequentValue>? FrequentValues = null);
 
 public sealed record SortOptions(
     bool IsTopNSort = false,
     long? TopN = null,
     double? MemoryGrantOverrideKb = null,
-    bool BatchMode = false);
+    bool BatchMode = false,
+    bool ChildHasUnboundParameters = false,
+    double? OutputRows = null);
 
 public sealed record HashAggregateOptions(
     int GroupRowBytes = 32,
@@ -73,12 +79,15 @@ public sealed record HashAggregateOptions(
     double? RecordWidth = null,
     double? RecordKeyBytes = null,
     double RowGoal = 0.0,
-    bool FlowDistinct = false);
+    bool FlowDistinct = false,
+    bool ChildHasUnboundParameters = false);
 
 public sealed record ExchangeOptions(
     bool IsOrderPreserving = false,
-    int HashKeyBytes = 0,
-    int HashKeyColumns = 0);
+    double HashKeyBytes = 0.0,
+    int HashKeyColumns = 0,
+    int CompatibilityLevel = 160,
+    bool TraceFlag2301 = false);
 
 public static class OperatorCostModel
 {
@@ -622,149 +631,38 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var opts = options ?? new MergeJoinOptions();
-        var (io, cpu) = MergeJoinLocalCost(left, right, outputRows, ctx, opts);
-        var outRows = Math.Max(1.0, outputRows);
-        var leftRows = Math.Max(1.0, left.Rows);
-        var rightRows = Math.Max(1.0, right.Rows);
-        var leftFirstRows = ChildOneRowGoal(leftRows, outRows);
-        var rightFirstRows = ChildOneRowGoal(rightRows, outRows);
-        var (_, localFirstCpu) = MergeJoinLocalCost(
-            left with { Rows = leftFirstRows },
-            right with { Rows = rightFirstRows },
-            Math.Min(outRows, 1.0),
-            ctx,
-            opts);
-        var leftFirstSubtree = left.Cost.Lines is not null ? left.Cost.Lines.InitialAtGoal(leftFirstRows) : left.Cost.SubtreeCost;
-        var rightFirstSubtree = right.Cost.Lines is not null ? right.Cost.Lines.InitialAtGoal(rightFirstRows) : right.Cost.SubtreeCost;
-        var leftLastSubtree = left.Cost.Lines is not null ? left.Cost.Lines.InitialAtGoal(0.0) : left.Cost.SubtreeCost;
-        var rightLastSubtree = right.Cost.Lines is not null ? right.Cost.Lines.InitialAtGoal(0.0) : right.Cost.SubtreeCost;
-        var lines = OptCostLines.FromTotals(
-            localFirstCpu + leftFirstSubtree + rightFirstSubtree,
-            io + cpu + leftLastSubtree + rightLastSubtree,
-            0.0, 0.0, 0.0, 0.0, outRows,
-            new CpuIo(cpu, io));
+        var combined = MergeJoinCostModel.Combine(new MergeJoinCombineInput
+        {
+            Local = new MergeJoinLocalInput
+            {
+                EngineJoinType = RowGoalModel.EngineJoinType(opts.Kind),
+                ManyToMany = opts.IsManyToMany,
+                KeyColumnCount = opts.KeyColumnCount,
+                LeftCard = left.Rows,
+                RightCard = right.Rows,
+                OutputCard = outputRows,
+                LeftDistinct = opts.LeftDistinct ?? left.Rows,
+                RightDistinct = opts.RightDistinct ?? right.Rows,
+                RightRowBytes = right.RowBytes,
+                CompatibilityLevel = ctx.CompatibilityLevel,
+                Dop = Math.Max(1, ctx.EffectiveDop),
+                RowGoal = opts.RowGoal,
+                HasResidual = opts.HasResidual,
+                WithoutResidual = opts.WithoutResidual,
+                FrequentValues = opts.FrequentValues,
+            },
+            Left = new MergeJoinChild(left.Cost.Lines, left.Cost.SubtreeCost, false),
+            Right = new MergeJoinChild(right.Cost.Lines, right.Cost.SubtreeCost, false),
+        });
+
+        var local = combined.Local.Last;
         var subtree = opts.RowGoal > 0.0
-            ? lines.InitialAtGoal(opts.RowGoal)
-            : left.Cost.SubtreeCost + right.Cost.SubtreeCost + cpu + io;
-        var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + io;
+            ? combined.Lines.InitialAtGoal(opts.RowGoal)
+            : left.Cost.SubtreeCost + right.Cost.SubtreeCost + local.Cpu + local.Io;
+        var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + local.Io;
         var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
-        return new OperatorCost(io, cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo, lines);
+        return new OperatorCost(local.Io, local.Cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo, combined.Lines);
     }
-
-    private static double ChildOneRowGoal(double childCard, double outCard)
-    {
-        if (childCard <= 0.0 || outCard <= 0.0)
-        {
-            return 1.0;
-        }
-
-        var g = childCard / outCard;
-        if (g < 1.0)
-        {
-            return 1.0;
-        }
-
-        return childCard <= g ? childCard : g;
-    }
-
-    private static (double Io, double Cpu) MergeJoinLocalCost(
-        JoinChildInput left,
-        JoinChildInput right,
-        double outputRows,
-        CostModelContext ctx,
-        MergeJoinOptions opts)
-    {
-        var dop = Math.Max(1, ctx.EffectiveDop);
-        var joinType = EngineMergeJoinType(opts.Kind);
-
-        var leftRows = Math.Max(1.0, left.Rows);
-        var rightRows = Math.Max(1.0, right.Rows);
-        var outRows = Math.Max(1.0, outputRows);
-        var leftDistinct = Math.Max(1.0, Math.Min(opts.LeftDistinct ?? left.Rows, left.Rows));
-        var rightDistinct = Math.Max(1.0, Math.Min(opts.RightDistinct ?? right.Rows, right.Rows));
-
-        var leftDup = Math.Max(1.0, leftRows / leftDistinct);
-        var leftGroups = Math.Max(1.0, Math.Max(1.0, leftRows / leftDup) / dop);
-        var rightDup = Math.Max(1.0, rightRows / rightDistinct);
-        var rightGroups = Math.Max(1.0, rightRows / rightDup);
-        var dupProduct = leftDup * rightDup;
-
-        var matchedGroups = Math.Max(1.0, Math.Min(Math.Ceiling(outRows / dupProduct), Math.Min(leftGroups, rightGroups)));
-
-        double processedRows;
-        if (joinType is >= 2 and <= 5)
-        {
-            processedRows = leftRows <= 1.0 || rightRows <= 1.0
-                ? Math.Min(Math.Max(leftRows, rightRows), 2.0)
-                : Math.Max(leftRows + rightRows, dupProduct * matchedGroups / 2.0);
-        }
-        else if (leftRows <= 1.0 || rightRows <= 1.0)
-        {
-            processedRows = Math.Min(Math.Max(leftRows, rightRows), 2.0);
-        }
-        else
-        {
-            var unmatchedLeft = Math.Max(0.0, leftRows - matchedGroups * leftDup);
-            var unmatchedRight = Math.Max(0.0, rightRows - matchedGroups * rightDup);
-            var matchedPairs = matchedGroups * Math.Min(outRows, dupProduct);
-            var processedSum = Math.Max(leftRows + rightRows, matchedPairs + unmatchedLeft + unmatchedRight);
-            processedRows = Math.Min(processedSum, leftRows * rightRows);
-        }
-
-        var bufferedRows = matchedGroups * rightDup;
-        var ioGroups = matchedGroups;
-        if (ctx.CompatibilityLevel >= 170)
-        {
-            ioGroups = Math.Max(0.0, Math.Min(ioGroups, (rightDup - 1.0) * rightGroups));
-        }
-
-        var pagesPerGroup = Math.Ceiling((right.RowBytes * rightDup) / CostConstants.PageSizeBytes);
-        var io = ioGroups * CostConstants.MergeWorktableBaseIoPerGroup;
-        if (pagesPerGroup > CostConstants.MaxCachedPages)
-        {
-            var excessPages = pagesPerGroup - CostConstants.MaxCachedPages - 1.0;
-            io = (excessPages * CostConstants.SequentialReadIo
-                  + (excessPages * CostConstants.SequentialWriteIo + CostConstants.RandomWriteIo + CostConstants.RandomReadIo)) * ioGroups
-                + io;
-        }
-
-        var worktableReads = Math.Min(dupProduct, outRows) * leftGroups;
-
-        var rowCpu = processedRows * CostConstants.MergeCpuPerRow
-            + outRows * (CostConstants.MergeOutputCpuPerRow - CostConstants.MergeCpuPerRow);
-        if (opts.IsManyToMany && joinType == 7)
-        {
-            rowCpu *= 1.0 / 1000.0 + 1.0;
-        }
-
-        var cpu = rowCpu + CostConstants.MergeStartupCpu;
-        if (opts.IsManyToMany)
-        {
-            cpu = bufferedRows * CostConstants.MergeWorktableWriteCpuPerRow + cpu;
-            cpu = worktableReads * CostConstants.MergeWorktableReadCpuPerRow + cpu;
-        }
-        else
-        {
-            io = 0.0;
-        }
-
-        cpu /= dop;
-        io /= dop;
-        return (io, cpu);
-    }
-
-    private static int EngineMergeJoinType(JoinKind kind) => kind switch
-    {
-        JoinKind.Inner => 1,
-        JoinKind.LeftSemi => 2,
-        JoinKind.RightSemi => 3,
-        JoinKind.LeftAntiSemi => 4,
-        JoinKind.RightAntiSemi => 5,
-        JoinKind.LeftOuter => 6,
-        JoinKind.RightOuter => 7,
-        JoinKind.FullOuter => 8,
-        _ => 1,
-    };
 
     public static OperatorCost CostSort(
         OperatorCost childCost,
@@ -802,6 +700,7 @@ public static class OperatorCostModel
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
         var startupCpu = CostConstants.SortStartupCpu;
         var sortWorkCpu = (safeBytes * 1e-9 + cpuPerUnit * work) / dop;
+        var rereadWorkCpu = cpuPerUnit * work / dop;
 
         var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
@@ -814,14 +713,32 @@ public static class OperatorCostModel
             io /= 3.0;
             var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
             sortWorkCpu /= speedup;
+            rereadWorkCpu /= speedup;
         }
 
         var cpu = startupCpu + sortWorkCpu;
+        var lines = childCost.Lines is null
+            ? null
+            : SortLines(
+                childCost.Lines,
+                new CpuIo(cpu, io),
+                new CpuIo(startupCpu + rereadWorkCpu, io),
+                opts.OutputRows ?? (opts.IsTopNSort && opts.TopN is > 0 ? Math.Min(safeIn, opts.TopN.Value) : safeIn),
+                opts.ChildHasUnboundParameters);
 
         var subtree = childCost.SubtreeCost + cpu + io;
         var subtreeIo = childCost.EffectiveSubtreeIoCost + io;
         var totalGrant = grant.DesiredKb + childCost.MemoryGrantKb;
-        return new OperatorCost(io, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo);
+        return new OperatorCost(io, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo, lines);
+    }
+
+    private static OptCostLines SortLines(OptCostLines child, CpuIo initial, CpuIo reread, double card, bool childHasUnboundParameters)
+    {
+        var childRewind = child.RewindAtGoal(0.0);
+        var first = initial.Total + child.InitialAtGoal(0.0);
+        var rewind = reread.Total + childRewind;
+        var rebind = reread.Total + (childHasUnboundParameters ? child.RebindAtGoal(0.0) : childRewind);
+        return OptCostLines.FromTotals(first, first, rewind, rewind, rebind, rebind, card, initial);
     }
 
     public static OperatorCost CostStreamAggregate(
@@ -830,7 +747,8 @@ public static class OperatorCostModel
         double outputGroups,
         bool hasAggregateExpressions,
         CostModelContext ctx,
-        double rowGoal = 0.0)
+        double rowGoal = 0.0,
+        bool childHasUnboundParameters = false)
     {
         ArgumentNullException.ThrowIfNull(childCost);
         ArgumentNullException.ThrowIfNull(ctx);
@@ -849,7 +767,12 @@ public static class OperatorCostModel
                         + (hasAggregateExpressions ? rowsPerGroup * CostConstants.AggregateExprCpuPerRow : 0.0)) / dop;
         var childFirst = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(rowsPerGroup) : childCost.SubtreeCost;
         var childLast = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(0.0) : childCost.SubtreeCost;
-        var lines = OptCostLines.FromTotals(firstCpu + childFirst, cpu + childLast, 0.0, 0.0, 0.0, 0.0, safeOut, new CpuIo(cpu, 0.0));
+        var child = childCost.Lines;
+        var rewindFirst = child is null ? 0.0 : firstCpu + child.RewindAtGoal(rowsPerGroup);
+        var rewindLast = child is null ? 0.0 : cpu + child.RewindAtGoal(0.0);
+        var rebindFirst = child is not null && childHasUnboundParameters ? firstCpu + child.RebindAtGoal(rowsPerGroup) : rewindFirst;
+        var rebindLast = child is not null && childHasUnboundParameters ? cpu + child.RebindAtGoal(0.0) : rewindLast;
+        var lines = OptCostLines.FromTotals(firstCpu + childFirst, cpu + childLast, rewindFirst, rewindLast, rebindFirst, rebindLast, safeOut, new CpuIo(cpu, 0.0));
         var subtree = rowGoal > 0.0 ? lines.InitialAtGoal(rowGoal) : childCost.SubtreeCost + cpu;
 
         return new OperatorCost(0.0, cpu, subtree, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost, lines);
@@ -942,6 +865,9 @@ public static class OperatorCostModel
         }
 
         var childLast = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(0.0) : childCost.SubtreeCost;
+        var child = childCost.Lines;
+        var rewindLast = child is null ? 0.0 : cpu + spillIo + child.RewindAtGoal(0.0);
+        var rebindLast = child is not null && opts.ChildHasUnboundParameters ? cpu + spillIo + child.RebindAtGoal(0.0) : rewindLast;
         OptCostLines lines;
         if (opts.FlowDistinct)
         {
@@ -963,11 +889,13 @@ public static class OperatorCostModel
                 firstCpu /= speedup;
             }
             var childFirst = childCost.Lines is not null ? childCost.Lines.InitialAtGoal(firstGroups) : childCost.SubtreeCost;
-            lines = OptCostLines.FromTotals(firstCpu + childFirst, cpu + spillIo + childLast, 0.0, 0.0, 0.0, 0.0, Math.Max(1.0, groups), new CpuIo(cpu, spillIo));
+            var rewindFirst = child is null ? 0.0 : firstCpu + child.RewindAtGoal(firstIn);
+            var rebindFirst = child is not null && opts.ChildHasUnboundParameters ? firstCpu + child.RebindAtGoal(firstIn) : rewindFirst;
+            lines = OptCostLines.FromTotals(firstCpu + childFirst, cpu + spillIo + childLast, rewindFirst, rewindLast, rebindFirst, rebindLast, Math.Max(1.0, groups), new CpuIo(cpu, spillIo));
         }
         else
         {
-            lines = OptCostLines.FromTotals(cpu + spillIo + childLast, cpu + spillIo + childLast, 0.0, 0.0, 0.0, 0.0, Math.Max(1.0, groups), new CpuIo(cpu, spillIo));
+            lines = OptCostLines.FromTotals(cpu + spillIo + childLast, cpu + spillIo + childLast, rewindLast, rewindLast, rebindLast, rebindLast, Math.Max(1.0, groups), new CpuIo(cpu, spillIo));
         }
 
         var subtree = opts.FlowDistinct && opts.RowGoal > 0.0
@@ -1060,7 +988,8 @@ public static class OperatorCostModel
         OperatorCost childCost,
         double inputRows,
         CostModelContext ctx,
-        double scalarExpressionCost = 0.0)
+        double scalarExpressionCost = 0.0,
+        bool childHasUnboundParameters = false)
     {
         ArgumentNullException.ThrowIfNull(childCost);
         ArgumentNullException.ThrowIfNull(ctx);
@@ -1068,7 +997,29 @@ public static class OperatorCostModel
         var safeIn = Math.Max(1.0, inputRows);
         var dop = Math.Max(1, ctx.EffectiveDop);
         var cpu = (safeIn * (CostConstants.ComputeScalarCpuPerRow + Math.Max(0.0, scalarExpressionCost))) / dop;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
+        var lines = childCost.Lines is null
+            ? null
+            : ComputeScalarLines(childCost.Lines, cpu / safeIn, cpu, safeIn, childHasUnboundParameters);
+        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost, lines);
+    }
+
+    private static OptCostLines ComputeScalarLines(OptCostLines child, double perRow, double cpu, double card, bool childHasUnboundParameters)
+    {
+        var firstRows = Math.Min(card, 1.0);
+        var firstCpu = perRow * firstRows;
+        var rewindFirst = firstCpu + child.RewindAtGoal(firstRows);
+        var rewindLast = cpu + child.RewindAtGoal(0.0);
+        var rebindFirst = childHasUnboundParameters ? firstCpu + child.RebindAtGoal(firstRows) : rewindFirst;
+        var rebindLast = childHasUnboundParameters ? cpu + child.RebindAtGoal(0.0) : rewindLast;
+        return OptCostLines.FromTotals(
+            firstCpu + child.InitialAtGoal(firstRows),
+            cpu + child.InitialAtGoal(0.0),
+            rewindFirst,
+            rewindLast,
+            rebindFirst,
+            rebindLast,
+            card,
+            new CpuIo(cpu, 0.0));
     }
 
     public static OperatorCost CostConstantScan(double outputRows, CostModelContext ctx)
@@ -1139,20 +1090,21 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(childCost);
 
         var opts = options ?? new ExchangeOptions();
-        var safeRows = Math.Max(1.0, rows);
-        var safeDop = Math.Max(2, effectiveDop);
-        var orderedPerRow = opts.IsOrderPreserving
-            ? Math.Log2(safeDop) * CostConstants.ExchangeOrderPreservingCpuPerRow
-            : 0.0;
-
-        var perRow = CostConstants.ExchangeBaseCpuPerRow
-            + orderedPerRow
-            + Math.Max(0, avgRowBytes) * CostConstants.ExchangeCpuPerRowByte
-            + Math.Max(0, outputColumns) * CostConstants.ExchangeCpuPerOutputCol
-            + Math.Max(0, opts.HashKeyBytes) * CostConstants.ExchangeCpuPerHashKeyByte
-            + Math.Max(0, opts.HashKeyColumns) * CostConstants.ExchangeCpuPerHashKeyCol;
-
-        var cpu = CostConstants.ExchangeStartupCpu + (safeRows * perRow) / safeDop;
-        return new OperatorCost(0.0, cpu, childCost.SubtreeCost + cpu, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost);
+        var local = ExchangeCostModel.LocalCost(new ExchangeLocalInput
+        {
+            Card = rows,
+            RowBytes = avgRowBytes,
+            OutputColumns = outputColumns,
+            HashKeyColumns = opts.HashKeyColumns,
+            HashKeyBytes = opts.HashKeyBytes,
+            OrderPreserving = opts.IsOrderPreserving,
+            Dop = Math.Max(1, effectiveDop),
+            CompatibilityLevel = opts.CompatibilityLevel,
+            TraceFlag2301 = opts.TraceFlag2301,
+        });
+        var lines = childCost.Lines is null
+            ? null
+            : FilterCostModel.AddExchangeCost(childCost.Lines, local) with { InitialLastRow = new CpuIo(local.LastRow, 0.0) };
+        return new OperatorCost(0.0, local.LastRow, childCost.SubtreeCost + local.LastRow, childCost.MemoryGrantKb, childCost.SpillIoCost, 0.0, childCost.EffectiveSubtreeIoCost, lines);
     }
 }

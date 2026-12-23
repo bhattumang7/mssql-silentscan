@@ -277,31 +277,16 @@ public static class IndexStrategyMissingIndex
     private static long EstimatePages(IndexStrategyMissingIndexInput input, uint rowLength)
     {
         var bytes = Clamp(rowLength * input.TableCardinality);
-        var pages = ToInt64Saturating(Clamp(bytes * 1.2) / 8192.0);
+        var pages = IndexStrategyPlanSeekSelection.Saturate(Clamp(bytes * 1.2) / 8192.0);
         if (input.EqualityColumns.IsEmpty)
         {
             return pages / 3;
         }
 
         var matching = Clamp(pages * input.EqualityMatchingRows);
-        return ToInt64Saturating(matching / input.TableCardinality);
+        return IndexStrategyPlanSeekSelection.Saturate(matching / input.TableCardinality);
     }
 
     private static double Clamp(double value) =>
         double.IsNaN(value) ? 0.0 : Math.Clamp(value, -double.MaxValue, double.MaxValue);
-
-    private static long ToInt64Saturating(double value)
-    {
-        if (double.IsNaN(value))
-        {
-            return 0;
-        }
-
-        if (value >= 9223372036854775808.0)
-        {
-            return long.MaxValue;
-        }
-
-        return value <= -9223372036854775808.0 ? long.MinValue : (long)value;
-    }
 }

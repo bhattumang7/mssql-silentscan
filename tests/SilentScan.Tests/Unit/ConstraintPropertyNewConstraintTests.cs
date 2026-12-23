@@ -50,7 +50,7 @@ public class ConstraintPropertyNewConstraintTests
     private static ScaIsNull IsNull(ColRefId column) => new(new ScaColRef(column), IsNotNull: false);
 
     private static ConstraintProperty Extract(ScalarOp predicate) =>
-        ConstraintProperty.ExtractFromScalar(predicate, colRefs: Columns());
+        ConstraintProperty.ExtractFromScalar(predicate, predicate.UsedColRefs(), colRefs: Columns());
 
     private static string Describe(ConstraintDomain domain)
     {

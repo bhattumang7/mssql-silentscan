@@ -11,12 +11,14 @@ public static class FilterSubsumptionEngine
 {
     public static NormalizedFilterPredicates Normalize(
         ScalarOp predicate,
+        ColRefSet inputColumns,
+        ColRefTable? colRefs,
         ConstraintProperty? existingConstraints = null,
         ColRefEquivalenceClasses? equivalences = null)
     {
         ArgumentNullException.ThrowIfNull(predicate);
 
-        var prop = ConstraintProperty.ExtractFromScalar(predicate, equivalences);
+        var prop = ConstraintProperty.ExtractFromScalar(predicate, inputColumns, equivalences, colRefs);
         if (existingConstraints is not null)
         {
             prop = prop.Intersect(existingConstraints);
@@ -60,14 +62,18 @@ public static class FilterSubsumptionEngine
         var simplified = new List<ScalarOp>(otherConjuncts.Count + bySingleCol.Count * 2);
         foreach (var (colRef, colPreds) in bySingleCol)
         {
-            simplified.AddRange(SubsumeSingleColumnConjuncts(colRef, colPreds));
+            simplified.AddRange(SubsumeSingleColumnConjuncts(colRef, colPreds, inputColumns, colRefs));
         }
 
         simplified.AddRange(otherConjuncts);
         return new NormalizedFilterPredicates(simplified, IsContradiction: false);
     }
 
-    private static List<ScalarOp> SubsumeSingleColumnConjuncts(ColRefId colRef, List<ScalarOp> preds)
+    private static List<ScalarOp> SubsumeSingleColumnConjuncts(
+        ColRefId colRef,
+        List<ScalarOp> preds,
+        ColRefSet inputColumns,
+        ColRefTable? colRefs)
     {
         if (preds.Count <= 1)
         {
@@ -94,7 +100,7 @@ public static class FilterSubsumptionEngine
         var equality = filtered.FirstOrDefault(p => p is ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false });
         if (equality is not null)
         {
-            var eqDom = ConstraintProperty.ExtractFromScalar(equality);
+            var eqDom = ConstraintProperty.ExtractFromScalar(equality, inputColumns, colRefs: colRefs);
             var kept = new List<ScalarOp> { equality };
             foreach (var p in filtered)
             {
@@ -103,7 +109,7 @@ public static class FilterSubsumptionEngine
                     continue;
                 }
 
-                var pDom = ConstraintProperty.ExtractFromScalar(p);
+                var pDom = ConstraintProperty.ExtractFromScalar(p, inputColumns, colRefs: colRefs);
                 if (p is ScaLike || pDom.Domains.Count == 0 || !eqDom.Implies(pDom))
                 {
                     kept.Add(p);
@@ -117,7 +123,7 @@ public static class FilterSubsumptionEngine
         for (var i = 0; i < filtered.Count; i++)
         {
             var cand = filtered[i];
-            var candDom = ConstraintProperty.ExtractFromScalar(cand);
+            var candDom = ConstraintProperty.ExtractFromScalar(cand, inputColumns, colRefs: colRefs);
             var subsumedByOther = false;
             for (var j = 0; j < filtered.Count; j++)
             {
@@ -126,7 +132,7 @@ public static class FilterSubsumptionEngine
                     continue;
                 }
 
-                var otherDom = ConstraintProperty.ExtractFromScalar(filtered[j]);
+                var otherDom = ConstraintProperty.ExtractFromScalar(filtered[j], inputColumns, colRefs: colRefs);
                 if (cand is not ScaLike && filtered[j] is not ScaLike && otherDom.Domains.Count > 0 && candDom.Domains.Count > 0 && otherDom.Implies(candDom)
                     && (!candDom.Implies(otherDom) || j < i))
                 {

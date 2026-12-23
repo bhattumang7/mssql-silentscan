@@ -14,15 +14,20 @@ internal sealed class EngineStringSummary
     private const int MaxDepth = 2000;
     private const long MaxWork = 50_000_000;
     private const double EmptyMatchCount = 0.1;
+    private const int NarrowCharacterSize = 1;
+    private const int WideCharacterSize = 2;
+    private const ulong SummaryCategoryBit = 2;
 
     private readonly uint _total;
     private readonly uint _prefixLength;
     private readonly uint _suffixLength;
-    private readonly byte[] _characters;
+    private readonly char[] _characters;
     private readonly Node[] _nodes;
+    private readonly bool _wide;
 
-    private EngineStringSummary(uint total, uint prefixLength, uint suffixLength, byte[] characters, Node[] nodes)
+    private EngineStringSummary(uint total, uint prefixLength, uint suffixLength, char[] characters, Node[] nodes, bool wide)
     {
+        _wide = wide;
         _total = total;
         _prefixLength = prefixLength;
         _suffixLength = suffixLength;
@@ -38,11 +43,15 @@ internal sealed class EngineStringSummary
         public int Sibling;
     }
 
-    public static EngineStringSummary? TryParse(byte[]? stream)
+    public static bool HasNoSummary(byte[]? stream) =>
+        TryReadCategoryMask(stream, out var mask) && (mask & SummaryCategoryBit) == 0;
+
+    private static bool TryReadCategoryMask(byte[]? stream, out ulong mask)
     {
+        mask = 0;
         if (stream is null || stream.Length < StreamHeaderLength + CategoryMaskOffset + 16)
         {
-            return null;
+            return false;
         }
 
         var span = stream.AsSpan();
@@ -50,20 +59,29 @@ internal sealed class EngineStringSummary
             || BinaryPrimitives.ReadInt64LittleEndian(span[0x20..]) != stream.Length - StreamHeaderLength
             || BinaryPrimitives.ReadInt32LittleEndian(span[StreamHeaderLength..]) != 7)
         {
-            return null;
+            return false;
         }
 
-        var maskOffset = StreamHeaderLength + CategoryMaskOffset;
-        var mask = BinaryPrimitives.ReadUInt64LittleEndian(span[maskOffset..]);
-        if ((mask & 2) == 0)
+        mask = BinaryPrimitives.ReadUInt64LittleEndian(span[(StreamHeaderLength + CategoryMaskOffset)..]);
+        return true;
+    }
+
+    public static EngineStringSummary? TryParse(byte[]? stream, SqlType? columnType)
+    {
+        if (!TryReadCategoryMask(stream, out var mask) || (mask & SummaryCategoryBit) == 0)
         {
             return null;
         }
 
+        var span = stream.AsSpan();
+        var wide = IsWide(columnType);
+        var characterSize = wide ? WideCharacterSize : NarrowCharacterSize;
+        var maskOffset = StreamHeaderLength + CategoryMaskOffset;
+
         var bitCount = BitOperations.PopCount(mask);
         var tableOffset = maskOffset + 8;
         var categoryBase = tableOffset + ((bitCount + 1) * 8L);
-        if (categoryBase > stream.Length)
+        if (categoryBase > stream!.Length)
         {
             return null;
         }
@@ -93,13 +111,20 @@ internal sealed class EngineStringSummary
 
         var characterLength = BinaryPrimitives.ReadUInt32LittleEndian(span[position..]);
         position += 4;
-        if (characterLength > MaxCharacterBufferLength || position + (long)characterLength + 4 > stream.Length)
+        if (characterLength > MaxCharacterBufferLength || position + ((long)characterLength * characterSize) + 4 > stream.Length)
         {
             return null;
         }
 
-        var characters = span.Slice(position, (int)characterLength).ToArray();
-        position += (int)characterLength;
+        var characters = new char[characterLength];
+        for (var i = 0; i < characters.Length; i++)
+        {
+            characters[i] = wide
+                ? (char)BinaryPrimitives.ReadUInt16LittleEndian(span[(position + (i * WideCharacterSize))..])
+                : (char)stream[position + i];
+        }
+
+        position += characters.Length * characterSize;
         var nodeCount = BinaryPrimitives.ReadUInt32LittleEndian(span[position..]);
         position += 4;
         if (nodeCount == 0 || nodeCount > MaxNodeCount)
@@ -109,19 +134,27 @@ internal sealed class EngineStringSummary
 
         var nodes = new Node[nodeCount];
         var reader = new NodeReader(stream, position, nodes);
-        return reader.Read() ? new EngineStringSummary(total, prefixLength, suffixLength, characters, nodes) : null;
+        return reader.Read() ? new EngineStringSummary(total, prefixLength, suffixLength, characters, nodes, wide) : null;
     }
+
+    public static bool UsesSummary(SqlType? type) => type switch
+    {
+        { Category: SqlTypeCategory.NChar or SqlTypeCategory.NVarChar } => true,
+        { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar } => type.Collation?.Name.EndsWith("_UTF8", StringComparison.OrdinalIgnoreCase) != true,
+        _ => false,
+    };
+
+    private static bool IsWide(SqlType? type) => type is { Category: SqlTypeCategory.NChar or SqlTypeCategory.NVarChar };
 
     public static bool IsSupportedColumn(SqlType? type, out int sortId)
     {
         sortId = 0;
-        if (type is not { Category: SqlTypeCategory.Char or SqlTypeCategory.VarChar } || type.IsMax)
+        if (!UsesSummary(type) || EngineSqlSortOrder.SortKeyIdOf(type!.Collation) is not { } id)
         {
             return false;
         }
 
-        if (EngineSqlSortOrder.SortKeyIdOf(type.Collation) is not { } id
-            || (id != EngineSqlSortOrder.BinarySortId && !EngineSqlSortOrder.TryGet(id, out _)))
+        if (id != EngineSqlSortOrder.BinarySortId && (IsWide(type) || !EngineSqlSortOrder.TryGet(id, out _)))
         {
             return false;
         }
@@ -137,20 +170,20 @@ internal sealed class EngineStringSummary
     {
         probability = 0.0;
         EngineSqlSortOrder? order = null;
-        if (sortId != EngineSqlSortOrder.BinarySortId && !EngineSqlSortOrder.TryGet(sortId, out order))
+        if (sortId != EngineSqlSortOrder.BinarySortId && (_wide || !EngineSqlSortOrder.TryGet(sortId, out order)))
         {
-            return false;
+            throw new UnmodeledEstimateException("The sort weights the string summary is matched with are not available for this column's collation.");
         }
 
         bool[]? combined = null;
         foreach (var (pattern, negated) in terms)
         {
-            if (!EngineSqlSortOrder.TryRawBytes(pattern, false, out var patternBytes) || patternBytes.Length == 0)
+            if (pattern.Length == 0 || !EngineSqlSortOrder.TryRawBytes(pattern, false, out _))
             {
-                return false;
+                throw new UnmodeledEstimateException("A LIKE pattern with a non-ASCII character is ordered through the collation's secondary weights, which is not modelled.");
             }
 
-            var matcher = new Matcher(this, order, patternBytes);
+            var matcher = new Matcher(this, order, pattern.ToCharArray());
             bool[] bits;
             try
             {
@@ -161,7 +194,7 @@ internal sealed class EngineStringSummary
             }
             catch (IndexOutOfRangeException)
             {
-                return false;
+                throw new UnmodeledEstimateException("The string summary could not be walked for this pattern.");
             }
 
             if (negated)
@@ -196,12 +229,6 @@ internal sealed class EngineStringSummary
             {
                 count += _nodes[i].Count;
             }
-        }
-
-        if (_total <= 0)
-        {
-            probability = 0.0;
-            return true;
         }
 
         probability = (count > 0 ? count : EmptyMatchCount) / _total;
@@ -284,7 +311,25 @@ internal sealed class EngineStringSummary
         }
     }
 
-    private sealed class Matcher(EngineStringSummary summary, EngineSqlSortOrder? order, byte[] rawPattern)
+    internal static int ElementLength(char[] pattern, int index)
+    {
+        if (pattern[index] != '[')
+        {
+            return 1;
+        }
+
+        for (var end = index + 1; end < pattern.Length; end++)
+        {
+            if (pattern[end] == ']')
+            {
+                return end - index + 1;
+            }
+        }
+
+        return 1;
+    }
+
+    private sealed class Matcher(EngineStringSummary summary, EngineSqlSortOrder? order, char[] rawPattern)
     {
         private bool[] _bits = new bool[summary._nodes.Length];
         private long _work;
@@ -295,9 +340,9 @@ internal sealed class EngineStringSummary
             var minimumLength = 0u;
             var longestRun = 0u;
             var run = 0u;
-            foreach (var current in rawPattern)
+            for (var index = 0; index < rawPattern.Length; index += ElementLength(rawPattern, index))
             {
-                if (current == (byte)'%')
+                if (rawPattern[index] == '%')
                 {
                     run = 0;
                     continue;
@@ -316,11 +361,11 @@ internal sealed class EngineStringSummary
                 return false;
             }
 
-            var pattern = new List<byte>(rawPattern.Length);
+            var pattern = new List<char>(rawPattern.Length);
             var previousWasPercent = false;
             foreach (var current in rawPattern)
             {
-                if (current == (byte)'%')
+                if (current == '%')
                 {
                     if (!previousWasPercent)
                     {
@@ -350,7 +395,7 @@ internal sealed class EngineStringSummary
             return true;
         }
 
-        private void ConsumeChildren(int node, byte[] pattern, int patternStart, int patternLength, int depth)
+        private void ConsumeChildren(int node, char[] pattern, int patternStart, int patternLength, int depth)
         {
             if (depth > MaxDepth || ++_work > MaxWork)
             {
@@ -373,18 +418,18 @@ internal sealed class EngineStringSummary
             }
         }
 
-        private int Compare(byte left, byte right)
+        private int Compare(char left, char right)
         {
-            if (left >= 0x80 || right >= 0x80)
+            if (!summary._wide && (left >= 0x80 || right >= 0x80))
             {
                 throw new UnmodeledEstimateException("A non-ASCII character in a LIKE pattern or string summary is ordered through the collation's secondary weights, which is not modelled.");
             }
 
-            var comparison = order is null ? left.CompareTo(right) : order.CompareStrings([left], [right]);
+            var comparison = order is null ? left.CompareTo(right) : order.CompareStrings([(byte)left], [(byte)right]);
             return comparison == 0 ? 2 : comparison < 0 ? 1 : 4;
         }
 
-        private void ConsumeNodeString(int node, byte[] pattern, int patternIndex, int patternLength, int textIndex, int textLength, int depth)
+        private void ConsumeNodeString(int node, char[] pattern, int patternIndex, int patternLength, int textIndex, int textLength, int depth)
         {
             if (depth > MaxDepth || ++_work > MaxWork)
             {
@@ -398,7 +443,7 @@ internal sealed class EngineStringSummary
             {
                 var current = pattern[patternIndex];
                 bool matched;
-                if (current == (byte)'[')
+                if (current == '[')
                 {
                     matched = false;
                     var negated = false;
@@ -407,7 +452,7 @@ internal sealed class EngineStringSummary
                     if (1 < patternLength)
                     {
                         var forceMatch = false;
-                        if (pattern[cursor] == (byte)'^')
+                        if (pattern[cursor] == '^')
                         {
                             cursor = patternIndex + 2;
                             negated = true;
@@ -427,7 +472,7 @@ internal sealed class EngineStringSummary
                             var limit = consumed + 2;
                             do
                             {
-                                if (limit < patternLength && pattern[cursor + 1] == (byte)'-' && pattern[cursor + 2] != (byte)']')
+                                if (limit < patternLength && pattern[cursor + 1] == '-' && pattern[cursor + 2] != ']')
                                 {
                                     var low = Compare(pattern[cursor], characters[textIndex]);
                                     var high = Compare(characters[textIndex], pattern[cursor + 2]);
@@ -444,7 +489,7 @@ internal sealed class EngineStringSummary
                                     limit += 1;
                                 }
                             }
-                            while (consumed < patternLength && pattern[cursor] != (byte)']' && !matched);
+                            while (consumed < patternLength && pattern[cursor] != ']' && !matched);
 
                             if (negated)
                             {
@@ -453,7 +498,7 @@ internal sealed class EngineStringSummary
                         }
                     }
                 }
-                else if (current is (byte)'_' or (byte)'%')
+                else if (current is '_' or '%')
                 {
                     matched = true;
                 }
@@ -467,18 +512,18 @@ internal sealed class EngineStringSummary
                     break;
                 }
 
-                if (first == (byte)'%')
+                if (first == '%')
                 {
                     break;
                 }
 
                 var advance = 1;
-                if (pattern[patternIndex] == (byte)'[')
+                if (pattern[patternIndex] == '[')
                 {
                     var probe = patternIndex;
                     for (var i = 1; i < patternLength; i++)
                     {
-                        if (pattern[probe + 1] == (byte)']')
+                        if (pattern[probe + 1] == ']')
                         {
                             patternIndex = probe + 2;
                             advance = i + 1;
@@ -504,7 +549,7 @@ internal sealed class EngineStringSummary
                 }
             }
 
-            if (first == (byte)'%')
+            if (first == '%')
             {
                 if (patternLength == 1)
                 {
@@ -513,12 +558,12 @@ internal sealed class EngineStringSummary
                 else
                 {
                     var continuation = patternIndex;
-                    if (pattern[patternIndex] == (byte)'[')
+                    if (pattern[patternIndex] == '[')
                     {
                         var probe = patternIndex + 1;
                         for (var i = 1; i < patternLength; i++)
                         {
-                            if (pattern[probe] == (byte)']')
+                            if (pattern[probe] == ']')
                             {
                                 continuation = probe + 1;
                                 break;

@@ -271,6 +271,14 @@ public static class FilterCardinalityEstimator
         return logSum < Math.Log(SmallestNormalDouble) ? 0.0 : CardinalityConstants.ClampSelectivity(Math.Exp(logSum));
     }
 
+    private static CatalogStatisticsInfo? ResolveHistogram(
+        CatalogTable table,
+        string columnName,
+        CatalogStatisticsInfo? statOverride,
+        double tableRows,
+        CardinalityModelOptions options) =>
+        Engine.Cardinality.WalkHistogram.ForUniqueColumn(table, columnName, ResolveStatForColumn(table, columnName, statOverride), tableRows, options);
+
     private static CatalogStatisticsInfo? ResolveStatForColumn(
         CatalogTable table,
         string columnName,
@@ -321,7 +329,7 @@ public static class FilterCardinalityEstimator
         CardinalityModelOptions options,
         CatalogStatisticsInfo? statOverride = null)
     {
-        var stat = ResolveStatForColumn(table, cmp.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, cmp.ColumnName, statOverride, tableRows, options);
 
         if (cmp.IsDistinctFrom)
         {
@@ -554,7 +562,7 @@ public static class FilterCardinalityEstimator
             return CombineAnd([CardinalityConstants.SelectivityGreaterThan, CardinalityConstants.SelectivityGreaterThan], options);
         }
 
-        var stat = ResolveStatForColumn(table, btw.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, btw.ColumnName, statOverride, tableRows, options);
         if (stat is not null)
         {
             return Engine.Cardinality.EngineHistogramCalculator.EvaluateInterval(stat, btw.LowValue, btw.LowInclusive, btw.HighValue, btw.HighInclusive, tableRows, options, ColumnTypeByName(table, btw.ColumnName));
@@ -612,7 +620,7 @@ public static class FilterCardinalityEstimator
             return CombineAnd(neqTerms, options);
         }
 
-        var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, inList.ColumnName, statOverride, tableRows, options);
         if (stat is null)
         {
             var distinctCount = CountDistinctConstants(inList.Values);
@@ -656,14 +664,14 @@ public static class FilterCardinalityEstimator
         {
             var unknownTerms = new double[inList.Values.Count];
             var unknownEq = EstimateUnknownEquality(
-                ResolveStatForColumn(table, inList.ColumnName, statOverride),
+                ResolveHistogram(table, inList.ColumnName, statOverride, tableRows, options),
                 tableRows,
                 options);
             Array.Fill(unknownTerms, unknownEq);
             return CombineOr(unknownTerms, options);
         }
 
-        var stat = ResolveStatForColumn(table, inList.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, inList.ColumnName, statOverride, tableRows, options);
         if (stat is not null)
         {
             return HistogramEvaluator.EvaluateInList(stat, inList.Values, tableRows, options);
@@ -704,7 +712,7 @@ public static class FilterCardinalityEstimator
             return nullPred.IsNotNull ? 1.0 : 0.0;
         }
 
-        var stat = ResolveStatForColumn(table, nullPred.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, nullPred.ColumnName, statOverride, tableRows, options);
         if (stat is null || stat.HistogramSteps.Count == 0)
         {
             if (nullPred.IsNotNull)
@@ -733,7 +741,7 @@ public static class FilterCardinalityEstimator
             return positiveSel;
         }
 
-        var stat = ResolveStatForColumn(table, likePred.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, likePred.ColumnName, statOverride, tableRows, options);
         var nullProb = stat is not null ? HistogramEvaluator.NullProbability(stat, tableRows) : 0.0;
         return CardinalityConstants.ClampSelectivity(1.0 - positiveSel - nullProb);
     }
@@ -745,7 +753,7 @@ public static class FilterCardinalityEstimator
         CardinalityModelOptions options,
         CatalogStatisticsInfo? statOverride = null)
     {
-        var stat = ResolveStatForColumn(table, likePred.ColumnName, statOverride);
+        var stat = ResolveHistogram(table, likePred.ColumnName, statOverride, tableRows, options);
         if (!likePred.IsUnknownPattern && likePred.Pattern is not null)
         {
             if (likePred.Pattern.Length > 0 && likePred.Pattern.All(c => c == '%'))

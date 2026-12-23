@@ -36,7 +36,9 @@ public sealed class ArithmeticOperator : BoundOperator
     {
         ArgumentNullException.ThrowIfNull(derivation);
         var (first, count) = RulesFor(derivation.Settings.CompatibilityLevel);
-        return derivation.DeriveByRules(node, Operation, first, count, raise);
+        var derived = derivation.DeriveByRules(node, Operation, first, count, raise);
+        derivation.CheckArithmeticDeterminism(this);
+        return derived;
     }
 
     private (int First, int Count) RulesFor(int compatibilityLevel) => Operation switch

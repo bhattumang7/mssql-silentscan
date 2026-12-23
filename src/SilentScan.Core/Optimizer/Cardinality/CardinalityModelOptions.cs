@@ -1,6 +1,7 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 
 namespace SilentScan.Core.Optimizer.Cardinality;
 
@@ -28,8 +29,14 @@ public sealed record CardinalityModelOptions(
     bool InterleavedExecutionEnabled = true,
     bool IsLegacyCeForcedByEnvironment = false,
     bool? ScopedLegacyCardinalityEstimation = null,
-    bool StringSummaryRangeEstimation = false)
+    bool StringSummaryRangeEstimation = false,
+    bool ContainmentHistogramWalk = false)
 {
+    internal HistogramWalkerKind HistogramWalker =>
+        ContainmentHistogramWalk ? HistogramWalkerKind.ContainmentBased
+        : UseFineHistogramJoinAlignment ? HistogramWalkerKind.Linear
+        : HistogramWalkerKind.Coarse;
+
     public int IntervalTranslationLevel =>
         QueryOptimizerHotfixesEnabled ? Math.Max(170, EffectiveCompatibilityLevel) : EffectiveCompatibilityLevel;
 
@@ -112,7 +119,8 @@ public sealed record CardinalityModelOptions(
             IsLegacyCeForcedByEnvironment: (catalog.LegacyCardinalityEstimationEnabled == true || model.TraceFlagActive(9481) == Knowledge.Yes)
                 && model.TraceFlagActive(2312) != Knowledge.Yes,
             ScopedLegacyCardinalityEstimation: catalog.LegacyCardinalityEstimationEnabled,
-            StringSummaryRangeEstimation: model.TraceFlagActive(9490) == Knowledge.Yes);
+            StringSummaryRangeEstimation: model.TraceFlagActive(9490) == Knowledge.Yes,
+            ContainmentHistogramWalk: model.TraceFlagActive(9480) == Knowledge.Yes);
     }
 
     private static FilterCombinationStrategy ResolveFilterStrategy(

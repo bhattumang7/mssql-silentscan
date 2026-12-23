@@ -36,6 +36,8 @@ public sealed class DefinedColumn
 
     public bool NullabilityUnknown { get; set; }
 
+    public uint PropertyFlags { get; init; }
+
     public bool NotNullable => (Type.Flags & NotNullFlag) != 0;
 
     public bool IsLargeObject => IsLargeObjectType(Type);

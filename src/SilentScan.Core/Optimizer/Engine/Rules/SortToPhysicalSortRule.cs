@@ -30,7 +30,8 @@ public sealed class SortToPhysicalSortRule : IEngineRule
                 new RequiredProperties(
                     sort.OrderBy,
                     context.RequiredProperties.Parallel,
-                    context.RequiredProperties.RowGoal));
+                    context.RequiredProperties.RowGoal,
+                    Context: context.RequiredProperties.Context));
             if (streamingPlan is not null && streamingPlan.Node.Kind != PhysicalOperatorKind.Sort)
             {
                 yield return EngineSubstitute.FromPhysical(streamingPlan);
@@ -43,7 +44,8 @@ public sealed class SortToPhysicalSortRule : IEngineRule
             new RequiredProperties(
                 sort.OrderBy,
                 context.RequiredProperties.Parallel,
-                RowGoal: 0.0));
+                RowGoal: 0.0,
+                Context: context.RequiredProperties.Context));
         if (childPlan is not null)
         {
             yield return EngineSubstitute.FromPhysical(childPlan);
