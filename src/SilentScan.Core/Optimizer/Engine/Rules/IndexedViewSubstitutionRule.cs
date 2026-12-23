@@ -2,6 +2,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 
@@ -9,6 +10,8 @@ namespace SilentScan.Core.Optimizer.Engine.Rules;
 
 public sealed class IndexedViewSubstitutionRule : IEngineRule
 {
+    private const ulong ViewMatchingHintWords = 0x101f8;
+
     public int RuleId { get; set; }
 
     public string Name => "IndexedViewSubstitution";
@@ -27,7 +30,7 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var catalog = context.Memo.Catalog;
-        if (catalog is null || context.Group.Properties.Tables.Count == 0)
+        if (catalog is null || context.Group.Properties.Tables.Count == 0 || BaseTablesBlockViewMatching(expr, context.Memo))
         {
             yield break;
         }
@@ -117,6 +120,26 @@ public sealed class IndexedViewSubstitutionRule : IEngineRule
                 new EngineGroupExpr(viewGet, EquatableList<int>.Empty));
         }
     }
+
+    private static bool BaseTablesBlockViewMatching(EngineGroupExpr expr, EngineMemo memo)
+    {
+        var tables = BaseTables(expr, memo).ToList();
+        return tables.Any(static get => get.TableHints is { } hints && BlocksViewMatching(hints))
+            || tables.Select(static get => get.TableHints?.LockWords ?? 0).Distinct().Skip(1).Any()
+            || tables.Select(static get => get.Table.QualifiedName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tables.Count;
+    }
+
+    private static IEnumerable<RelGet> BaseTables(EngineGroupExpr expr, EngineMemo memo) =>
+        expr.Op is RelGet get
+            ? [get]
+            : expr.ChildGroupIds.SelectMany(id => BaseTables(memo.GetGroup(id).Expressions[0], memo));
+
+    private static bool BlocksViewMatching(LogGetTableHints hints) =>
+        hints.ForcedIndexes is { Count: > 0 }
+        || hints.ForceSeek
+        || hints.ForceScan
+        || hints.TableSample
+        || (hints.LockWords & ~ViewMatchingHintWords) != 0;
 
     private static bool CheckViewMatchAndSubsumption(
         RelOp op,

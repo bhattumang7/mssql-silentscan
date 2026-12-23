@@ -376,7 +376,7 @@ public sealed partial class ConstraintProperty
         && inputColumns.Contains(left.ColRef)
         && inputColumns.Contains(right.ColRef);
 
-    private static bool IsFalseOrNullPredicate(ScaConst constant) =>
+    internal static bool IsFalseOrNullPredicate(ScaConst constant) =>
         constant is { IsNull: false, Value: false }
         || (constant.IsNull && constant.Type is null or { Category: SqlTypeCategory.Bit });
 
@@ -792,6 +792,13 @@ public sealed partial class ConstraintProperty
             case ScaComp { Left: ScaConst lConst, Right: ScaConst rConst } cmp:
                 return EvaluateConstComparison(cmp.Operator, lConst, rConst, cmp.IsNullSafe) ? Empty : Contradiction;
 
+            case ScaLike { Column: ScaColRef orderedLike, Pattern: ScaConst { IsNull: false, Value: string orderedPattern }, IsNot: false } like
+                when ConstraintValueOrder.Active && colRefs?.Get(orderedLike.ColRef).Type is { IsStringFamily: true } likeType:
+                return LikeRange(orderedLike.ColRef, orderedPattern, like.Escape, likeType);
+
+            case ScaBetween { IsNot: false } range when ConstraintValueOrder.Active && (range.Low is not ScaConst || range.High is not ScaConst):
+                return ExtractCore(new ScaLogical(LogicalBoolOp.And, EquatableList.From(SplitRange(range).ToList())), inputColumns, colRefs, classes);
+
             case ScaLike { Column: ScaColRef likeCol, Pattern: ScaConst { IsNull: false, Value: string pat } likeConst, IsNot: false }
                 when ExtractLikePrefix(pat) is { Length: > 0 } prefix && !IsTemporalColumn(likeCol.ColRef, colRefs):
             {
@@ -1040,10 +1047,20 @@ public sealed partial class ConstraintProperty
     private static bool IsTemporalColumn(ColRefId col, ColRefTable? colRefs) =>
         colRefs?.Get(col).Type is { } type && TemporalConstant.IsTemporal(type);
 
-    private static object? ColumnValue(ColRefId col, object? value, ColRefTable? colRefs) =>
-        value is not null && colRefs?.Get(col).Type is { } type && TemporalConstant.IsTemporal(type)
-            ? TemporalConstant.TryCreate(type, value) ?? value
-            : value;
+    private static object? ColumnValue(ColRefId col, object? value, ColRefTable? colRefs)
+    {
+        if (value is null || colRefs?.Get(col).Type is not { } type)
+        {
+            return value;
+        }
+
+        if (TemporalConstant.IsTemporal(type))
+        {
+            return TemporalConstant.TryCreate(type, value) ?? value;
+        }
+
+        return ConstraintValueOrder.Active && value is string text && ConstraintValueOrder.Order(type, text) is { } ordered ? ordered : value;
+    }
 
     private static bool CanExtractExactDomain(ColRefId col, ScaConst constant, object? value, ColRefTable? colRefs)
     {
@@ -1055,6 +1072,11 @@ public sealed partial class ConstraintProperty
         if (!EngineBuildsInterval(col, constant, colRefs))
         {
             return false;
+        }
+
+        if (value is OrderedConstant)
+        {
+            return true;
         }
 
         var colType = colRefs?.Get(col).Type;
@@ -1128,6 +1150,43 @@ public sealed partial class ConstraintProperty
             ComparisonOperator.GreaterThanOrEqual => cmp >= 0,
             _ => true,
         };
+    }
+
+    private static ConstraintProperty LikeRange(ColRefId column, string pattern, ScalarOp? escapeOp, SqlType type)
+    {
+        char? escape = escapeOp is ScaConst { Value: string { Length: 1 } escapeText } ? escapeText[0] : null;
+        if ((escapeOp is not null && escape is null) || !ConstraintValueOrder.IsModelled(type))
+        {
+            return Empty;
+        }
+
+        string? low = null;
+        string? high = null;
+        if (Engine.Cardinality.EngineSqlSortOrder.WideBinarySortIdOf(type) is { } wideId)
+        {
+            var wide = Engine.Cardinality.LikeRangeBounds.ComputeWide(pattern, escape, wideId);
+            (low, high) = (wide.Low, wide.High);
+        }
+        else if (!type.IsUnicodeString
+            && Engine.Cardinality.EngineSqlSortOrder.SortKeyIdOf(type.Collation) is { } sortId
+            && Engine.Cardinality.LikeRangeBounds.TryCompute(pattern, escape, sortId, out var bytes))
+        {
+            low = bytes.Low is null ? null : System.Text.Encoding.Latin1.GetString(bytes.Low);
+            high = bytes.High is null ? null : System.Text.Encoding.Latin1.GetString(bytes.High);
+        }
+
+        var result = Empty;
+        if (low is not null && ConstraintValueOrder.Order(type, low) is { } lowValue)
+        {
+            result = result.Constrain(column, ConstraintDomain.FromComparison(ComparisonOperator.GreaterThanOrEqual, lowValue, isNullSafe: false));
+        }
+
+        if (high is not null && ConstraintValueOrder.Order(type, high) is { } highValue)
+        {
+            result = result.Constrain(column, ConstraintDomain.FromComparison(ComparisonOperator.LessThan, highValue, isNullSafe: false));
+        }
+
+        return result;
     }
 
     private static string ExtractLikePrefix(string pattern)

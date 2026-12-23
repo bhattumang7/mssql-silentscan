@@ -12,6 +12,7 @@ public static class JoinEliminator
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(colTable);
 
+        colTable.JoinOrderForced |= OuterJoinDelay.HasJoinHint(root);
         var rootReq = LogicalPropertyDeriver.Derive(root, colTable).OutputCols;
         return EliminateWithRequired(root, rootReq, colTable, catalog);
     }
@@ -164,7 +165,7 @@ public static class JoinEliminator
                     return EliminateWithRequired(join.Left, requiredAbove, colTable, catalog, duplicateInsensible);
                 }
 
-                if (join.Kind == JoinKind.Inner)
+                if (join.Kind == JoinKind.Inner && !colTable.JoinOrderForced)
                 {
                     if (!rightNeeded && CanEliminateByTrustedFk(join.Left, join.Right, leftProps, rightProps, join.Predicates, isRightParent: true, isSemi: false, catalog, colTable))
                     {
@@ -176,6 +177,14 @@ public static class JoinEliminator
                         return EliminateWithRequired(join.Right, requiredAbove, colTable, catalog, duplicateInsensible);
                     }
                 }
+            }
+
+            if (catalog is not null
+                && !colTable.JoinOrderForced
+                && IsClusterJoin(join)
+                && DropLeafParent(join, requiredAbove, catalog, colTable) is { } reduced)
+            {
+                return EliminateWithRequired(reduced, requiredAbove, colTable, catalog, duplicateInsensible);
             }
         }
 
@@ -236,6 +245,195 @@ public static class JoinEliminator
         }
 
         return join with { Left = newLeft, Right = newRight };
+    }
+
+    private static bool IsClusterJoin(RelJoin join) => join is { Kind: JoinKind.Inner, IsApply: false, IsNullAware: false };
+
+    private static RelOp? DropLeafParent(RelJoin root, ColRefSet requiredAbove, DatabaseCatalog catalog, ColRefTable colTable)
+    {
+        var leaves = new List<RelOp> { root };
+        var predicates = new List<JoinColPredicate>();
+        var residualCols = ColRefSet.Empty;
+        for (var index = 0; index < leaves.Count;)
+        {
+            if (leaves[index] is RelJoin join && IsClusterJoin(join))
+            {
+                predicates.AddRange(join.Predicates);
+                residualCols = join.ResidualPredicate is null ? residualCols : residualCols.Union(join.ResidualPredicate.UsedColRefs());
+                leaves[index] = join.Left;
+                leaves.Add(join.Right);
+                continue;
+            }
+
+            index++;
+        }
+
+        if (leaves.Count < 3)
+        {
+            return null;
+        }
+
+        var props = leaves.ConvertAll(leaf => LogicalPropertyDeriver.Derive(leaf, colTable));
+        var classes = ColumnClasses(predicates, props);
+        var otherCols = residualCols;
+        foreach (var predicate in predicates.Where(p => p.Operator != ComparisonOperator.Equal))
+        {
+            otherCols = otherCols.Add(predicate.LeftCol).Add(predicate.RightCol);
+        }
+
+        for (var i = 0; i < leaves.Count; i++)
+        {
+            var parentCols = props[i].OutputCols;
+            if (UnwrapParentGet(leaves[i]) is null || requiredAbove.Overlaps(parentCols) || otherCols.Overlaps(parentCols))
+            {
+                continue;
+            }
+
+            var touching = classes.Where(c => c.Columns.Exists(parentCols.Contains)).ToList();
+            if (touching.Count != 1 || touching[0].Columns.Count(parentCols.Contains) != 1)
+            {
+                continue;
+            }
+
+            var parentCol = touching[0].Columns.Find(parentCols.Contains);
+            foreach (var childCol in touching[0].Columns.Where(c => c != parentCol))
+            {
+                var child = props.FindIndex(p => p.OutputCols.Contains(childCol));
+                var oriented = new JoinColPredicate(childCol, parentCol);
+                if (CanEliminateByTrustedFk(leaves[child], leaves[i], props[child], props[i], EquatableList.Of(oriented), isRightParent: true, isSemi: false, catalog, colTable))
+                {
+                    return RemoveParent(root, leaves[i], parentCol, touching[0], colTable);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private sealed record ColumnClass(List<ColRefId> Columns, bool IsNullSafe);
+
+    private static List<ColumnClass> ColumnClasses(List<JoinColPredicate> predicates, List<LogicalProperties> props)
+    {
+        var classes = new List<ColumnClass>();
+        foreach (var nullSafe in new[] { false, true })
+        {
+            var sets = new List<List<ColRefId>>();
+            foreach (var predicate in predicates.Where(p => p.Operator == ComparisonOperator.Equal && p.IsNullSafeEqual == nullSafe))
+            {
+                var joined = sets.Where(set => set.Contains(predicate.LeftCol) || set.Contains(predicate.RightCol)).ToList();
+                var merged = joined.SelectMany(set => set).Append(predicate.LeftCol).Append(predicate.RightCol).Distinct().ToList();
+                sets.RemoveAll(joined.Contains);
+                sets.Add(merged);
+            }
+
+            classes.AddRange(sets
+                .Where(set => set.Count > 1 && set.TrueForAll(column => props.Exists(p => p.OutputCols.Contains(column))))
+                .Select(set => new ColumnClass(set, nullSafe)));
+        }
+
+        return classes;
+    }
+
+    private static RelOp RemoveParent(RelOp root, RelOp parent, ColRefId parentCol, ColumnClass parentClass, ColRefTable colTable)
+    {
+        var members = parentClass.Columns.Where(c => c != parentCol).ToList();
+        var component = members.ToDictionary(c => c, c => c);
+        ColRefId Find(ColRefId column) => component[column] == column ? column : Find(component[column]);
+
+        var pending = new List<JoinColPredicate>();
+        Connect(root, parentClass.IsNullSafe, members, component, Find);
+        foreach (var member in members.Skip(1))
+        {
+            if (Find(member) != Find(members[0]))
+            {
+                component[Find(member)] = Find(members[0]);
+                pending.Add(new JoinColPredicate(members[0], member, ComparisonOperator.Equal, parentClass.IsNullSafe));
+            }
+        }
+
+        var reduced = RemoveLeaf(root, parent, parentCol, pending, colTable);
+        return pending.Count == 0
+            ? reduced
+            : Filtered(reduced, AsScalar(pending));
+    }
+
+    private static void Connect(RelOp node, bool nullSafe, List<ColRefId> members, Dictionary<ColRefId, ColRefId> component, Func<ColRefId, ColRefId> find)
+    {
+        if (node is not RelJoin join || !IsClusterJoin(join))
+        {
+            return;
+        }
+
+        foreach (var predicate in join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal && p.IsNullSafeEqual == nullSafe && members.Contains(p.LeftCol) && members.Contains(p.RightCol)))
+        {
+            component[find(predicate.RightCol)] = find(predicate.LeftCol);
+        }
+
+        Connect(join.Left, nullSafe, members, component, find);
+        Connect(join.Right, nullSafe, members, component, find);
+    }
+
+    private static ScalarOp AsScalar(List<JoinColPredicate> predicates)
+    {
+        var comparisons = predicates
+            .Select(p => (ScalarOp)new ScaComp(p.Operator, new ScaColRef(p.LeftCol), new ScaColRef(p.RightCol), p.IsNullSafeEqual))
+            .ToList();
+        return comparisons.Count == 1 ? comparisons[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.From(comparisons));
+    }
+
+    private static RelOp RemoveLeaf(RelOp node, RelOp leaf, ColRefId parentCol, List<JoinColPredicate> pending, ColRefTable colTable)
+    {
+        if (node is not RelJoin join || !IsClusterJoin(join))
+        {
+            return node;
+        }
+
+        if (ReferenceEquals(join.Left, leaf))
+        {
+            return Filtered(RemoveLeaf(join.Right, leaf, parentCol, pending, colTable), join.ResidualPredicate);
+        }
+
+        if (ReferenceEquals(join.Right, leaf))
+        {
+            return Filtered(RemoveLeaf(join.Left, leaf, parentCol, pending, colTable), join.ResidualPredicate);
+        }
+
+        var left = RemoveLeaf(join.Left, leaf, parentCol, pending, colTable);
+        var right = RemoveLeaf(join.Right, leaf, parentCol, pending, colTable);
+        var leftCols = LogicalPropertyDeriver.Derive(left, colTable).OutputCols;
+        var rightCols = LogicalPropertyDeriver.Derive(right, colTable).OutputCols;
+        var predicates = join.Predicates.Where(p => p.LeftCol != parentCol && p.RightCol != parentCol).ToList();
+        foreach (var predicate in pending.ToList())
+        {
+            var forward = leftCols.Contains(predicate.LeftCol) && rightCols.Contains(predicate.RightCol);
+            if (forward || (leftCols.Contains(predicate.RightCol) && rightCols.Contains(predicate.LeftCol)))
+            {
+                predicates.Add(forward ? predicate : new JoinColPredicate(predicate.RightCol, predicate.LeftCol, predicate.Operator, predicate.IsNullSafeEqual));
+                pending.Remove(predicate);
+            }
+        }
+
+        return join with { Left = left, Right = right, Predicates = EquatableList.From(predicates) };
+    }
+
+    private static RelOp Filtered(RelOp kept, ScalarOp? residual)
+    {
+        if (residual is null)
+        {
+            return kept;
+        }
+
+        if (kept is not RelJoin join || !IsClusterJoin(join))
+        {
+            return new RelSelect(kept, residual);
+        }
+
+        return join with
+        {
+            ResidualPredicate = join.ResidualPredicate is null
+                ? residual
+                : new ScaLogical(LogicalBoolOp.And, EquatableList.Of(join.ResidualPredicate, residual)),
+        };
     }
 
     private static readonly HashSet<string> PerRowNonDeterministicFunctions = new(StringComparer.OrdinalIgnoreCase)
@@ -388,7 +586,8 @@ public static class JoinEliminator
             || parentGet.Table.IsLedger
             || (!isSemi && predicates.Count != 1)
             || (!isSemi && string.Equals(catalog.CurrentDatabaseName, "tempdb", StringComparison.OrdinalIgnoreCase))
-            || childGet.TableHints is { ForceSeek: true })
+            || childGet.TableHints is { ForceSeek: true }
+            || FilterReachesParent(childSide, parentSide, predicates, isRightParent, isSemi, catalog, colTable))
         {
             return false;
         }
@@ -406,7 +605,8 @@ public static class JoinEliminator
             var childRef = isRightParent ? p.LeftCol : p.RightCol;
             var parentRef = isRightParent ? p.RightCol : p.LeftCol;
 
-            if (!childProps.NotNullCols.Contains(childRef))
+            if (!childProps.NotNullCols.Contains(childRef)
+                || (!isSemi && colTable.Get(childRef).IsNullable && !Filters(childSide).Any(filter => filter.IsNullRejecting(childRef))))
             {
                 return false;
             }
@@ -460,6 +660,39 @@ public static class JoinEliminator
 
         return false;
     }
+
+    private static bool FilterReachesParent(
+        RelOp childSide,
+        RelOp parentSide,
+        EquatableList<JoinColPredicate> predicates,
+        bool isRightParent,
+        bool isSemi,
+        DatabaseCatalog catalog,
+        ColRefTable colTable)
+    {
+        var childColumns = predicates.Select(p => isRightParent ? p.LeftCol : p.RightCol).ToList();
+        if (!Filters(childSide).Any(filter => childColumns.Exists(filter.UsedColRefs().Contains)))
+        {
+            return false;
+        }
+
+        var join = new RelJoin(
+            isRightParent ? childSide : parentSide,
+            isRightParent ? parentSide : childSide,
+            isSemi ? JoinKind.LeftSemi : JoinKind.Inner,
+            predicates);
+        return ImpliedJoinFilters.DerivesFilterOn(join, isRightParent, colTable, catalog);
+    }
+
+    private static IEnumerable<ScalarOp> Filters(RelOp op) => op switch
+    {
+        RelSelect select => ScalarOp.FlattenConjuncts(select.Predicate).Concat(Filters(select.Child)),
+        RelProject project => Filters(project.Child),
+        RelJoin join => (join.ResidualPredicate is null ? [] : ScalarOp.FlattenConjuncts(join.ResidualPredicate))
+            .Concat(Filters(join.Left))
+            .Concat(Filters(join.Right)),
+        _ => [],
+    };
 
     private static RelGet? UnwrapChildGet(RelOp op, List<ColRefId> childColumns) => op switch
     {

@@ -125,6 +125,15 @@ internal static class EngineHistogramIntervalFilter
         }
     }
 
+    private enum KeyFamily
+    {
+        SortOrderText,
+        Whole,
+        Number,
+        Moment,
+        TimeOfDay,
+    }
+
     private sealed class PlannedSteps
     {
         public double Sum { get; set; }
@@ -156,16 +165,14 @@ internal static class EngineHistogramIntervalFilter
         out WalkHistogram? result)
     {
         result = null;
-        var isString = hist.Kind == WalkKeyKind.SortOrderString;
-        var continuous = !isString && hist.Kind == WalkKeyKind.Numeric && !hist.Discrete && IsContinuous(hist.MinKey.Value);
-        if (!isString && !continuous && (hist.Kind != WalkKeyKind.Numeric || !IsIntegral(hist.MinKey.Value)))
+        if (FamilyOf(hist) is not { } family)
         {
             return false;
         }
 
         foreach (var element in elements)
         {
-            if (isString ? element.Value is not SqlSortString : continuous ? !IsContinuous(element.Value) : !IsIntegral(element.Value))
+            if (!BelongsTo(element.Value, family, hist))
             {
                 return false;
             }
@@ -238,10 +245,9 @@ internal static class EngineHistogramIntervalFilter
             return true;
         }
 
-        if (inner.Kind != WalkKeyKind.Numeric
-            || outer.Kind != WalkKeyKind.Numeric
-            || !IsIntegral(inner.MinKey.Value)
-            || !IsIntegral(outer.MinKey.Value))
+        if (FamilyOf(inner) is not { } family
+            || FamilyOf(outer) != family
+            || !BelongsTo(outer.MinKey.Value, family, inner))
         {
             return false;
         }
@@ -309,7 +315,7 @@ internal static class EngineHistogramIntervalFilter
         }
 
         var lowFraction = first.Fraction;
-        if (first.Index != 0 && (first.Kind & 2) != 0)
+        if (first.Index != 0 && (first.Kind & 2) != 0 && hist.Discrete && hist.Kind == WalkKeyKind.Numeric)
         {
             var width = ToDouble(hist.Boundary(first.Index)) - ToDouble(hist.Boundary(first.Index - 1));
             var step = 1.0;
@@ -813,9 +819,41 @@ internal static class EngineHistogramIntervalFilter
 
     private static WalkKey Key(object value) => new(value, 0);
 
-    private static bool IsIntegral(object value) => value is byte or short or int or long;
+    private static KeyFamily? FamilyOf(WalkHistogram hist)
+    {
+        if (hist.Kind == WalkKeyKind.SortOrderString)
+        {
+            return KeyFamily.SortOrderText;
+        }
 
-    private static bool IsContinuous(object value) => value is decimal;
+        if (hist.Kind != WalkKeyKind.Numeric)
+        {
+            return null;
+        }
 
-    private static double ToDouble(WalkKey key) => Convert.ToDouble(key.Value, CultureInfo.InvariantCulture);
+        return hist.MinKey.Value switch
+        {
+            byte or short or int or long => KeyFamily.Whole,
+            decimal or double or float => KeyFamily.Number,
+            DateTime => KeyFamily.Moment,
+            TimeSpan => KeyFamily.TimeOfDay,
+            _ => null,
+        };
+    }
+
+    private static bool BelongsTo(object value, KeyFamily family, WalkHistogram hist) => family switch
+    {
+        KeyFamily.SortOrderText => value is SqlSortString text && (hist.MinKey.Value is not SqlSortString key || key.SortId == text.SortId),
+        KeyFamily.Whole => value is byte or short or int or long,
+        KeyFamily.Number => value is byte or short or int or long or decimal or double or float,
+        KeyFamily.Moment => value is DateTime,
+        _ => value is TimeSpan,
+    };
+
+    private static double ToDouble(WalkKey key) => key.Value switch
+    {
+        DateTime moment => (double)moment.Ticks / TimeSpan.TicksPerDay,
+        TimeSpan time => (double)time.Ticks / TimeSpan.TicksPerDay,
+        _ => Convert.ToDouble(key.Value, CultureInfo.InvariantCulture),
+    };
 }

@@ -77,6 +77,11 @@ public static class MergeAndApplyAlgebrizer
             }
 
             var residual = SqlAlgebrizer.CombineAnd(residualList);
+            ctx.ColRefs.MergeProbes = new MergeProbeSides(
+                ColRefSet.From(targetScope.AllAliasColumns().Select(static column => column.ColRef)),
+                ColRefSet.From(sourceScope.AllAliasColumns().Select(static column => column.ColRef)),
+                hasNotMatchedByTarget,
+                hasNotMatchedBySource);
             return new RelJoin(
                 targetOp,
                 sourceOp,

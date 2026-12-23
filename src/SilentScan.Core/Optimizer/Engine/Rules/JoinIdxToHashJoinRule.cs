@@ -41,7 +41,11 @@ public sealed class JoinIdxToHashJoinRule : IEngineRule
             new JoinChildInput(right.Node.Cost, right.Node.EstimatedRows, right.Node.AverageRowBytes),
             join.Rows,
             ctx,
-            new HashJoinOptions(HashKeyColumns: join.Predicates.Count, BuildKeysDistinct: true, BuildRecordWidth: RecordWidth(join.BuildColumns, context.Memo.ColRefs)));
+            EngineAccessHelper.UnderRowGoal(
+                new HashJoinOptions(HashKeyColumns: join.Predicates.Count, BuildKeysDistinct: true, BuildRecordWidth: RecordWidth(join.BuildColumns, context.Memo.ColRefs), PredicateUnits: LoopJoinCostModel.ResidualPredicateUnits(join.Predicates.Count)),
+                right.Node.EstimatedRows,
+                join.Rows,
+                context.RequiredProperties.RowGoal));
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
             "Hash Match (Inner Join)",
@@ -53,9 +57,11 @@ public sealed class JoinIdxToHashJoinRule : IEngineRule
             {
                 JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs),
                 IsIndexIntersection = true,
+                JoinPredicateUnits = LoopJoinCostModel.ResidualPredicateUnits(join.Predicates.Count),
             })
         {
             IsParallel = parallel,
+            ActiveRowGoal = cost.Lines is null ? 0.0 : context.RequiredProperties.RowGoal,
         };
         yield return EngineSubstitute.FromPhysical(
             new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, IsBatchMode: false));

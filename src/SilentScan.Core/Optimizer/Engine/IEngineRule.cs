@@ -8,7 +8,12 @@ namespace SilentScan.Core.Optimizer.Engine;
 
 public readonly record struct SearchSettings(CardinalityModelOptions CeOptions, CostModelContext CostContext);
 
-public readonly record struct SearchSwitches(bool AllowJoinCommute, bool AllowBushy, bool AllowMergeJoin, bool ForceHash, bool ForceMerge, bool ForceLoop, bool DisableRowGoal = false, bool ForceOrderGroup = false, bool ForceHashGroup = false, bool NoPerformanceSpool = false);
+public readonly record struct SearchSwitches(bool AllowJoinCommute, bool AllowBushy, bool AllowMergeJoin, bool ForceHash, bool ForceMerge, bool ForceLoop, bool DisableRowGoal = false, bool ForceOrderGroup = false, bool ForceHashGroup = false, bool NoPerformanceSpool = false)
+{
+    public bool DisableLeftJoins { get; init; }
+
+    public bool DisableRightJoins { get; init; }
+}
 
 public sealed class EngineRuleContext
 {
@@ -36,6 +41,8 @@ public sealed class EngineRuleContext
         AllowBushy = allowBushy;
         AllowMergeJoin = allowMergeJoin;
         ForceHash = forceHash;
+        DisableLeftJoins = switches.DisableLeftJoins;
+        DisableRightJoins = switches.DisableRightJoins;
         ForceMerge = forceMerge;
         ForceLoop = forceLoop;
         DisableRowGoal = disableRowGoal;
@@ -62,6 +69,10 @@ public sealed class EngineRuleContext
     public bool AllowBushy { get; }
 
     public bool AllowMergeJoin { get; }
+
+    public bool DisableLeftJoins { get; }
+
+    public bool DisableRightJoins { get; }
 
     public bool ForceHash { get; }
 

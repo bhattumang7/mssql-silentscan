@@ -51,6 +51,17 @@ public sealed class ComparisonConstantConversionTests
         Assert.Equal(expected, Estimate(predicate, CardinalityModelOptions.Legacy(170)), 2);
 
     [Theory]
+    [InlineData("v = 5", false, 10000.0)]
+    [InlineData("v = 5", true, 1000.0)]
+    [InlineData("LEN(v) = 2", false, 10000.0)]
+    [InlineData("UPPER(v) = '5'", false, 1000.0)]
+    [InlineData("LOWER(v) = '5'", false, 1000.0)]
+    [InlineData("RTRIM(v) = '5'", false, 1000.0)]
+    [InlineData("ISNUMERIC(v) = 1", false, 100000.0)]
+    public void EstimatesAHiddenColumnAsMeasured(string predicate, bool trivialPlanDisabled, double expected) =>
+        Assert.Equal(expected, EstimateHidden(predicate, trivialPlanDisabled), 1);
+
+    [Theory]
     [InlineData("dt = 'abc'")]
     [InlineData("n = 'abc'")]
     [InlineData("n = '99999999999'")]
@@ -88,6 +99,39 @@ public sealed class ComparisonConstantConversionTests
         var converted = Assert.IsType<RelSelect>(Assert.IsType<RelProject>(ComparisonConstantConversion.Apply(root, colRefs)).Child);
         var (rows, _) = SingleTableCeCalculator.EstimateSelect(stats, converted.Predicate, colRefs, options);
         return rows;
+    }
+
+    private static double EstimateHidden(string predicate, bool trivialPlanDisabled)
+    {
+        var options = CardinalityModelOptions.New(170);
+        var catalog = HundredValueCatalog();
+        var (filter, get, colRefs) = BindFilter(predicate, catalog);
+        var stats = EngineStatsState.FromTable(get.Table, get.ColumnBindings, colRefs, catalog, options);
+        var root = new RelProject(filter, EquatableList.From(new List<ColRefId>()), EquatableList.From(new List<ProjectAssignment>()));
+        var converted = Assert.IsType<RelSelect>(
+            Assert.IsType<RelProject>(ComparisonConstantConversion.Apply(root, colRefs, trivialPlanDisabled)).Child);
+        var (rows, _) = SingleTableCeCalculator.EstimateSelect(stats, converted.Predicate, colRefs, options);
+        return rows;
+    }
+
+    private static DatabaseCatalog HundredValueCatalog()
+    {
+        var varchar = new SqlType(SqlTypeCategory.VarChar, Length: 10, Collation: new Collation("SQL_Latin1_General_CP1_CI_AS"));
+        CatalogColumn[] columns = [Column("n", new SqlType(SqlTypeCategory.Int)), Column("v", varchar)];
+        var keys = Enumerable.Range(0, 100)
+            .Select(value => value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .OrderBy(value => value, StringComparer.Ordinal);
+        var statistic = new CatalogStatisticsInfo(
+            "s_v",
+            false,
+            false,
+            ["v"],
+            Properties: new CatalogStatisticsProperties(100000, 100000, 100, 100000, 0),
+            HistogramStepsRaw: [.. keys.Select(key => Step(key, 1000.0))],
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["v"], 0.01, 2.0)]);
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 170 };
+        catalog.AddOrReplace(new CatalogTable("dbo", "DD", CatalogTableKind.Table, columns, [], "dbo.DD", 0, Statistics: [statistic], RowCount: 100000));
+        return catalog;
     }
 
     private static (ScalarOp Predicate, ColRefTable ColRefs) Bind(string predicate)

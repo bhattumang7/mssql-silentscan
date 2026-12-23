@@ -1,3 +1,4 @@
+using System.Data.SqlTypes;
 using System.Globalization;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.TypeInference;
@@ -60,6 +61,15 @@ public sealed record TemporalConstant(string Text, long Ticks)
         };
         return new TemporalConstant(TextOf(value), ticks);
     }
+
+    internal object ToClrValue(SqlTypeCategory category) => category switch
+    {
+        SqlTypeCategory.DateTimeOffset => new DateTimeOffset(Ticks, TimeSpan.Zero),
+        SqlTypeCategory.Time => TimeSpan.FromTicks(Ticks % TimeSpan.TicksPerDay),
+        SqlTypeCategory.DateTime when new DateTime(Ticks, DateTimeKind.Unspecified) >= SqlDateTime.MinValue.Value =>
+            new SqlDateTime(new DateTime(Ticks, DateTimeKind.Unspecified)).Value,
+        _ => new DateTime(Ticks, DateTimeKind.Unspecified),
+    };
 
     internal static long? TicksOfText(string text) => TryReadClock(text) is { } clock ? OnBaseDate(clock) : null;
 
@@ -164,11 +174,18 @@ public readonly record struct ConstraintBound(
 
     public static readonly ConstraintBound PositiveInfinity = new(null, null, false, IsNegativeInfinity: false, IsPositiveInfinity: true);
 
+    public SqlType? Ordered { get; init; }
+
     public static ConstraintBound FromValue(object? value, bool isInclusive)
     {
         if (value is null)
         {
             return NegativeInfinity;
+        }
+
+        if (value is OrderedConstant ordered)
+        {
+            return new ConstraintBound(null, ordered.Text, isInclusive, false, false) { Ordered = ordered.Type };
         }
 
         if ((value as TemporalConstant ?? TemporalConstant.FromClrValue(value)) is { } temporal)
@@ -200,6 +217,11 @@ public readonly record struct ConstraintBound(
         if (IsPositiveInfinity || other.IsNegativeInfinity)
         {
             return 1;
+        }
+
+        if ((Ordered ?? other.Ordered) is { } order && StringValue is not null && other.StringValue is not null)
+        {
+            return ConstraintValueOrder.Compare(order, StringValue, other.StringValue);
         }
 
         if ((TemporalTicks.HasValue || other.TemporalTicks.HasValue)

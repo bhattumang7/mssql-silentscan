@@ -389,6 +389,8 @@ public sealed record ScaIntrinsic(
     bool RejectsNullArguments = false,
     SqlType? ExplicitReturnType = null) : ScalarOp
 {
+    public bool MeasuredDensity { get; init; }
+
     public override bool IsNullRejecting(ColRefId colRef) =>
         RejectsNullArguments && Arguments.Any(a => a.IsNullRejecting(colRef));
 }

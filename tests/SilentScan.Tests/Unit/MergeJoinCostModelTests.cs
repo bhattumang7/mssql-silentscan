@@ -166,6 +166,15 @@ public sealed class MergeJoinCostModelTests
     }
 
     [Fact]
+    public void FullOuterWithoutKeys_ChargesTheResidualOverEveryPair()
+    {
+        var local = MergeJoinCostModel.LocalCost(Input(8, true, 1000, 1000, 780600, 1000, 1000) with { KeyColumnCount = 0, HasResidual = true });
+
+        Close((1_000_000 * Row) + (780600 * OutputRate) + 1.0 + Startup + (1000 * Write) + (1000 * Read), local.Last.Cpu);
+        Close(1000 * PerGroupIo, local.Last.Io);
+    }
+
+    [Fact]
     public void FullOuterWithoutKeys_PairsEveryRow()
     {
         var local = MergeJoinCostModel.LocalCost(Input(8, true, 10, 20, 200, 10, 20) with { KeyColumnCount = 0 });

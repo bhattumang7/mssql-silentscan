@@ -137,9 +137,14 @@ public static partial class SqlAlgebrizer
         public Dictionary<FunctionCall, ColRefId> WindowOutputs { get; } = new(ReferenceEqualityComparer.Instance);
         public int Depth { get; set; }
 
+        public TSqlFragment? RootFragment { get; }
+
+        public string? ModuleName { get; init; }
+
         public AlgebrizerContext(DatabaseCatalog catalog, TSqlFragment? rootFragment = null)
         {
             Catalog = catalog;
+            RootFragment = rootFragment;
             if (rootFragment is not null)
             {
                 var colCollector = new ColumnRefCollector(ReferencedColsByQualifier, UnqualifiedReferencedCols);
@@ -203,12 +208,12 @@ public static partial class SqlAlgebrizer
         }
     }
 
-    public static BoundQuery Bind(TSqlStatement statement, DatabaseCatalog catalog)
+    public static BoundQuery Bind(TSqlStatement statement, DatabaseCatalog catalog, string? moduleName = null)
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var ctx = new AlgebrizerContext(catalog, statement);
+        var ctx = new AlgebrizerContext(catalog, statement) { ModuleName = moduleName };
         var hints = new List<OptimizerHint>();
         RelOp root = statement switch
         {
@@ -235,12 +240,12 @@ public static partial class SqlAlgebrizer
         return new BoundQuery(root, ctx.ColRefs, hints) { Target = DmlTarget.From(statement, catalog) };
     }
 
-    public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog)
+    public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog, string? moduleName = null)
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var ctx = new AlgebrizerContext(catalog, statement);
+        var ctx = new AlgebrizerContext(catalog, statement) { ModuleName = moduleName };
         var hints = new List<OptimizerHint>();
         var root = BindSelect(statement, ctx, hints);
         ctx.ColRefs.JoinOrderForced = ForcesJoinOrder(hints);
@@ -999,6 +1004,7 @@ public static partial class SqlAlgebrizer
 
         var hasNoExpand = named.TableHints is { Count: > 0 }
             && named.TableHints.Any(h => h.HintKind == TableHintKind.NoExpand);
+        CheckViewHints(named, resolvedQualifiedName, hasNoExpand, ctx);
 
         if (!hasNoExpand
             && ctx.Catalog.TryGetViewDefinitionText(resolvedQualifiedName, out var viewSql)
@@ -1037,6 +1043,11 @@ public static partial class SqlAlgebrizer
             var isTriggerPseudo = named.SchemaObject.SchemaIdentifier is null
                 && (baseName.Equals("inserted", StringComparison.OrdinalIgnoreCase)
                     || baseName.Equals("deleted", StringComparison.OrdinalIgnoreCase));
+            if (isTriggerPseudo)
+            {
+                CheckTriggerTableHints(named, ctx);
+            }
+
             if (isTemp || isTriggerPseudo)
             {
                 return BindSyntheticTable(
@@ -1052,7 +1063,7 @@ public static partial class SqlAlgebrizer
             return new RelUnmodeled($"Unresolved table '{qualifiedName}'.");
         }
 
-        return BindCatalogTable(table, alias, tvfKind: null, ExtractTableHints(named.TableHints, named.TableSampleClause is not null), ctx, outerScope, out localScope);
+        return BindCatalogTable(table, alias, tvfKind: null, ResolveTableHints(named, table, ctx), ctx, outerScope, out localScope);
     }
 
     private static IEnumerable<string> IndexNames(IndexTableHint hint)
@@ -1422,7 +1433,7 @@ public static partial class SqlAlgebrizer
                 func.CallTarget is MultiPartIdentifierCallTarget { MultiPartIdentifier.Identifiers: [var schema] }
                     ? $"{schema.Value}.{func.FunctionName.Value}"
                     : func.FunctionName.Value,
-                EquatableList.From(func.Parameters.Select(p => BindScalar(p, ctx, scope))),
+                EquatableList.From(func.Parameters.Select((p, index) => index == 0 && DatePartKeyword(func, p) is { } keyword ? keyword : BindScalar(p, ctx, scope))),
                 RejectsNullArguments: false),
             NextValueForExpression nv => new ScaIntrinsic(
                 "NEXT VALUE FOR",
@@ -1449,6 +1460,16 @@ public static partial class SqlAlgebrizer
 
         return result;
     }
+
+    private static ScaConst? DatePartKeyword(FunctionCall function, ScalarExpression argument) =>
+        function.CallTarget is null
+        && argument.FirstTokenIndex == argument.LastTokenIndex
+        && argument.ScriptTokenStream[argument.FirstTokenIndex].Text is { } text
+        && DatePartKeywords.ValueOf(text) is not null
+        && BuiltinRuleTable.Find(function.FunctionName.Value, function.Parameters.Count) is { } entry
+        && DatePartKeywords.TakesKeyword(entry.Id)
+            ? new ScaConst(text, null, false)
+            : null;
 
     private static ScaUnsupported BindBitwiseNot(ScalarOp operand) =>
         new(nameof(UnaryExpression), ColRefSet.Empty) { ComplementOperand = operand };

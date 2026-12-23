@@ -87,11 +87,25 @@ public sealed class ImpliedJoinPredicateOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.Z < 7")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K BETWEEN 100 AND 105")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K > 100 AND a.Z < 7")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE a.D0 = 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE a.D0 > 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE b.D0 BETWEEN 100 AND 200")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.T = b.T WHERE a.T = '2020-04-10'")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.T = b.T WHERE a.T > '2020-04-10'")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IjB b)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjB b WHERE NOT EXISTS (SELECT 1 FROM dbo.IjA a WHERE a.Z = 7)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K WHERE a.K = 101 OPTION (QUERYTRACEON 2324)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjB b WHERE NOT EXISTS (SELECT 1 FROM dbo.IjA a WHERE a.K = b.K) AND b.K = 101 OPTION (HASH JOIN)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K WHERE a.K IS NULL")]
     public async Task ImpliedPredicateOnTheOtherSideMatchesServer(string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
-        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));");
+        var hinted = sql.EndsWith(')') && sql.Contains(" OPTION (", StringComparison.Ordinal)
+            ? $"{sql[..^1]}, RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));"
+            : $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, hinted);
         var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(170));
         Assert.True(
             ours >= (server * (1.0 - ShowplanRelativePrecision)) - 1e-6 && ours <= (server * (1.0 + ShowplanRelativePrecision)) + 1e-6,
@@ -99,14 +113,24 @@ public sealed class ImpliedJoinPredicateOracleTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE a.D0 = 100")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE a.D0 > 100")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE b.D0 BETWEEN 100 AND 200")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.T = b.T WHERE a.T = '2020-04-10'")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.T = b.T WHERE a.T > '2020-04-10'")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjB b WHERE NOT EXISTS (SELECT 1 FROM dbo.IjA a WHERE a.K = b.K) AND b.K = 101")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IjB b)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b)")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjB b WHERE EXISTS (SELECT 1 FROM dbo.IjA a WHERE a.K = b.K) AND b.K = 101")]
+    public async Task LegacyFilteringJoinWithoutAConditionMatchesServer(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));");
+        var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(170));
+        Assert.True(
+            ours >= (server * (1.0 - ShowplanRelativePrecision)) - 1e-6 && ours <= (server * (1.0 + ShowplanRelativePrecision)) + 1e-6,
+            $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a LEFT JOIN dbo.IjB b ON a.K = b.K AND a.K = 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a RIGHT JOIN dbo.IjB b ON a.K = b.K AND b.K = 100")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K WHERE a.K IS NULL")]
     public async Task ImpliedPredicateShapesBeyondTheModelAreDeclined(string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);

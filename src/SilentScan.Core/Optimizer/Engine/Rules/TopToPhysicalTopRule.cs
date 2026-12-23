@@ -42,6 +42,12 @@ public sealed class TopToPhysicalTopRule : IEngineRule
         }
 
         var topCost = OperatorCostModel.CostTop(childPlan.Node.Cost, group.EstimatedRows, top.Offset ?? 0L, ctx);
+        if (childPlan.Node.Cost.Lines is { } childLines
+            && TopCostModel.Cost(childLines, childPlan.Node.Cost, group.EstimatedRows, top.Offset ?? 0L, !childGroup.Properties.OuterRefs.IsEmpty) is { } withLines)
+        {
+            topCost = topCost with { Lines = withLines.Lines };
+        }
+
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.Top,
             "Top",

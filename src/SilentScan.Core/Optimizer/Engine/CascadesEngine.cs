@@ -26,15 +26,17 @@ public static class CascadesEngine
         DatabaseCatalog catalog,
         CardinalityModelOptions ceOptions,
         CostModelContext costContext,
-        EngineRuleRegistry? registry = null)
+        EngineRuleRegistry? registry = null,
+        string? moduleName = null)
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(ceOptions);
         ArgumentNullException.ThrowIfNull(costContext);
 
-        var bound = SqlAlgebrizer.Bind(statement, catalog);
-        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+        var bound = SqlAlgebrizer.Bind(statement, catalog, moduleName);
+        var matched = ComputedColumnMatching.Apply(bound, statement, catalog, moduleName);
+        var normalized = QueryNormalizer.Normalize(matched, bound.ColRefs, catalog, hints: bound.QueryHints);
         return OptimizeRelOp(normalized, bound.ColRefs, ceOptions, costContext, registry, bound.QueryHints, catalog);
     }
 
@@ -77,7 +79,14 @@ public static class CascadesEngine
         ArgumentNullException.ThrowIfNull(ceOptions);
         ArgumentNullException.ThrowIfNull(costContext);
 
-        rootOp = ComparisonConstantConversion.Apply(rootOp, colRefs);
+        if (colRefs.HintError is { } raised)
+        {
+            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, string.Create(CultureInfo.InvariantCulture, $"Msg {raised}")) { ErrorNumber = raised };
+        }
+
+        var trivialPlanDisabled = catalog?.EnabledGlobalTraceFlags?.Contains(8757) == true
+            || StatementHints.QueryTraceOnFlags([.. hints ?? []]).Contains(8757);
+        rootOp = ComparisonConstantConversion.Apply(rootOp, colRefs, trivialPlanDisabled);
         if (FindUnmodeledReason(rootOp) is { } unmodeledReason)
         {
             return new OptimizationResult(null, OptimizationStage.Unmodeled, true, unmodeledReason);
@@ -176,6 +185,14 @@ public static class CascadesEngine
             }
         }
 
+        bool TraceFlagOn(int flag) => traceFlags.Contains(flag) || catalog?.EnabledGlobalTraceFlags?.Contains(flag) == true;
+
+        SearchSwitches WithJoinSides(SearchSwitches switches) => switches with
+        {
+            DisableLeftJoins = TraceFlagOn(8742),
+            DisableRightJoins = TraceFlagOn(8741),
+        };
+
         DeliveredPlan? SerialSearch(EngineStages stage, SearchSwitches switches) => RunOptimizeTasks(
             memo,
             rootGroupId,
@@ -183,7 +200,7 @@ public static class CascadesEngine
             stage,
             new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
             activeRegistry,
-            switches);
+            WithJoinSides(switches));
 
         var starPending = !forceOrder && !forceLoop && !forceMerge;
 
@@ -212,7 +229,7 @@ public static class CascadesEngine
                 stage,
                 new SearchSettings(ceOptions, costContext),
                 activeRegistry,
-                switches);
+                WithJoinSides(switches));
             if (parallelPlan is not { IsParallel: true } || parallelPlan.Node is { Kind: PhysicalOperatorKind.ParallelExchange, Children: [{ IsParallel: false }] })
             {
                 return null;
@@ -251,7 +268,15 @@ public static class CascadesEngine
                 bestPlan?.Node.AsShown().WithBatchToRowCost(costContext.EffectiveDop),
                 completedStage,
                 bestPlan is null,
-                bestPlan is null ? "No valid physical plan found." : null),
+                bestPlan is null ? "No valid physical plan found." : null)
+            {
+                ErrorNumber = bestPlan is null
+                    && !colRefs.SearchDeclined
+                    && (colRefs.HintsForceSearch && SearchIsComplete(rootOp, HintedTables(rootOp))
+                        || (forceHash || forceMerge) && !forceLoop && HasKeylessInnerJoin(rootOp))
+                    ? IndexHintResolution.HintsBlockPlan
+                    : null,
+            },
             bestPlan?.Node);
 
         if (StageSearchControl.IsSearch0Applicable(rootGroup.TableCount, traceFlags))
@@ -468,7 +493,11 @@ public static class CascadesEngine
                         stage,
                         new SearchSettings(ceOptions, costContext),
                         required,
-                        new SearchSwitches(allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
+                        new SearchSwitches(allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)
+                        {
+                            DisableLeftJoins = switches.DisableLeftJoins,
+                            DisableRightJoins = switches.DisableRightJoins,
+                        },
                         (childId, childReq) => OptimizeGroup(
                             childId,
                             passDown ? childReq : childReq with { Halloween = null },
@@ -628,6 +657,88 @@ public static class CascadesEngine
         RelJoin j => FindUnmodeledReason(j.Left) ?? FindUnmodeledReason(j.Right),
         RelUnionAll ua => FindUnmodeledReason(ua.Left) ?? FindUnmodeledReason(ua.Right),
         _ => null,
+    };
+
+    private static bool SearchIsComplete(RelOp op, List<ColRefSet> hinted) => op switch
+    {
+        RelGet => true,
+        RelSelect s => SearchIsComplete(s.Child, hinted),
+        RelProject p => SearchIsComplete(p.Child, hinted),
+        RelSort so => SearchIsComplete(so.Child, hinted),
+        RelTop t => SearchIsComplete(t.Child, hinted),
+        RelGroupBy g => SearchIsComplete(g.Child, hinted),
+        RelSequenceProject sq => SearchIsComplete(sq.Child, hinted),
+        RelSpool sp => SearchIsComplete(sp.Child, hinted),
+        RelUnionAll ua => SearchIsComplete(ua.Left, hinted) && SearchIsComplete(ua.Right, hinted),
+        RelJoin { IsApply: false } j => !HasSeekableResidual(j.ResidualPredicate, hinted) && j.Kind switch
+        {
+            JoinKind.Inner => SearchIsComplete(j.Left, hinted) && SearchIsComplete(j.Right, hinted),
+            JoinKind.LeftOuter or JoinKind.LeftAntiSemi => IsTableAccess(j.Right) && SearchIsComplete(j.Left, hinted),
+            JoinKind.LeftSemi => IsTableAccess(j.Right) && HintedTables(j.Left).Count == 0 && SearchIsComplete(j.Left, hinted),
+            _ => false,
+        },
+        _ => false,
+    };
+
+    private static bool IsTableAccess(RelOp op) => op is RelGet or RelSelect { Child: RelGet };
+
+    private static List<ColRefSet> HintedTables(RelOp op) => op switch
+    {
+        RelGet { TableHints: { } hints } get when hints.ForceSeek || hints.ForcedIndexes is { Count: > 0 } => [ColRefSet.From(get.OutputCols)],
+        RelSelect s => HintedTables(s.Child),
+        RelProject p => HintedTables(p.Child),
+        RelSort so => HintedTables(so.Child),
+        RelTop t => HintedTables(t.Child),
+        RelGroupBy g => HintedTables(g.Child),
+        RelSequenceProject sq => HintedTables(sq.Child),
+        RelSpool sp => HintedTables(sp.Child),
+        RelUnionAll ua => [.. HintedTables(ua.Left), .. HintedTables(ua.Right)],
+        RelJoin j => [.. HintedTables(j.Left), .. HintedTables(j.Right)],
+        _ => [],
+    };
+
+    private static bool HasSeekableResidual(ScalarOp? residual, List<ColRefSet> hinted) =>
+        residual is not null && hinted.Exists(table => IsSeekableAgainst(residual, table));
+
+    private static bool IsSeekableAgainst(ScalarOp op, ColRefSet table) => op switch
+    {
+        ScaLogical { Operator: LogicalBoolOp.And } and => and.Children.Any(child => IsSeekableAgainst(child, table)),
+        ScaLogical { Operator: LogicalBoolOp.Or } or => or.Children.All(child => IsSeekableAgainst(child, table)),
+        ScaComp { Operator: not ComparisonOperator.NotEqual } comparison =>
+            BindsFromOutside(comparison.Left, comparison.Right, table) || BindsFromOutside(comparison.Right, comparison.Left, table),
+        ScaBetween { IsNot: false } between =>
+            BindsFromOutside(between.Column, between.Low, table) || BindsFromOutside(between.Column, between.High, table),
+        ScaInList { IsNot: false } list => list.Values.Any(value => BindsFromOutside(list.Column, value, table)),
+        _ => false,
+    };
+
+    private static bool BindsFromOutside(ScalarOp column, ScalarOp value, ColRefSet table)
+    {
+        while (column is ScaConvert convert)
+        {
+            column = convert.Child;
+        }
+
+        if (column is not ScaColRef reference || !table.Contains(reference.ColRef))
+        {
+            return false;
+        }
+
+        var used = value.UsedColRefs();
+        return !used.IsEmpty && used.Intersect(table).IsEmpty;
+    }
+
+    private static bool HasKeylessInnerJoin(RelOp op) => op switch
+    {
+        RelSelect s => HasKeylessInnerJoin(s.Child),
+        RelProject p => HasKeylessInnerJoin(p.Child),
+        RelSort so => HasKeylessInnerJoin(so.Child),
+        RelTop t => HasKeylessInnerJoin(t.Child),
+        RelGroupBy g => HasKeylessInnerJoin(g.Child),
+        RelJoin { Kind: JoinKind.Inner, IsApply: false, ResidualPredicate: null } j
+            when IsTableAccess(j.Left) && IsTableAccess(j.Right) && j.Predicates.All(static p => p.Operator != ComparisonOperator.Equal) => true,
+        RelJoin j => HasKeylessInnerJoin(j.Left) || HasKeylessInnerJoin(j.Right),
+        _ => false,
     };
 
     private static IEnumerable<JoinHint> LocalJoinHints(RelOp op) => op switch

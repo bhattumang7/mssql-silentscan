@@ -42,7 +42,7 @@ public sealed class OuterRewindHistogramTests
         var fixture = new Fixture();
         var group = fixture.Insert(new RelJoin(fixture.OtherGet, fixture.Get, JoinKind.Inner, EquatableList<JoinColPredicate>.Empty));
 
-        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.Key, out var rewinds));
+        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.Key, 160, out var rewinds));
         Assert.Equal((group.EstimatedRows / 3.0) - 1.0, rewinds!.Value, 8);
     }
 
@@ -71,7 +71,7 @@ public sealed class OuterRewindHistogramTests
     {
         var fixture = new Fixture();
 
-        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, fixture.Insert(fixture.Get), fixture.Key, out var rewinds));
+        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, fixture.Insert(fixture.Get), fixture.Key, 160, out var rewinds));
         Assert.Equal(0.0, rewinds);
     }
 
@@ -83,18 +83,19 @@ public sealed class OuterRewindHistogramTests
         var group = fixture.Insert(new RelSelect(fixture.DuplicateGet, filter));
 
         Assert.True(group.EstimatedRows < 100.0);
-        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.DuplicateKey, out var rewinds));
+        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.DuplicateKey, 160, out var rewinds));
         Assert.Equal(Math.Max(0.0, group.EstimatedRows - 1.0), rewinds!.Value, 6);
     }
 
     [Fact]
-    public void FilterOnTheColumnItselfIsNotModelled()
+    public void FilterOnTheColumnItselfRestrictsTheHistogram()
     {
         var fixture = new Fixture();
         var filter = new ScaComp(ComparisonOperator.Equal, new ScaColRef(fixture.DuplicateKey), new ScaConst(1, new SqlType(SqlTypeCategory.Int), false));
         var group = fixture.Insert(new RelSelect(fixture.DuplicateGet, filter));
 
-        Assert.False(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.DuplicateKey, out _));
+        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.DuplicateKey, 160, out var rewinds));
+        Assert.Equal(group.EstimatedRows - 1.0, rewinds!.Value, 6);
     }
 
     [Fact]
@@ -104,7 +105,7 @@ public sealed class OuterRewindHistogramTests
         var predicates = EquatableList.Of(new JoinColPredicate(fixture.Other, fixture.Key, ComparisonOperator.Equal));
         var group = fixture.Insert(new RelJoin(fixture.OtherGet, fixture.Get, JoinKind.Inner, predicates));
 
-        Assert.False(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.Key, out _));
+        Assert.False(OuterRewindHistogram.TryEstimate(fixture.Memo, group, fixture.Key, 160, out _));
     }
 
     [Fact]
@@ -112,7 +113,7 @@ public sealed class OuterRewindHistogramTests
     {
         var fixture = new Fixture();
 
-        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, fixture.Insert(fixture.OtherGet), fixture.Other, out var rewinds));
+        Assert.True(OuterRewindHistogram.TryEstimate(fixture.Memo, fixture.Insert(fixture.OtherGet), fixture.Other, 160, out var rewinds));
         Assert.Null(rewinds);
     }
 

@@ -3,6 +3,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -30,7 +31,17 @@ internal static class HashJoinOptionsFactory
             BuildDistinct: buildDistinct,
             BuildRecordWidth: RecordWidth(leftGroup, carried, context.Memo.ColRefs),
             ProbeRecordWidth: RecordWidth(rightGroup, carried, context.Memo.ColRefs),
-            FrequentValues: context.CeOptions.Estimator == CardinalityEstimator.Legacy ? ExtractFrequentValues(eqPreds, leftGroup, rightGroup) : null);
+            FrequentValues: context.CeOptions.Estimator == CardinalityEstimator.Legacy ? ExtractFrequentValues(eqPreds, leftGroup, rightGroup) : null,
+            SingleBitKey: leftKeys.Count == 1 && context.Memo.ColRefs.Get(leftKeys[0]).Type?.Category == SqlTypeCategory.Bit,
+            PredicateUnits: PredicateUnits(join));
+    }
+
+    internal static double PredicateUnits(RelJoin join)
+    {
+        var comparisons = LoopJoinCostModel.ResidualPredicateUnits(join.Predicates.Count);
+        return join.ResidualPredicate is { } residual
+            ? ScanPredicateCost.TryUnits(join.Predicates.Count, residual) ?? comparisons
+            : comparisons;
     }
 
     internal static List<FrequentValuePair>? ExtractFrequentValues(
@@ -127,6 +138,11 @@ internal static class HashJoinOptionsFactory
             }
 
             columns.Add(column);
+        }
+
+        if (colRefs.MergeProbes is { } probes && probes.ProbeColumns(group.Properties.OutputCols) > 0)
+        {
+            columns.Add(new RecordColumn(sizeof(int), false, false));
         }
 
         return HashRecordWidth.Compute(columns);

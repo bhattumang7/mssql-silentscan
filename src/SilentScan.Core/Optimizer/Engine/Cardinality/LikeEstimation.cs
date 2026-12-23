@@ -13,7 +13,10 @@ internal static class LikeEstimation
 
     public readonly record struct Predicate(string Pattern, bool IsNot, ScalarOp? Escape);
 
-    public readonly record struct Column(SqlType? Type, double NullFraction, double TableRows, double? UniqueKeyRows);
+    public readonly record struct Column(SqlType? Type, double NullFraction, double TableRows, double? UniqueKeyRows)
+    {
+        public bool HasSummary { get; init; } = true;
+    }
 
     public static double Negate(double selectivity, bool isNot, double nullFraction) =>
         isNot ? CardinalityConstants.ClampSelectivity(1.0 - selectivity - nullFraction) : selectivity;
@@ -26,6 +29,7 @@ internal static class LikeEstimation
         Func<string, double> equality)
     {
         var (columnType, nullFraction, _, uniqueKeyRows) = column;
+        var hasSummary = column.HasSummary;
         var pattern = predicate.Pattern;
         var escape = EscapeCharacter(predicate.Escape);
         var legacy = options.Estimator != CardinalityEstimator.New;
@@ -36,7 +40,7 @@ internal static class LikeEstimation
                 return Negate(rows > 1.0 ? 1.0 / rows : 1.0, predicate.IsNot, nullFraction);
             }
 
-            return legacy && statistics is not null && SummaryNotUsedReason(predicate, statistics, columnType, escape, out var exact) is null
+            return legacy && hasSummary && statistics is not null && SummaryNotUsedReason(predicate, statistics, columnType, escape, out var exact) is null
                 ? exact
                 : Negate(equality(Unescape(pattern, escape)), predicate.IsNot, nullFraction);
         }
@@ -51,7 +55,10 @@ internal static class LikeEstimation
             return Negate(GuessWithoutStatistics(pattern), predicate.IsNot, nullFraction);
         }
 
-        var summaryState = SummaryNotUsedReason(predicate, statistics, columnType, escape, out var probability);
+        var probability = 0.0;
+        var summaryState = hasSummary
+            ? SummaryNotUsedReason(predicate, statistics, columnType, escape, out probability)
+            : "the histogram has no string summary";
         if (summaryState is null)
         {
             return probability;

@@ -17,6 +17,8 @@ public sealed record FilteredStatsDelivery(
         new(new Dictionary<ColRefId, FilteredColumnSource>(), new HashSet<ColRefId>(), 1.0, false);
 }
 
+internal sealed record ContextStatistic(CatalogStatisticsInfo Statistic, double FilterSelectivity);
+
 public static class FilteredStatsSelector
 {
     private sealed record Candidate(
@@ -126,16 +128,66 @@ public static class FilteredStatsSelector
         return candidates;
     }
 
-    private static Candidate Describe(ColRefId column, CatalogStatisticsInfo statistic, ConstraintProperty filter, EngineStatsState stats)
+    internal static double FilteredSelectivity(CatalogStatisticsInfo statistic, double baseRows)
     {
         var rows = statistic.Properties?.Rows ?? 0;
         var unfiltered = (double)(statistic.Properties?.UnfilteredRows ?? 0);
         if (unfiltered <= 0.0)
         {
-            unfiltered = stats.BaseRowCount;
+            unfiltered = baseRows;
         }
 
-        var filterSelectivity = rows == 0 || unfiltered <= 0.0 ? 1.0 : rows / unfiltered;
+        return rows == 0 || unfiltered <= 0.0 ? 1.0 : rows / unfiltered;
+    }
+
+    internal static Dictionary<ColRefId, ContextStatistic> BestInContext(EngineStatsState stats, ConstraintProperty context, ColRefTable colRefs)
+    {
+        var bindings = stats.ColumnStats
+            .Where(static entry => entry.Value.ColumnName is not null)
+            .Select(static entry => new ColumnBinding(entry.Value.ColumnName!, entry.Key))
+            .ToList();
+        var chosen = new Dictionary<ColRefId, ContextStatistic>();
+        foreach (var binding in bindings)
+        {
+            Candidate? best = null;
+            foreach (var filtered in stats.FilteredStats)
+            {
+                if (filtered.KeyColumns.Count == 0
+                    || !string.Equals(filtered.KeyColumns[0], binding.ColumnName, StringComparison.OrdinalIgnoreCase)
+                    || string.IsNullOrWhiteSpace(filtered.FilterDefinition))
+                {
+                    continue;
+                }
+
+                var filter = ConstraintProperty.ExtractFromFilterDefinition(filtered.FilterDefinition, bindings, colRefs, out var hasResidual);
+                if (hasResidual
+                    || filter.Domains.Count == 0
+                    || !filter.Domains.Keys.All(context.Domains.ContainsKey)
+                    || !context.Implies(filter))
+                {
+                    continue;
+                }
+
+                var candidate = Describe(binding.ColRef, filtered, filter, stats);
+                if (best is null || candidate.ShouldReplace(best))
+                {
+                    best = candidate;
+                }
+            }
+
+            if (best is { HasHistogram: true })
+            {
+                chosen[binding.ColRef] = new ContextStatistic(best.Statistic, best.FilterSelectivity);
+            }
+        }
+
+        return chosen;
+    }
+
+    private static Candidate Describe(ColRefId column, CatalogStatisticsInfo statistic, ConstraintProperty filter, EngineStatsState stats)
+    {
+        var rows = statistic.Properties?.Rows ?? 0;
+        var filterSelectivity = FilteredSelectivity(statistic, stats.BaseRowCount);
         var sampleFraction = rows == 0 ? 0.0 : Math.Min(1.0, (statistic.Properties?.RowsSampled ?? 0) / (double)rows);
         return new Candidate(column, statistic, filter, filterSelectivity, sampleFraction);
     }

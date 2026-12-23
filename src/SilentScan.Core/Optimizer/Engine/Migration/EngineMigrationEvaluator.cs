@@ -38,7 +38,8 @@ public sealed class EngineMigrationEvaluator
         var col = statement.StartColumn;
         var scaledCatalog = ScaleCatalogRows(catalog, scaleFactor);
         var bound = SqlAlgebrizer.Bind(statement, scaledCatalog);
-        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, scaledCatalog);
+        var matched = ComputedColumnMatching.Apply(bound, statement, scaledCatalog, null);
+        var normalized = QueryNormalizer.Normalize(matched, bound.ColRefs, scaledCatalog, hints: bound.QueryHints);
 
         if (normalized is RelUnmodeled unmodeled)
         {

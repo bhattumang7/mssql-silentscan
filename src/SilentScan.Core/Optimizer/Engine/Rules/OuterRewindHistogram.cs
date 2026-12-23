@@ -8,7 +8,7 @@ namespace SilentScan.Core.Optimizer.Engine.Rules;
 
 public static class OuterRewindHistogram
 {
-    public static bool TryEstimate(EngineMemo memo, EngineGroup outer, ColRefId column, out double? rewinds)
+    public static bool TryEstimate(EngineMemo memo, EngineGroup outer, ColRefId column, int compatibilityLevel, out double? rewinds)
     {
         ArgumentNullException.ThrowIfNull(memo);
         ArgumentNullException.ThrowIfNull(outer);
@@ -21,7 +21,7 @@ public static class OuterRewindHistogram
 
         if (DistinctSamplingProbability(memo, outer, column) is not { } probability)
         {
-            return false;
+            return TryFromRestricted(info, outer, column, compatibilityLevel, out rewinds);
         }
 
         if (probability >= 1.0)
@@ -47,6 +47,30 @@ public static class OuterRewindHistogram
 
         rewinds = FromHistogram(histogram, outer.EstimatedRows);
         return true;
+    }
+
+    private static bool TryFromRestricted(ColRefStatInfo info, EngineGroup outer, ColRefId column, int compatibilityLevel, out double? rewinds)
+    {
+        rewinds = null;
+        if (!outer.Stats.IsFilteredLeaf)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (JoinCeCalculator.JoinInputHistogram(info, outer.Stats, column, munge: true, compatibilityLevel) is not { } restricted)
+            {
+                return false;
+            }
+
+            rewinds = FromHistogram(restricted, outer.EstimatedRows);
+            return true;
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return false;
+        }
     }
 
     public static EngineStatsState SourceStats(EngineMemo memo, EngineGroup group, ColRefId column)

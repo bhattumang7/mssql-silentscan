@@ -2,6 +2,7 @@ using System.Globalization;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
 using SilentScan.Tests.Integration;
 
@@ -236,6 +237,108 @@ public sealed class LegacyHistogramWalkTests
         Assert.Equal(28.0, supplied.TotalRows, 9);
         Assert.Equal(2.0, supplied.NullRows, 9);
         Assert.Same(matched, LegacyHistogramWalk.MergeByRows(matched, 1000, anti, 1));
+    }
+
+    [Theory]
+    [InlineData(ComparisonOperator.LessThan, 78.0, 10.0, 4.0)]
+    [InlineData(ComparisonOperator.LessThanOrEqual, 92.0, 10.0, 5.0)]
+    [InlineData(ComparisonOperator.GreaterThan, 8.0, 2.0, 10.0)]
+    [InlineData(ComparisonOperator.GreaterThanOrEqual, 22.0, 5.0, 10.0)]
+    [InlineData(ComparisonOperator.NotEqual, 86.0, 10.0, 10.0)]
+    public void ColumnComparisonWalkCountsSingleValueSteps(ComparisonOperator comparison, double inner, double leftSemi, double rightSemi)
+    {
+        var left = Load("1:0:5:1 2:0:3:1 3:0:2:1", 10);
+        var right = Load("2:0:4:1 3:0:1:1 4:0:5:1", 10);
+
+        Assert.Equal(inner, LegacyHistogramWalk.ComparisonRows(left, 1.0, right, 1.0, comparison), 9);
+        Assert.Equal(leftSemi, LegacyHistogramWalk.ComparisonSemiRows(left, 1.0, right, 1.0, comparison), 9);
+        Assert.Equal(rightSemi, LegacyHistogramWalk.ComparisonSemiRows(right, 1.0, left, 1.0, comparison), 9);
+    }
+
+    [Theory]
+    [InlineData(ComparisonOperator.LessThan, 34.0, 5.0)]
+    [InlineData(ComparisonOperator.LessThanOrEqual, 39.0, 7.0)]
+    [InlineData(ComparisonOperator.GreaterThan, 38.0, 6.0)]
+    [InlineData(ComparisonOperator.GreaterThanOrEqual, 43.0, 7.0)]
+    [InlineData(ComparisonOperator.NotEqual, 68.0, 7.0)]
+    public void ColumnComparisonWalkCountsHalfOfARangeInTheSameStep(ComparisonOperator comparison, double inner, double semi)
+    {
+        var kept = Load("10:0:1:1 20:4:2:1", 7);
+        var partner = Load("10:0:1:1 20:8:2:1", 11);
+
+        Assert.Equal(inner, LegacyHistogramWalk.ComparisonRows(kept, 1.0, partner, 1.0, comparison), 9);
+        Assert.Equal(semi, LegacyHistogramWalk.ComparisonSemiRows(kept, 1.0, partner, 1.0, comparison), 9);
+    }
+
+    [Theory]
+    [InlineData("SELECT l.Id FROM dbo.L l JOIN dbo.R r ON l.V < r.V", 78.0)]
+    [InlineData("SELECT l.Id FROM dbo.L l JOIN dbo.R r ON l.V > r.V", 8.0)]
+    [InlineData("SELECT l.Id FROM dbo.L l LEFT JOIN dbo.R r ON l.V > r.V", 16.0)]
+    [InlineData("SELECT l.Id FROM dbo.L l RIGHT JOIN dbo.R r ON l.V > r.V", 14.0)]
+    [InlineData("SELECT l.Id FROM dbo.L l WHERE EXISTS (SELECT 1 FROM dbo.R r WHERE l.V > r.V)", 2.0)]
+    [InlineData("SELECT l.Id FROM dbo.L l WHERE NOT EXISTS (SELECT 1 FROM dbo.R r WHERE l.V > r.V)", 8.0)]
+    [InlineData("SELECT l.Id FROM dbo.L l JOIN dbo.R r ON l.V <> r.V", 90.0)]
+    public void LegacyColumnComparisonJoinUsesTheHistogramWalk(string sql, double expected)
+    {
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 170 };
+        catalog.AddOrReplace(Valued("L", "1:0:5:1 2:0:3:1 3:0:2:1"));
+        catalog.AddOrReplace(Valued("R", "2:0:4:1 3:0:1:1 4:0:5:1"));
+
+        var rows = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(170));
+
+        Assert.Equal(expected, rows, 6);
+    }
+
+    [Theory]
+    [InlineData(ComparisonOperator.GreaterThan, 16.0)]
+    [InlineData(ComparisonOperator.LessThan, 84.0)]
+    public void LegacyFullJoinOnAComparisonUsesTheHistogramWalk(ComparisonOperator comparison, double expected)
+    {
+        var options = CardinalityModelOptions.Legacy(170);
+        var left = Valued("L", "1:0:5:1 2:0:3:1 3:0:2:1");
+        var right = Valued("R", "2:0:4:1 3:0:1:1 4:0:5:1");
+        var colRefs = new ColRefTable();
+        var leftColumn = colRefs.AllocateBaseColumn(left, left.Columns[1], "l");
+        var rightColumn = colRefs.AllocateBaseColumn(right, right.Columns[1], "r");
+        var leftBindings = EquatableList.Of(new ColumnBinding("V", leftColumn));
+        var rightBindings = EquatableList.Of(new ColumnBinding("V", rightColumn));
+        var join = new RelJoin(
+            new RelGet(left, "l", EquatableList.Of(leftColumn), leftBindings),
+            new RelGet(right, "r", EquatableList.Of(rightColumn), rightBindings),
+            JoinKind.FullOuter,
+            EquatableList.Of(new JoinColPredicate(leftColumn, rightColumn, comparison)));
+
+        var (rows, _) = JoinCeCalculator.EstimateJoin(
+            EngineStatsState.FromTable(left, leftBindings, colRefs, null, options),
+            EngineStatsState.FromTable(right, rightBindings, colRefs, null, options),
+            join,
+            colRefs,
+            options);
+
+        Assert.Equal(expected, rows, 6);
+    }
+
+    private static CatalogTable Valued(string name, string steps)
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        return new CatalogTable(
+            SchemaName: "dbo",
+            Name: name,
+            Kind: CatalogTableKind.Table,
+            Columns:
+            [
+                new CatalogColumn("Id", intType, false, false, false, false),
+                new CatalogColumn("V", intType, false, false, false, false),
+            ],
+            Indexes: [],
+            SourcePath: "dbo." + name,
+            SourceLine: 0,
+            Statistics:
+            [
+                Statistic(steps) with { Name = "ST_V", KeyColumnsRaw = ["V"], Properties = new CatalogStatisticsProperties(10, 10, 3, 10, 0) },
+            ],
+            RowCount: 10,
+            DataPageCount: 1);
     }
 
     private static LegacyHistogramWalk Load(CatalogStatisticsInfo statistic, double rows)

@@ -7,7 +7,7 @@ using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
-internal static class CaseExpressionSelectivity
+internal static partial class CaseExpressionSelectivity
 {
     private const double CardEpsilon = 1e-12;
 
@@ -15,7 +15,11 @@ internal static class CaseExpressionSelectivity
 
     private sealed record Conditional(IReadOnlyList<(ScalarOp When, ScalarOp Then)> Branches, ScalarOp Else);
 
-    private sealed record Predicate(Func<ScalarOp, ScalarOp> OnColumn, Func<object?, bool> OnConstant, bool IsNullTest);
+    private sealed record Predicate(
+        Func<ScalarOp, ScalarOp> OnColumn,
+        Func<object?, bool> OnConstant,
+        bool IsNullTest,
+        IReadOnlyList<(ComparisonOperator Operator, object? Value)>? Terms = null);
 
     private sealed record Context(EngineStatsState Stats, ColRefTable ColRefs, CardinalityModelOptions Options, Predicate Predicate);
 
@@ -30,6 +34,16 @@ internal static class CaseExpressionSelectivity
         if (predicate is ScaBetween between && IsConditional(between.Column) && !(options.Estimator == CardinalityEstimator.Legacy && IsIsNull(between.Column)))
         {
             return TryBetween(stats, between, colRefs, options, out selectivity);
+        }
+
+        if (options.Estimator == CardinalityEstimator.New && TryConcatenated(stats, predicate, colRefs, options, out selectivity))
+        {
+            return true;
+        }
+
+        if (options.Estimator == CardinalityEstimator.Legacy && TryLegacyHistogram(stats, predicate, colRefs, options, out selectivity))
+        {
+            return true;
         }
 
         if (Describe(predicate, colRefs) is not { } described)
@@ -163,7 +177,8 @@ internal static class CaseExpressionSelectivity
         return new Predicate(
             column => new ScaComp(operation, column, constant, false),
             value => value is not null && Holds(Compare(value, constant.Value!, type), operation),
-            false);
+            false,
+            [(operation, constant.Value!)]);
     }
 
     private static bool Holds(int compared, ComparisonOperator operation) => operation switch
@@ -189,6 +204,21 @@ internal static class CaseExpressionSelectivity
         if (ToNumber(left) is { } leftNumber && ToNumber(right) is { } rightNumber)
         {
             return leftNumber.CompareTo(rightNumber);
+        }
+
+        if (left is string plainLeft && right is string plainRight && type?.Collation is null)
+        {
+            if (string.Equals(plainLeft, plainRight, StringComparison.Ordinal))
+            {
+                return 0;
+            }
+
+            if (plainLeft.All(char.IsAsciiLetterOrDigit)
+                && plainRight.All(char.IsAsciiLetterOrDigit)
+                && !string.Equals(plainLeft, plainRight, StringComparison.OrdinalIgnoreCase))
+            {
+                return Math.Sign(string.Compare(plainLeft, plainRight, StringComparison.OrdinalIgnoreCase));
+            }
         }
 
         if (left is string leftText && right is string rightText && type is { IsStringFamily: true })
@@ -273,6 +303,7 @@ internal static class CaseExpressionSelectivity
         {
             ScaConst => true,
             ScaColRef column => HasHistogram(context, column.ColRef),
+            ScaArithmetic when context.Predicate.Terms is not null => true,
             ScaArithmetic => throw new UnmodeledEstimateException("An arithmetic CASE branch is not modelled."),
             _ => IsConditional(result) && HasBranchHistograms(context, result),
         });
@@ -313,8 +344,22 @@ internal static class CaseExpressionSelectivity
         {
             ScaConst constant => context.Predicate.OnConstant(constant.IsNull ? null : constant.Value) ? fraction : 0.0,
             ScaColRef column => ColumnMatched(context, column, path, fraction),
+            ScaArithmetic computed => ComputedMatched(context, computed, path, fraction),
             _ => throw new UnmodeledEstimateException("A CASE branch is not modelled."),
         };
+    }
+
+    private static double ComputedMatched(Context context, ScaArithmetic computed, List<ScalarOp> path, double fraction)
+    {
+        var columns = computed.UsedColRefs().ToList();
+        if (context.Predicate.Terms is not { } terms
+            || path.Exists(condition => condition is not ScaIsNull && condition.UsedColRefs().ToList().Exists(columns.Contains))
+            || !EngineFunctionalHistogram.TrySelectivity(context.Stats, computed, terms, context.ColRefs, context.Options, out var selectivity))
+        {
+            throw new UnmodeledEstimateException("An arithmetic CASE branch is not modelled.");
+        }
+
+        return fraction * selectivity;
     }
 
     private static double ColumnMatched(Context context, ScaColRef column, List<ScalarOp> path, double fraction)
@@ -423,7 +468,7 @@ internal static class CaseExpressionSelectivity
         var matched = 0.0;
         foreach (var (fraction, _, result) in Arms(context, AsConditional(context, expression)))
         {
-            if (fraction <= CardEpsilon)
+            if (fraction <= CardEpsilon || IsConditional(result))
             {
                 continue;
             }
@@ -432,6 +477,7 @@ internal static class CaseExpressionSelectivity
             {
                 ScaColRef column when HasHistogram(context, column.ColRef) => fraction * Selectivity(context, [context.Predicate.OnColumn(column)]),
                 ScaConst { IsNull: false } constant => context.Predicate.OnConstant(constant.Value) ? fraction : 0.0,
+                ScaConst => 0.0,
                 _ => throw new UnmodeledEstimateException("A CASE branch without a histogram is not modelled for the legacy cardinality estimator."),
             };
         }
@@ -479,6 +525,28 @@ internal static class CaseExpressionSelectivity
             otherwise = nested.Else;
         }
 
+        if (context.Options.Estimator == CardinalityEstimator.Legacy)
+        {
+            for (var i = 0; i < branches.Count; i++)
+            {
+                if (!IsConditional(branches[i].Then))
+                {
+                    continue;
+                }
+
+                var nested = AsConditional(context, branches[i].Then);
+                branches.RemoveRange(i + 1, branches.Count - i - 1);
+                branches.AddRange(nested.Branches);
+                otherwise = nested.Else;
+                while (IsConditional(otherwise))
+                {
+                    var deeper = AsConditional(context, otherwise);
+                    branches.AddRange(deeper.Branches);
+                    otherwise = deeper.Else;
+                }
+            }
+        }
+
         var arms = new List<(double Fraction, ScalarOp? When, ScalarOp Result)>(branches.Count + 1);
         var remaining = 1.0;
         var taken = 0.0;
@@ -491,10 +559,7 @@ internal static class CaseExpressionSelectivity
             var selectivity = Selectivity(context, [when]);
             if (i > 0)
             {
-                if (!covered)
-                {
-                    taken += previous * remaining;
-                }
+                taken = covered ? previous * remaining : taken + (previous * remaining);
 
                 covered = false;
                 switch (Relate(context, branches[i - 1].When, when))

@@ -32,13 +32,15 @@ public sealed class EngineRuleRegistry
 
     public IReadOnlyList<(EngineGroupExpr Expr, IEngineRule Rule)> GetImplementationMoves(IReadOnlyList<EngineGroupExpr> expressions, EngineStages stage, EngineRuleContext context)
     {
-        return expressions
+        var moves = expressions
             .Reverse()
             .SelectMany(expr => _rules
                 .Where(rule => rule.Kind == EngineRuleKind.Implementation && (rule.Stages & stage) != 0 && rule.Matches(expr, context))
-                .Select(rule => (Expr: expr, Rule: rule)))
-            .OrderByDescending(move => move.Rule.Promise(move.Expr, context))
+                .Select(rule => (Expr: expr, Rule: rule, Promise: rule.Promise(expr, context))))
+            .Where(move => move.Promise > 0)
             .ToList();
+        JoinImplementationPromise.SortByPromise(moves, move => move.Promise);
+        return moves.ConvertAll(move => (move.Expr, move.Rule));
     }
 
     public static EngineRuleRegistry CreateDefault()
@@ -72,10 +74,10 @@ public sealed class EngineRuleRegistry
         registry.Register(new SelectToIndexUnionRule());
         registry.Register(new ProjectToComputeScalarRule());
         registry.Register(new JoinToNestedLoopsRule());
+        registry.Register(new JoinToMergeJoinRule());
         registry.Register(new JoinToHashJoinRule());
         registry.Register(new ParallelJoinExchangeRule());
         registry.Register(new AdaptiveJoinRule());
-        registry.Register(new JoinToMergeJoinRule());
         registry.Register(new GroupByToAggregateRule());
         registry.Register(new LocalGlobalAggregateRule());
         registry.Register(new SequenceProjectToWindowRule());
@@ -91,6 +93,7 @@ public sealed class EngineRuleRegistry
         registry.Register(new JoinIdxToHashJoinRule());
         registry.Register(new JoinIdxToMergeJoinRule());
         registry.Register(new ProbeFilterScanRule());
+        registry.Register(new SemiJoinToInnerOverDistinctRule());
 
         return registry;
     }

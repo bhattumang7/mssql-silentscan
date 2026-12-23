@@ -580,7 +580,7 @@ public sealed class CascadesOptimizerUnitTests
         var costCtx = CostModelContext.Serial();
 
         var reversedTree = BuildNormalized(
-            ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.RegionCode = r.RegionCode WHERE r.RegionCode = 1;"),
+            ParseSelect("SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.RegionCode = r.RegionCode WHERE r.RegionCode > 1;"),
             catalog,
             out var revCols);
         var join = Assert.IsType<RelJoin>(reversedTree is RelProject rp1 ? rp1.Child : reversedTree);
@@ -589,17 +589,23 @@ public sealed class CascadesOptimizerUnitTests
         Assert.Equal("RegionCode", revCols.Get(pred.RightCol).BaseColumnName);
 
         var reversedDiffColsSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r INNER JOIN dbo.Orders o ON o.CategoryCode = r.RegionCode WHERE r.RegionCode = 1;";
-        var reversedDiffTree = BuildNormalized(ParseSelect(reversedDiffColsSql), catalog, out var revDiffCols);
+        var reversedDiffTree = BuildNormalized(ParseSelect(reversedDiffColsSql.Replace("r.RegionCode = 1;", "r.RegionCode > 1;", StringComparison.Ordinal)), catalog, out var revDiffCols);
         var diffJoin = Assert.IsType<RelJoin>(reversedDiffTree is RelProject rp2 ? rp2.Child : reversedDiffTree);
         var diffPred = Assert.Single(diffJoin.Predicates);
         Assert.Equal("RegionCode", revDiffCols.Get(diffPred.LeftCol).BaseColumnName);
         Assert.Equal("CategoryCode", revDiffCols.Get(diffPred.RightCol).BaseColumnName);
 
+        var constantTree = BuildNormalized(ParseSelect(reversedDiffColsSql), catalog, out _);
+        var constantJoin = Assert.IsType<RelJoin>(constantTree is RelProject rp4 ? rp4.Child : constantTree);
+        Assert.Empty(constantJoin.Predicates);
+        Assert.IsType<RelSelect>(constantJoin.Left);
+        Assert.IsType<RelSelect>(constantJoin.Right);
+
         var reversedPlan = CascadesEngine.Optimize(ParseSelect(reversedDiffColsSql), catalog, ceOpts, costCtx);
         Assert.NotNull(reversedPlan.Plan);
         Assert.Contains("IX_Orders_Cat", reversedPlan.Plan!.Signature(), StringComparison.Ordinal);
 
-        var commaSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r, dbo.Orders o WHERE o.CategoryCode = r.RegionCode AND r.RegionCode = 1;";
+        var commaSql = "SELECT o.OrderId, r.RegionCode FROM dbo.Regions r, dbo.Orders o WHERE o.CategoryCode = r.RegionCode AND r.RegionCode > 1;";
         var commaTree = BuildNormalized(ParseSelect(commaSql), catalog, out var commaCols);
         var commaJoin = Assert.IsType<RelJoin>(commaTree is RelProject rp3 ? rp3.Child : commaTree);
         var commaPred = Assert.Single(commaJoin.Predicates);

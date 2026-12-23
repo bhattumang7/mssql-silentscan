@@ -66,6 +66,53 @@ public sealed class LegacyFilteredStatisticsTests
     public void Compatibility_120_uses_the_filtered_statistic() =>
         Assert.Equal(200.0, Rows(TableL(), CardinalityModelOptions.New(120), Equal("Cat", 0), Equal("K", 3)), Tolerance);
 
+    [Theory]
+    [InlineData(true, JoinKind.Inner, false, 20000.0)]
+    [InlineData(true, JoinKind.LeftOuter, false, 20000.0)]
+    [InlineData(true, JoinKind.LeftSemi, true, 100.0)]
+    [InlineData(false, JoinKind.Inner, false, 20000.0)]
+    public void A_join_above_a_filter_reads_the_filtered_histogram(bool legacy, JoinKind kind, bool filteredSideIsInner, double expected)
+    {
+        var options = legacy ? Legacy : CardinalityModelOptions.New(160);
+        var filtered = Table(
+            ["Cat", "K"],
+            10000,
+            Statistic("Cat", null, 10000, Uniform(5, 2000)),
+            Statistic("K", null, 10000, Uniform(100, 100)),
+            Statistic("K", "([Cat]=(0))", 10000, Uniform(10, 200)));
+        var other = Table(
+            ["K"],
+            190,
+            Statistic("K", null, 190, [.. Enumerable.Range(0, 100).Select(value => ((int?)value, value < 10 ? 10.0 : 1.0))])) with
+        {
+            Name = "B",
+        };
+        var colRefs = new ColRefTable();
+        var cat = colRefs.AllocateBaseColumn(filtered, filtered.Columns[0], "a");
+        var key = colRefs.AllocateBaseColumn(filtered, filtered.Columns[1], "a");
+        var otherKey = colRefs.AllocateBaseColumn(other, other.Columns[0], "b");
+        colRefs.LoadStatistics([key, otherKey]);
+        var bindings = EquatableList.Of(new ColumnBinding("Cat", cat), new ColumnBinding("K", key));
+        var otherBindings = EquatableList.Of(new ColumnBinding("K", otherKey));
+        var left = SingleTableCeCalculator.EstimateSelect(
+            EngineStatsState.FromTable(filtered, bindings, colRefs, null, options),
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(cat), new ScaConst(0, IntType, false), false),
+            colRefs,
+            options).OutputStats;
+        var right = EngineStatsState.FromTable(other, otherBindings, colRefs, null, options);
+        RelOp leftGet = new RelGet(filtered, "a", EquatableList.Of(cat, key), bindings);
+        RelOp rightGet = new RelGet(other, "b", EquatableList.Of(otherKey), otherBindings);
+        var join = filteredSideIsInner
+            ? new RelJoin(rightGet, leftGet, kind, EquatableList.Of(new JoinColPredicate(otherKey, key, ComparisonOperator.Equal)))
+            : new RelJoin(leftGet, rightGet, kind, EquatableList.Of(new JoinColPredicate(key, otherKey, ComparisonOperator.Equal)));
+
+        var (rows, _) = filteredSideIsInner
+            ? JoinCeCalculator.EstimateJoin(right, left, join, colRefs, options)
+            : JoinCeCalculator.EstimateJoin(left, right, join, colRefs, options);
+
+        Assert.Equal(expected, rows, Tolerance);
+    }
+
     private static Func<IReadOnlyDictionary<string, ColRefId>, ScalarOp> Equal(string column, int value) =>
         columns => new ScaComp(ComparisonOperator.Equal, new ScaColRef(columns[column]), new ScaConst(value, IntType, false), false);
 

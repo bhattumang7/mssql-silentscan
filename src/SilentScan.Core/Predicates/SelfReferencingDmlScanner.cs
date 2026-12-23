@@ -173,7 +173,7 @@ public static class SelfReferencingDmlScanner
             }
 
             var bound = SqlAlgebrizer.Bind(sql, catalog);
-            var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+            var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, hints: bound.QueryHints);
             return CascadesEngine.OptimizeRelOp(
                 normalized,
                 bound.ColRefs,

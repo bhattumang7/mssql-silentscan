@@ -107,6 +107,27 @@ internal sealed partial class WalkHistogram
             ? new WalkHistogram(MinKey, MinDensity, MinDistinct, MinDistinctUpper, Steps, 0.0, 0.0, 0.0, Kind, Discrete)
             : this;
 
+    public WalkHistogram ExtendedForOuterJoin(double nonNullRows, double nullRows)
+    {
+        if (nonNullRows <= 0.0)
+        {
+            return new WalkHistogram(MinKey, 0.0, 0.0, 0.0, [], nullRows, 1.0, 0.0, Kind, Discrete);
+        }
+
+        if (nullRows <= 0.0)
+        {
+            return this;
+        }
+
+        var scaled = EngineHistogramJoinWalk.Clamp(EngineHistogramJoinWalk.Clamp(nullRows / nonNullRows) * TotalRows);
+        var total = EngineHistogramJoinWalk.Clamp(scaled + EngineHistogramJoinWalk.Clamp(NullDensity * NullDistinct));
+        var fraction = Math.Min(nullRows, 1.0);
+        var distinct = EngineHistogramJoinWalk.Clamp(1.0 - EngineHistogramJoinWalk.Clamp((1.0 - fraction) * (1.0 - NullDistinct)));
+        return distinct <= 0.0
+            ? this
+            : new WalkHistogram(MinKey, MinDensity, MinDistinct, MinDistinctUpper, Steps, EngineHistogramJoinWalk.Clamp(total / distinct), distinct, 0.0, Kind, Discrete);
+    }
+
     public WalkHistogram? Munged(double probability)
     {
         if (probability >= 1.0)
@@ -410,9 +431,14 @@ internal sealed class EngineHistogramJoinWalk
     private readonly double[] _walked = new double[2];
     private double _outRows;
     private bool _firstEmitted;
+    private readonly bool _preserveOwn;
+    private readonly bool _preserveOther;
+    private double _nullRows;
 
-    private EngineHistogramJoinWalk(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment, HistogramWalkerKind walker)
+    private EngineHistogramJoinWalk(WalkHistogram left, WalkHistogram right, int cmp, HistogramJoinKind kind, bool simpleContainment, HistogramWalkerKind walker, bool preserveOwn = false, bool preserveOther = false)
     {
+        _preserveOwn = preserveOwn;
+        _preserveOther = preserveOther;
         _walker = walker == HistogramWalkerKind.ContainmentBased && !IsEquals(cmp) ? HistogramWalkerKind.Linear : walker;
         _hist = [left, right];
         _cmp = cmp;
@@ -462,11 +488,19 @@ internal sealed class EngineHistogramJoinWalk
         return Math.Min(joined / denominator, 1.0);
     }
 
-    internal static WalkHistogram? JoinOutput(WalkHistogram left, WalkHistogram right, int cmp, bool simpleContainment, HistogramWalkerKind walker)
+    internal static WalkHistogram? JoinOutput(
+        WalkHistogram left,
+        WalkHistogram right,
+        int cmp,
+        bool simpleContainment,
+        HistogramWalkerKind walker,
+        HistogramJoinKind kind = HistogramJoinKind.Inner,
+        bool preserveOwn = false,
+        bool preserveOther = false)
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        var walk = new EngineHistogramJoinWalk(left, right, cmp, HistogramJoinKind.Inner, simpleContainment, walker);
+        var walk = new EngineHistogramJoinWalk(left, right, cmp, kind, simpleContainment, walker, preserveOwn, preserveOther);
         if (!walk.Run() || walk._outMin is not { } minimum)
         {
             return null;
@@ -558,11 +592,7 @@ internal sealed class EngineHistogramJoinWalk
             return false;
         }
 
-        if (_cmp == NullSafeEqual)
-        {
-            CombineNullStats();
-        }
-
+        CombineNullStats();
         return true;
     }
 
@@ -571,6 +601,17 @@ internal sealed class EngineHistogramJoinWalk
         if (Anti && !_hist[0].IsEmpty)
         {
             _outRows = Clamp(_hist[0].TotalRows - _hist[0].NullRows);
+        }
+
+        if (_preserveOwn && !_hist[0].IsEmpty)
+        {
+            _outMin = (_hist[0].MinKey, _hist[0].MinDensity, _hist[0].MinDistinct, _hist[0].MinDistinctUpper);
+            _outSteps.AddRange(_hist[0].Steps);
+        }
+
+        if (_preserveOther && !_hist[1].IsEmpty)
+        {
+            _nullRows = Clamp(_hist[1].TotalRows - _hist[1].NullRows);
         }
     }
 
@@ -641,20 +682,65 @@ internal sealed class EngineHistogramJoinWalk
 
     private void CombineNullStats()
     {
-        var a = new[] { _hist[0].NullDistinct, _hist[1].NullDistinct };
-        var b = new[] { _hist[0].NullDistinctUpper, _hist[1].NullDistinctUpper };
-        var dens = new[] { _hist[0].NullDensity, _hist[1].NullDensity };
-        var (newA, _, density) = ComputeNewValueInfo(0, a, b, dens);
-        if (newA > 0.0 && density > 0.0)
+        var distinct = 0.0;
+        var density = 0.0;
+        if (_cmp == NullSafeEqual)
         {
-            _outNulls = density < 1.0 ? (1.0, Clamp(density * newA)) : (density, newA);
-            _outRows += Clamp(density * newA);
+            var a = new[] { _hist[0].NullDistinct, _hist[1].NullDistinct };
+            var b = new[] { _hist[0].NullDistinctUpper, _hist[1].NullDistinctUpper };
+            var dens = new[] { _hist[0].NullDensity, _hist[1].NullDensity };
+            (distinct, _, density) = ComputeNewValueInfo(0, a, b, dens);
+            if (distinct > 0.0 && density > 0.0)
+            {
+                _outRows += Clamp(density * distinct);
+            }
         }
+        else
+        {
+            if (_preserveOther && _hist[1].NullDistinct > 0.0)
+            {
+                _nullRows += Clamp(_hist[1].NullDensity * _hist[1].NullDistinct);
+            }
+
+            if (_preserveOwn || Anti)
+            {
+                distinct = _hist[0].NullDistinct;
+                density = _hist[0].NullDensity;
+            }
+        }
+
+        if (_nullRows > 0.0)
+        {
+            density = Clamp(_nullRows + Clamp(density * distinct));
+            distinct = 1.0;
+        }
+
+        if (distinct > 0.0 && density > 0.0)
+        {
+            _outNulls = density < 1.0 ? (1.0, Clamp(density * distinct)) : (density, distinct);
+        }
+    }
+
+    private void ProcessUnmatchedOtherSideRows(double rows)
+    {
+        _walked[1] += rows;
+        if (!_preserveOther)
+        {
+            return;
+        }
+
+        var counted = (_cmp & 1) != 0 && _walked[0] > 0.0;
+        if (((_cmp & 4) != 0 && _total[0] > _walked[0]) || counted)
+        {
+            return;
+        }
+
+        _nullRows += rows;
     }
 
     private bool FAddUnmatched(bool head, int side)
     {
-        if (Anti && side == 0)
+        if ((Anti && side == 0) || (side == 0 ? _preserveOwn : _preserveOther))
         {
             return true;
         }
@@ -729,7 +815,7 @@ internal sealed class EngineHistogramJoinWalk
             return;
         }
 
-        _walked[1] += rows[1];
+        ProcessUnmatchedOtherSideRows(rows[1]);
     }
 
     private void CombineStepStats(WalkKey key, (double Rows, double A, double B)[] stats)
@@ -750,7 +836,7 @@ internal sealed class EngineHistogramJoinWalk
         var rows = Clamp(hist.MinDensity * hist.MinDistinct);
         if (side != 0)
         {
-            _walked[1] += rows;
+            ProcessUnmatchedOtherSideRows(rows);
             return;
         }
 
@@ -771,7 +857,7 @@ internal sealed class EngineHistogramJoinWalk
     {
         if (side != 0)
         {
-            _walked[1] += step.Rows;
+            ProcessUnmatchedOtherSideRows(step.Rows);
             return;
         }
 
@@ -844,7 +930,23 @@ internal sealed class EngineHistogramJoinWalk
             }
         }
 
-        return (newA, newB, Clamp(Clamp(newA * dens[s]) * densityOther));
+        var rows = Clamp(Clamp(newA * dens[s]) * densityOther);
+        if (s == 0)
+        {
+            if (_preserveOwn)
+            {
+                newA = a[0];
+                newB = b[0];
+            }
+
+            if (_preserveOther)
+            {
+                var (matched, _, _) = ComputeNewStepInfo(1, a, b, dens, r);
+                _nullRows += Clamp(Clamp(a[1] - matched) * dens[1]);
+            }
+        }
+
+        return (newA, newB, rows);
     }
 
     private (double NewA, double NewB, double Density) ComputeNewValueInfo(int s, double[] a, double[] b, double[] dens)
@@ -926,6 +1028,23 @@ internal sealed class EngineHistogramJoinWalk
         else
         {
             density = Clamp(other * dens[s]);
+        }
+
+        if (s == 0)
+        {
+            if (_preserveOwn && a[0] > 0.0)
+            {
+                var unmatched = Clamp(Clamp(a[0] - newA) * dens[0]);
+                density = Clamp(Clamp(Clamp(density * newA) + unmatched) / a[0]);
+                newA = a[0];
+                newB = b[0];
+            }
+
+            if (_preserveOther)
+            {
+                var (matched, _, _) = ComputeNewValueInfo(1, a, b, dens);
+                _nullRows += Clamp(Clamp(a[1] - matched) * dens[1]);
+            }
         }
 
         return (newA, newB, density);
@@ -1105,7 +1224,7 @@ internal sealed class EngineHistogramJoinWalk
         }
     }
 
-    private sealed class Walker
+    internal sealed class Walker
     {
         private readonly HistogramWalkerKind _kind;
 

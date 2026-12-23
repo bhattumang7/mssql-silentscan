@@ -47,7 +47,7 @@ public static class CartesianJoinScanner
             bound.ColRefs.VariableTypes = VariableTypes;
             if (bound.Root is not RelUnmodeled)
             {
-                var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, walker.LiteralBindingOf(node));
+                var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, Catalog, walker.LiteralBindingOf(node), bound.QueryHints);
                 _currentStatementContradictory = normalized is RelConstTableGet { RowCount: 0 };
                 return;
             }

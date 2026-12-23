@@ -1,3 +1,4 @@
+using System.Globalization;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
@@ -97,6 +98,11 @@ public static class FilterSubsumptionEngine
             return filtered;
         }
 
+        if (RestrictPointsToRanges(filtered) is { } restricted)
+        {
+            return restricted;
+        }
+
         var equality = filtered.FirstOrDefault(p => p is ScaComp { Operator: ComparisonOperator.Equal, IsNullSafe: false });
         if (equality is not null)
         {
@@ -148,6 +154,54 @@ public static class FilterSubsumptionEngine
         }
 
         return result;
+    }
+
+    private static List<ScalarOp>? RestrictPointsToRanges(List<ScalarOp> preds)
+    {
+        var lists = preds.OfType<ScaInList>().Where(static list => !list.IsNot && list.Column is ScaColRef).ToList();
+        var ranges = preds.Where(static p => RangeOf(p) is not null).ToList();
+        if (lists.Count != 1 || ranges.Count == 0)
+        {
+            return null;
+        }
+
+        var list = lists[0];
+        if (!list.Values.All(static v => v is ScaConst { IsNull: false, Value: byte or short or int or long or decimal }))
+        {
+            return null;
+        }
+
+        var kept = list.Values.Where(value => ranges.All(range => Satisfies((ScaConst)value, RangeOf(range)!.Value))).ToList();
+        if (kept.Count == 0)
+        {
+            return null;
+        }
+
+        ScalarOp points = kept.Count == 1
+            ? new ScaComp(ComparisonOperator.Equal, list.Column, kept[0])
+            : list with { Values = EquatableList.From(kept) };
+        return [points, .. preds.Where(p => !ReferenceEquals(p, list) && !ranges.Contains(p))];
+    }
+
+    private static (ComparisonOperator Operator, decimal Bound)? RangeOf(ScalarOp op) => op is ScaComp
+    {
+        Operator: ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual,
+        Left: ScaColRef,
+        Right: ScaConst { IsNull: false, Value: byte or short or int or long or decimal } bound,
+    } comparison
+        ? (comparison.Operator, Convert.ToDecimal(bound.Value, CultureInfo.InvariantCulture))
+        : null;
+
+    private static bool Satisfies(ScaConst value, (ComparisonOperator Operator, decimal Bound) range)
+    {
+        var point = Convert.ToDecimal(value.Value, CultureInfo.InvariantCulture);
+        return range.Operator switch
+        {
+            ComparisonOperator.LessThan => point < range.Bound,
+            ComparisonOperator.LessThanOrEqual => point <= range.Bound,
+            ComparisonOperator.GreaterThan => point > range.Bound,
+            _ => point >= range.Bound,
+        };
     }
 
     private static bool TryGetSingleColumn(ScalarOp op, out ColRefId colRef)

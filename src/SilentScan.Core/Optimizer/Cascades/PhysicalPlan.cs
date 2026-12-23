@@ -13,7 +13,10 @@ public sealed record LogGetTableHints(
     bool TableSample = false,
     ulong LockWords = 0,
     string? SeekIndex = null,
-    int SeekColumnCount = 0);
+    int SeekColumnCount = 0)
+{
+    public Ir.ResolvedIndexHints? Resolved { get; init; }
+}
 
 public enum OptimizationStage
 {
@@ -209,6 +212,8 @@ public sealed record PhysicalPlanMetadata(
 
     public int? OutputBitmapExponent { get; init; }
 
+    public double JoinPredicateUnits { get; init; }
+
     public IFilterPredicate? Predicate { get; init; }
 
     public IFilterPredicate? SeekPredicate { get; init; }
@@ -378,6 +383,8 @@ public sealed record OptimizationResult(
     bool IsUnmodeled,
     string? UnmodeledReason = null)
 {
+    public int? ErrorNumber { get; init; }
+
     public Engine.HalloweenOutcome? Halloween { get; init; }
 
     public string? HalloweenDecline { get; init; }

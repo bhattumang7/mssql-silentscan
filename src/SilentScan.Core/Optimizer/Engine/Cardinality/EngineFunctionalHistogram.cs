@@ -1,4 +1,3 @@
-using System.Globalization;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
@@ -9,7 +8,7 @@ namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
 internal static class EngineFunctionalHistogram
 {
-    private readonly record struct Monotone(ColRefId Column, bool Increasing, bool Injective);
+    private readonly record struct Monotone(ColRefId Column, bool Increasing, bool Injective, bool Discrete);
 
     private readonly record struct Argument(ScalarOp Expression, SqlType ColumnType, Monotone Shape);
 
@@ -27,26 +26,62 @@ internal static class EngineFunctionalHistogram
             return options.Estimator == CardinalityEstimator.New
                 && ScalarTypeBinder.InferType(expression, colRefs) is { } moduloType
                 && IsInteger(moduloType)
-                && TryFilterSelectivity(BoundedHistogram(modulus), bounds, moduloType, options, out selectivity);
+                && TryFilterSelectivity(BoundedHistogram(0, modulus), bounds, moduloType, options, out selectivity);
         }
 
-        if (expression is not ScaArithmetic
-            || (options.Estimator == CardinalityEstimator.Legacy && MultipliesByZero(expression))
+        if (expression is not (ScaArithmetic or ScaIntrinsic)
+            || (options.Estimator == CardinalityEstimator.Legacy && (MultipliesByZero(expression) || !LegacyMaps(expression)))
             || DescribeMonotone(expression, colRefs) is not { } shape
             || !stats.ColumnStats.TryGetValue(shape.Column, out var info)
             || info.LeadingStats is not { } statistics
             || colRefs.All[shape.Column.Value].Type is not { } columnType
             || ScalarTypeBinder.InferType(expression, colRefs) is not { } resultType
-            || !IsSupportedResult(resultType)
+            || (expression is ScaArithmetic && !IsSupportedArithmeticResult(resultType))
             || (!shape.Increasing && IsInteger(resultType) && StretchesKeys(expression) && bounds.Any(static bound => bound.Operator != ComparisonOperator.Equal))
-            || WalkHistogram.Build(statistics, columnType) is not { } source)
+            || (IsText(columnType) && ModelledSortId(columnType) is null))
         {
             return false;
         }
 
-        return Build(source, new Argument(expression, columnType, shape), resultType, colRefs) is { } mapped
-            && TryFilterSelectivity(mapped, bounds, resultType, options, out selectivity);
+        if (IsText(resultType) && IsText(columnType))
+        {
+            resultType = resultType with { Collation = columnType.Collation };
+        }
+
+        var excluding = bounds is [(ComparisonOperator.NotEqual, _)];
+        var applied = excluding ? [(ComparisonOperator.Equal, bounds[0].Value)] : bounds;
+        try
+        {
+            if (WalkHistogram.Build(statistics, columnType) is not { } source
+                || Build(source, new Argument(expression, columnType, shape), resultType, colRefs) is not { } mapped
+                || !TryFilterSelectivity(mapped, applied, resultType, options, out selectivity))
+            {
+                return false;
+            }
+
+            if (excluding)
+            {
+                selectivity = CardinalityConstants.ClampSelectivity(((mapped.TotalRows - mapped.NullRows) / mapped.TotalRows) - selectivity);
+            }
+
+            return true;
+        }
+        catch (UnmodeledEstimateException) when (expression is ScaIntrinsic)
+        {
+            selectivity = 0.0;
+            return false;
+        }
     }
+
+    private static bool LegacyMaps(ScalarOp expression) => expression switch
+    {
+        ScaArithmetic arithmetic => LegacyMaps(arithmetic.Left) && LegacyMaps(arithmetic.Right),
+        ScaIntrinsic function => function.FunctionName.ToUpperInvariant() is "YEAR" or "DATEPART" or "LEFT" or "SUBSTRING"
+            && function.Arguments.All(static argument => argument is ScaColRef || argument.UsedColRefs().IsEmpty),
+        _ => true,
+    };
+
+    public static bool IsMonotone(ScalarOp expression, ColRefTable colRefs) => DescribeMonotone(expression, colRefs) is not null;
 
     private static bool MultipliesByZero(ScalarOp expression) =>
         expression is ScaArithmetic arithmetic
@@ -72,21 +107,32 @@ internal static class EngineFunctionalHistogram
             ? (int)Math.Min(number, int.MaxValue)
             : null;
 
-    private static WalkHistogram BoundedHistogram(int count)
+    public static bool TryRangeSelectivity(
+        long low,
+        long high,
+        IReadOnlyList<(ComparisonOperator Operator, object? Value)> bounds,
+        CardinalityModelOptions options,
+        out double selectivity)
+    {
+        selectivity = 0.0;
+        return TryFilterSelectivity(BoundedHistogram(low, high - low + 1), bounds, new SqlType(SqlTypeCategory.Int), options, out selectivity);
+    }
+
+    private static WalkHistogram BoundedHistogram(long low, long count)
     {
         var steps = new List<WalkStep>(2);
         if (count > 2)
         {
-            var between = (double)count - 2.0;
-            steps.Add(new WalkStep(new WalkKey((long)count - 2, 0), between, between, between));
+            var between = count - 2.0;
+            steps.Add(new WalkStep(new WalkKey(low + count - 2, 0), between, between, between));
         }
 
         if (count > 1)
         {
-            steps.Add(new WalkStep(new WalkKey((long)count - 1, 0), 1.0, 1.0, 1.0));
+            steps.Add(new WalkStep(new WalkKey(low + count - 1, 0), 1.0, 1.0, 1.0));
         }
 
-        return new WalkHistogram(new WalkKey(0L, 0), 1.0, 1.0, 1.0, [.. steps], 0.0, 0.0, 0.0, WalkKeyKind.Numeric, true);
+        return new WalkHistogram(new WalkKey(low, 0), 1.0, 1.0, 1.0, [.. steps], 0.0, 0.0, 0.0, WalkKeyKind.Numeric, true);
     }
 
     private static bool TryFilterSelectivity(
@@ -132,7 +178,14 @@ internal static class EngineFunctionalHistogram
     {
         if (expression is ScaColRef column)
         {
-            return new Monotone(column.ColRef, true, true);
+            return new Monotone(column.ColRef, true, true, false);
+        }
+
+        if (expression is ScaIntrinsic function)
+        {
+            return IntrinsicStatsInfo.Monotone(function, colRefs) is { } shape && DescribeMonotone(shape.Variable, colRefs) is { } argument
+                ? new Monotone(argument.Column, argument.Increasing == shape.Increasing, argument.Injective && shape.Injective, shape.Discrete)
+                : null;
         }
 
         if (expression is not ScaArithmetic arithmetic)
@@ -140,10 +193,9 @@ internal static class EngineFunctionalHistogram
             return null;
         }
 
-        var variableIsLeft = arithmetic.Right is ScaConst;
+        var variableIsLeft = arithmetic.Right.UsedColRefs().IsEmpty;
         var (variable, constant) = variableIsLeft ? (arithmetic.Left, arithmetic.Right) : (arithmetic.Right, arithmetic.Left);
-        if (constant is not ScaConst { IsNull: false } literal
-            || ToNumber(literal.Value) is not { } number
+        if (ToNumber(IntrinsicEvaluator.Constant(constant, colRefs)) is not { } number
             || DescribeMonotone(variable, colRefs) is not { } inner
             || ScalarTypeBinder.InferType(arithmetic, colRefs) is not { } resultType
             || FMonotone(arithmetic.Operator, variableIsLeft, Math.Sign(number), IsInteger(resultType)) is not { } outer)
@@ -151,7 +203,7 @@ internal static class EngineFunctionalHistogram
             return null;
         }
 
-        return new Monotone(inner.Column, inner.Increasing == outer.Increasing, inner.Injective && outer.Injective);
+        return new Monotone(inner.Column, inner.Increasing == outer.Increasing, inner.Injective && outer.Injective, IsInteger(resultType));
     }
 
     private static (bool Increasing, bool Injective)? FMonotone(string operation, bool variableIsLeft, int constantSign, bool integerResult) =>
@@ -226,92 +278,96 @@ internal static class EngineFunctionalHistogram
             && builder.Enqueue(minimum, source.MinDistinct, source.MinDistinctUpper, source.MinDensity * source.MinDistinct);
     }
 
-    private static bool IsInteger(SqlType type) =>
-        type.Category is SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt;
+    private static bool IsInteger(SqlType type) => IntrinsicEvaluator.IsInteger(type);
 
-    private static bool IsSupportedResult(SqlType type) =>
+    private static bool IsSupportedArithmeticResult(SqlType type) =>
         IsInteger(type) || (type.Category == SqlTypeCategory.Decimal && type.Scale is > 0);
 
-    private static decimal? ToNumber(object? value) =>
-        value is byte or short or int or long or decimal ? Convert.ToDecimal(value, CultureInfo.InvariantCulture) : null;
+    private static bool IsText(SqlType type) =>
+        type.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar;
+
+    private static int? ModelledSortId(SqlType type) =>
+        !type.IsMax
+        && type.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar
+        && EngineSqlSortOrder.SortKeyIdOf(type.Collation) is { } sortId
+        && EngineSqlSortOrder.IsModelledKeyOrder(sortId)
+            ? sortId
+            : null;
+
+    private static decimal? ToNumber(object? value) => IntrinsicEvaluator.ToNumber(value);
+
+    private static bool HasIntegralKeys(SqlType type) =>
+        IsInteger(type) || type.Category == SqlTypeCategory.Date || (type.Category == SqlTypeCategory.Decimal && type.Scale is null or 0);
+
+    private static WalkKeyKind KindOf(SqlType type) => IsText(type) ? WalkKeyKind.SortOrderString : WalkKeyKind.Numeric;
+
+    internal static object? OrderValue(object? value, SqlType type) => ToKey(value, type)?.Value;
 
     private static WalkKey? ToKey(object? value, SqlType type)
     {
-        if (ToNumber(value) is not { } number)
+        if (value is null)
         {
             return null;
         }
 
-        if (!IsInteger(type))
-        {
-            return new WalkKey(number, 0);
-        }
-
-        if (number != decimal.Truncate(number) || number is < long.MinValue or > long.MaxValue)
-        {
-            return null;
-        }
-
-        return new WalkKey((long)number, 0);
-    }
-
-    private static decimal? Evaluate(ScalarOp expression, decimal columnValue, ColRefTable colRefs)
-    {
-        if (expression is ScaColRef)
-        {
-            return columnValue;
-        }
-
-        if (expression is ScaConst constant)
-        {
-            return ToNumber(constant.Value);
-        }
-
-        if (expression is not ScaArithmetic arithmetic
-            || Evaluate(arithmetic.Left, columnValue, colRefs) is not { } left
-            || Evaluate(arithmetic.Right, columnValue, colRefs) is not { } right
-            || ScalarTypeBinder.InferType(arithmetic, colRefs) is not { } type
-            || !IsSupportedResult(type))
-        {
-            return null;
-        }
-
-        try
-        {
-            var raw = arithmetic.Operator switch
-            {
-                "Add" => left + right,
-                "Subtract" => left - right,
-                "Multiply" => left * right,
-                _ => left / right,
-            };
-            return Fit(raw, type);
-        }
-        catch (OverflowException)
-        {
-            return null;
-        }
-    }
-
-    private static decimal? Fit(decimal value, SqlType type)
-    {
         switch (type.Category)
         {
-            case SqlTypeCategory.TinyInt:
-                return Within(decimal.Truncate(value), byte.MinValue, byte.MaxValue);
-            case SqlTypeCategory.SmallInt:
-                return Within(decimal.Truncate(value), short.MinValue, short.MaxValue);
-            case SqlTypeCategory.Int:
-                return Within(decimal.Truncate(value), int.MinValue, int.MaxValue);
-            case SqlTypeCategory.BigInt:
-                return Within(decimal.Truncate(value), long.MinValue, long.MaxValue);
+            case SqlTypeCategory.Char or SqlTypeCategory.VarChar:
+                if (value is SqlSortString sorted)
+                {
+                    return new WalkKey(sorted, 0);
+                }
+
+                return value is string text && ModelledSortId(type) is { } sortId
+                    ? new WalkKey(new SqlSortString(text, sortId), 0)
+                    : null;
+            case SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.DateTime or SqlTypeCategory.DateTime2 or SqlTypeCategory.SmallDateTime:
+                return TemporalKey(value is string written ? Converted(written, type) : value, type);
+            case SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int or SqlTypeCategory.BigInt
+                or SqlTypeCategory.Decimal or SqlTypeCategory.Float or SqlTypeCategory.Real or SqlTypeCategory.Money or SqlTypeCategory.SmallMoney:
+                if (ToNumber(value) is not { } number)
+                {
+                    return null;
+                }
+
+                if (!HasIntegralKeys(type))
+                {
+                    return new WalkKey(number, 0);
+                }
+
+                return number != decimal.Truncate(number) || number is < long.MinValue or > long.MaxValue
+                    ? null
+                    : new WalkKey((long)number, 0);
             default:
-                return Math.Round(value, Math.Min(type.Scale ?? 0, 28), MidpointRounding.AwayFromZero);
+                return null;
         }
     }
 
-    private static decimal? Within(decimal value, decimal minimum, decimal maximum) =>
-        value >= minimum && value <= maximum ? value : null;
+    private static object? Converted(string text, SqlType type) =>
+        ComparisonConstantConversion.ToColumnType(new ScaConst(text, new SqlType(SqlTypeCategory.VarChar), false), type) is ScaConst constant
+            ? constant.Value
+            : null;
+
+    private static WalkKey? TemporalKey(object? value, SqlType type)
+    {
+        var ticks = value switch
+        {
+            DateTime date => date.Ticks,
+            TimeSpan time => time.Ticks,
+            _ => (long?)null,
+        };
+        if (ticks is not { } counted)
+        {
+            return null;
+        }
+
+        if (type.Category != SqlTypeCategory.Date)
+        {
+            return new WalkKey((decimal)counted, 0);
+        }
+
+        return counted % TimeSpan.TicksPerDay == 0 ? new WalkKey(counted / TimeSpan.TicksPerDay, 0) : null;
+    }
 
     private sealed class Builder(WalkHistogram source, Argument argument, SqlType resultType, ColRefTable colRefs)
     {
@@ -325,12 +381,9 @@ internal static class EngineFunctionalHistogram
 
         public WalkHistogram Source { get; } = source;
 
-        private bool IntegerResult => IsInteger(_resultType);
-
         public WalkKey? Apply(WalkKey key)
         {
-            if (ToNumber(key.Value) is not { } number
-                || Evaluate(argument.Expression, number, colRefs) is not { } result
+            if (IntrinsicEvaluator.Evaluate(argument.Expression, key.Value, colRefs) is not { } result
                 || ToKey(result, _resultType) is not { } mapped)
             {
                 return null;
@@ -346,7 +399,7 @@ internal static class EngineFunctionalHistogram
         }
 
         public WalkKey? Successor(WalkKey key) =>
-            Neighbor(key, 1, IsInteger(argument.ColumnType) || argument.ColumnType is { Category: SqlTypeCategory.Decimal, Scale: null or 0 });
+            Neighbor(key, 1, HasIntegralKeys(argument.ColumnType));
 
         public bool Enqueue(WalkKey? next, double distinct, double upper, double rows)
         {
@@ -367,7 +420,7 @@ internal static class EngineFunctionalHistogram
             var previous = _pending;
             var (oldDistinct, oldUpper, oldRows) = (_distinct, _upper, _rows);
             var width = upper;
-            if (IntegerResult && next is { } newKey && previous is { } oldKey
+            if (argument.Shape.Discrete && next is { } newKey && previous is { } oldKey
                 && ToNumber(newKey.Value) is { } newNumber && ToNumber(oldKey.Value) is { } oldNumber)
             {
                 width = (double)(newNumber - oldNumber);
@@ -393,7 +446,7 @@ internal static class EngineFunctionalHistogram
             (WalkKey Key, double Rows, double Distinct, double Upper)? below = null;
             if (_upper > pointUpper)
             {
-                if (Neighbor(current, -1, IntegerResult) is not { } predecessor)
+                if (Neighbor(current, -1, argument.Shape.Discrete || HasIntegralKeys(_resultType)) is not { } predecessor)
                 {
                     return false;
                 }
@@ -428,13 +481,18 @@ internal static class EngineFunctionalHistogram
                 return new WalkKey(key.Value, key.Epsilon + direction);
             }
 
+            if (key.Value is DateTime date)
+            {
+                return new WalkKey(date.AddDays(direction), 0);
+            }
+
             if (ToNumber(key.Value) is not { } number)
             {
                 return null;
             }
 
             var moved = number + direction;
-            return key.Value is decimal
+            return key.Value is decimal or double or float
                 ? new WalkKey(moved, 0)
                 : new WalkKey((long)moved, 0);
         }
@@ -461,8 +519,8 @@ internal static class EngineFunctionalHistogram
                     Source.NullDensity,
                     Source.NullDistinct,
                     Source.NullDistinctUpper,
-                    WalkKeyKind.Numeric,
-                    IntegerResult)
+                    KindOf(_resultType),
+                    HasIntegralKeys(_resultType))
                 : null;
     }
 }

@@ -291,6 +291,8 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
     [InlineData("SELECT a.id, x.k FROM dbo.OrdA a JOIN dbo.OrdC c ON c.k = a.k OUTER APPLY (SELECT TOP (1) d.k FROM dbo.OrdD d WHERE d.k < a.k ORDER BY d.k) x;")]
     [InlineData("SELECT a.id, x.k FROM dbo.OrdA a JOIN dbo.OrdC c ON c.k = a.k CROSS APPLY (SELECT TOP (1) d.k FROM dbo.OrdD d WHERE d.k < a.k ORDER BY d.k) x;")]
     [InlineData("SELECT ch.id, l.id FROM dbo.OrdCh ch JOIN dbo.OrdL l ON l.chid = ch.id JOIN dbo.OrdP p ON p.id = ch.pid;")]
+    [InlineData("SELECT a.id, d.id, c.id FROM dbo.OrdA a JOIN dbo.OrdD d ON d.k = a.k JOIN dbo.OrdC c ON c.k = a.k;")]
+    [InlineData("SELECT ch.id, l.id FROM dbo.OrdP p CROSS JOIN dbo.OrdL l JOIN dbo.OrdCh ch ON l.chid = ch.id AND ch.pid = p.id;")]
     public async Task EachJoinOfThePlanReadsTheTablesTheServersJoinReads(string statement)
     {
         var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();

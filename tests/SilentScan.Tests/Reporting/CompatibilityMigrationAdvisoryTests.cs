@@ -537,19 +537,19 @@ public sealed class CompatibilityMigrationAdvisoryTests
             ],
             Indexes:
             [
-                new CatalogIndex("PK_Dim", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 50),
+                new CatalogIndex("PK_Dim", CatalogIndexKind.PrimaryKey, true, ["Id"], [], IsClustered: true, PageCount: 200),
             ],
             SourcePath: "dbo.Dim",
             SourceLine: 0,
             Statistics: [],
             RowCount: 5_000,
-            DataPageCount: 50);
+            DataPageCount: 200);
 
         var catalog = new DatabaseCatalog { CompatibilityLevel = 110 };
         catalog.AddOrReplace(table);
         catalog.AddOrReplace(dim);
 
-        var parsed = SqlScriptParser.ParseText("dbo.DivergentProc", "SELECT e.Id, d.Name FROM dbo.Events e INNER JOIN dbo.Dim d ON d.Id = e.ColB WHERE e.ColA = 1 AND e.ColB <= 1;");
+        var parsed = SqlScriptParser.ParseText("dbo.DivergentProc", "SELECT e.Id, d.Name FROM dbo.Events e INNER JOIN dbo.Dim d ON d.Id = e.Id WHERE e.ColA = 1 AND e.ColB = 1;");
         Assert.False(parsed.HasErrors);
         var stmt = ((TSqlScript)parsed.Fragment!).Batches[0].Statements[0];
 

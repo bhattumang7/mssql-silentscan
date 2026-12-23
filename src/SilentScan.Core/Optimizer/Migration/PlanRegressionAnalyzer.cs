@@ -6,6 +6,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Engine.Rules;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates;
@@ -234,9 +235,15 @@ public static class PlanRegressionAnalyzer
         return plan.Kind switch
         {
             PhysicalOperatorKind.Sort or PhysicalOperatorKind.HashAggregate or PhysicalOperatorKind.TableSpool => 0.0,
-            PhysicalOperatorKind.HashJoin => childIndex == 0 || plan.Details.JoinKind == JoinKind.LeftAntiSemi
+            PhysicalOperatorKind.HashJoin => childIndex == 0
                 ? 0.0
-                : PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal),
+                : EngineAccessHelper.ResolveHashJoinProbeRowGoal(
+                    plan.Details.JoinKind ?? JoinKind.Inner,
+                    childRows,
+                    parentRows,
+                    activeRowGoal,
+                    plan.Details.JoinWithoutResidual,
+                    plan.Details.OutputBitmapExponent),
             PhysicalOperatorKind.NestedLoopsJoin => childIndex == 0
                 ? PhysicalProperties.CalculateChildRowGoal(childRows, parentRows, activeRowGoal)
                 : 0.0,
@@ -795,18 +802,31 @@ public static class PlanRegressionAnalyzer
         var build = children[0];
         var probe = children[1];
         var outRows = intersectionRows ?? ResolveEmpiricalJoinRows(plan, build, probe, build.EstimatedRows, probe.EstimatedRows, empirical);
-        var probeGoal = activeRowGoal > 0.0 && plan.Details.JoinKind != JoinKind.LeftAntiSemi
-            ? PhysicalProperties.CalculateChildRowGoal(probe.EstimatedRows, outRows, activeRowGoal)
-            : 0.0;
-        var effectiveProbeRows = probeGoal > 0.0 && probeGoal < probe.EstimatedRows ? probeGoal : probe.EstimatedRows;
-        var effectiveOutRows = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : outRows;
+        var joinKind = plan.Details.JoinKind ?? JoinKind.Inner;
+        var rowGoal = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : 0.0;
+        var residualScale = outRows / Math.Max(1.0, plan.EstimatedRows);
+        var withoutResidual = plan.Details.JoinWithoutResidual is { } compiled
+            ? new JoinWithoutResidualEstimate(
+                compiled.OutputCard * residualScale,
+                compiled.LeftAntiCard * residualScale,
+                compiled.RightAntiCard * residualScale)
+            : (JoinWithoutResidualEstimate?)null;
         var grantKb = CapCompiledGrantKb(plan.Details.CompiledMemoryGrantKb, ctx);
         var cost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(build.Cost, build.EstimatedRows, build.AverageRowBytes),
-            new JoinChildInput(probe.Cost, effectiveProbeRows, probe.AverageRowBytes),
-            effectiveOutRows,
+            new JoinChildInput(probe.Cost, probe.EstimatedRows, probe.AverageRowBytes),
+            outRows,
             ctx,
-            new HashJoinOptions(plan.Details.KeyColumnCount, plan.Details.JoinKind ?? JoinKind.Inner, grantKb, plan.IsBatchMode));
+            new HashJoinOptions(plan.Details.KeyColumnCount, joinKind, grantKb, plan.IsBatchMode)
+            {
+                PredicateUnits = plan.Details.JoinPredicateUnits,
+                WithoutResidual = withoutResidual,
+                BitmapExponent = plan.Details.OutputBitmapExponent,
+                RowGoal = rowGoal > 0.0
+                    ? EngineAccessHelper.ResolveHashJoinRowGoal(
+                        joinKind, probe.EstimatedRows, outRows, rowGoal, withoutResidual, plan.Details.OutputBitmapExponent)
+                    : null,
+            });
         return (outRows, cost);
     }
 
@@ -821,11 +841,9 @@ public static class PlanRegressionAnalyzer
         var left = children[0];
         var right = children[1];
         var outRows = intersectionRows ?? ResolveEmpiricalJoinRows(plan, left, right, left.EstimatedRows, right.EstimatedRows, empirical);
-        var leftGoal = activeRowGoal > 0.0 ? PhysicalProperties.CalculateChildRowGoal(left.EstimatedRows, outRows, activeRowGoal) : 0.0;
-        var rightGoal = activeRowGoal > 0.0 ? PhysicalProperties.CalculateChildRowGoal(right.EstimatedRows, outRows, activeRowGoal) : 0.0;
-        var effectiveLeft = leftGoal > 0.0 && leftGoal < left.EstimatedRows ? leftGoal : left.EstimatedRows;
-        var effectiveRight = rightGoal > 0.0 && rightGoal < right.EstimatedRows ? rightGoal : right.EstimatedRows;
-        var effectiveOut = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : outRows;
+        var rowGoal = activeRowGoal > 0.0 && activeRowGoal < outRows ? activeRowGoal : 0.0;
+        var effectiveLeft = left.EstimatedRows;
+        var effectiveRight = right.EstimatedRows;
         var compiledLeftRows = Math.Max(1.0, plan.Children[0].EstimatedRows);
         var compiledRightRows = plan.Children.Count > 1 ? Math.Max(1.0, plan.Children[1].EstimatedRows) : 1.0;
         var leftDistinct = Math.Min(effectiveLeft, (plan.Details.MergeLeftDistinct ?? compiledLeftRows) * Math.Max(1.0, effectiveLeft / compiledLeftRows));
@@ -840,16 +858,18 @@ public static class PlanRegressionAnalyzer
         var cost = OperatorCostModel.CostMergeJoin(
             new JoinChildInput(left.Cost, effectiveLeft, left.AverageRowBytes),
             new JoinChildInput(right.Cost, effectiveRight, right.AverageRowBytes),
-            effectiveOut,
+            outRows,
             ctx,
             new MergeJoinOptions(
                 plan.Details.JoinKind ?? JoinKind.Inner,
                 plan.Details.IsManyToMany,
                 leftDistinct,
                 rightDistinct,
+                RowGoal: rowGoal,
                 KeyColumnCount: plan.Details.KeyColumnCount,
                 HasResidual: plan.Details.HasResidual,
-                WithoutResidual: withoutResidual));
+                WithoutResidual: withoutResidual,
+                PredicateUnits: plan.Details.JoinPredicateUnits));
         return (outRows, cost);
     }
 
@@ -894,12 +914,8 @@ public static class PlanRegressionAnalyzer
             ? 1.0
             : EstimateGroupCount(plan, child);
 
-        var childGoal = activeRowGoal > 0.0
-            ? PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, groups, activeRowGoal)
-            : 0.0;
-        var effectiveInput = childGoal > 0.0 && childGoal < child.EstimatedRows ? childGoal : child.EstimatedRows;
-        var effectiveGroups = activeRowGoal > 0.0 && activeRowGoal < groups ? activeRowGoal : groups;
-        var cost = OperatorCostModel.CostStreamAggregate(child.Cost, effectiveInput, effectiveGroups, plan.Details.HasAggregateExpressions, ctx);
+        var rowGoal = activeRowGoal > 0.0 && activeRowGoal < groups ? activeRowGoal : 0.0;
+        var cost = OperatorCostModel.CostStreamAggregate(child.Cost, child.EstimatedRows, groups, plan.Details.HasAggregateExpressions, ctx, rowGoal);
         return (groups, cost);
     }
 
@@ -1279,8 +1295,9 @@ public static class PlanRegressionAnalyzer
         var oldCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, currentOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
         var newCostCtx = CostModelContext.From(scaledCatalog, statementMaxDop, targetOptions.EffectiveCompatibilityLevel, batchModeDisabledByHint);
 
-        var bound = SqlAlgebrizer.Bind(statement, scaledCatalog);
-        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, scaledCatalog);
+        var bound = SqlAlgebrizer.Bind(statement, scaledCatalog, moduleName);
+        var matched = ComputedColumnMatching.Apply(bound, statement, scaledCatalog, moduleName);
+        var normalized = QueryNormalizer.Normalize(matched, bound.ColRefs, scaledCatalog, hints: bound.QueryHints);
         if (normalized is RelUnmodeled unmodeled)
         {
             return new PlanMigrationAssessment(

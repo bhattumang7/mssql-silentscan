@@ -66,11 +66,12 @@ public static class LoopJoinCostModel
         double rowGoal = 0.0,
         LoopJoinContext? context = null,
         double? distinctOuter = null,
-        bool outerHasUnboundParameters = false)
+        bool outerHasUnboundParameters = false,
+        double? innerKeyDistinct = null)
     {
         ArgumentNullException.ThrowIfNull(outer);
         ArgumentNullException.ThrowIfNull(inner);
-        return CalcCachedInfo(outer.Card, inner.Card, kind, outputRows, hasPredicate, correlated, rowGoal, context, distinctOuter, outerHasUnboundParameters);
+        return CalcCachedInfo(outer.Card, inner.Card, kind, outputRows, hasPredicate, correlated, rowGoal, context, distinctOuter, outerHasUnboundParameters, innerKeyDistinct);
     }
 
     public static LoopJoinCachedInfo? CalcCachedInfo(
@@ -83,7 +84,8 @@ public static class LoopJoinCostModel
         double rowGoal = 0.0,
         LoopJoinContext? context = null,
         double? distinctOuter = null,
-        bool outerHasUnboundParameters = false)
+        bool outerHasUnboundParameters = false,
+        double? innerKeyDistinct = null)
     {
         if (!IsSupported(kind))
         {
@@ -95,6 +97,7 @@ public static class LoopJoinCostModel
             HasPredicate = hasPredicate,
             InnerHasUnboundParameters = correlated is not null,
             OuterHasUnboundParameters = outerHasUnboundParameters,
+            InnerKeyDistinct = innerKeyDistinct,
             Context = (context ?? new LoopJoinContext()) with { RowGoal = rowGoal },
             References = correlated is { } counts
                 ? new LoopJoinReboundReferences([0], distinctOuter ?? (counts.Rebinds + 1.0), [], []) { KnownExecutions = counts }

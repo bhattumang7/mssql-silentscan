@@ -85,7 +85,7 @@ public static class IndexStrategyInputFactory
         var columns = ColRefSet.From(get.OutputCols);
         var indexes = Indexes(get, columns, request.TableGroup.BaseRows);
         if (indexes is null
-            || !ForcedIndexIds(get, indexes.Value.Named, indexes.Value.All, out var forced)
+            || !ForcedIndexIds(get, indexes.Value, out var forced)
             || !ComputedColumns(get, out var computed))
         {
             return null;
@@ -265,11 +265,25 @@ public static class IndexStrategyInputFactory
 
     private static bool ForcedIndexIds(
         RelGet get,
-        IReadOnlyDictionary<string, int> named,
-        IReadOnlyList<IndexStrategyIndexFacts> indexes,
+        (IReadOnlyList<IndexStrategyIndexFacts> All, IndexStrategyIndexFacts Base, IReadOnlyDictionary<string, int> Named, IReadOnlyDictionary<int, CatalogIndex> ByPosition) table,
         out IReadOnlyList<int>? ids)
     {
         ids = null;
+        var (indexes, _, named, byPosition) = table;
+        if (get.TableHints?.Resolved is { } resolved)
+        {
+            var positions = resolved.Indexes
+                .SelectMany(index => byPosition.Where(entry => entry.Value == index).Select(entry => indexes[entry.Key].IndexId))
+                .ToList();
+            if (positions.Count != resolved.Indexes.Count)
+            {
+                return false;
+            }
+
+            ids = resolved.Heap ? [0, .. positions] : positions;
+            return true;
+        }
+
         var forced = (get.TableHints?.ForcedIndexes ?? [])
             .Concat(get.TableHints?.SeekIndex is { } seekIndex ? [seekIndex] : Array.Empty<string>())
             .ToList();
@@ -336,7 +350,9 @@ public static class IndexStrategyInputFactory
                     .Where(bindings.ContainsKey)
                     .Select(name => bindings[name]));
             var filteredRows = index.IsFiltered ? FilteredRows(get.Table, index) : null;
-            if (index.IsFiltered && filteredRows is null)
+            if (index.IsFiltered
+                && filteredRows is null
+                && (get.TableHints?.Resolved is not { Indexes.Count: > 0 } forcedOnly || forcedOnly.Indexes.Contains(index)))
             {
                 return null;
             }

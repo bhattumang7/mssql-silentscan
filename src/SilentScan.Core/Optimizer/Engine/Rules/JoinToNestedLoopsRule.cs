@@ -19,7 +19,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
     public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
-        context.ForceLoop ? 30 : 12;
+        JoinImplementationPromise.ForLoops(expr, context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -71,7 +71,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var outerUnbound = !leftGroup.Properties.OuterRefs.IsEmpty;
         var childInfo = parallel
             ? null
-            : LoopJoinCostModel.CalcCachedInfo(leftGroup.EstimatedRows, rightGroup.EstimatedRows, join.Kind, group.EstimatedRows, join.Predicates.Count > 0, applied?.Counts, rowGoal, parentContext, applied?.Distinct, outerUnbound);
+            : LoopJoinCostModel.CalcCachedInfo(leftGroup.EstimatedRows, rightGroup.EstimatedRows, join.Kind, group.EstimatedRows, join.Predicates.Count > 0, applied?.Counts, rowGoal, parentContext, applied?.Distinct, outerUnbound, InnerKeyDistinct(join, leftGroup, rightGroup, context.CeOptions));
         var outerContext = childInfo is not null && (outerUnbound || BuildsOnItsInput(context.Memo, leftGroup))
             ? Scoped(LoopJoinChildContext.Outer(parentContext, childInfo))
             : null;
@@ -113,7 +113,6 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, new OuterExecutions(effectiveOuterRows, distinctOuter, joinRowsPerExec), ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
         {
             if (!parallel
-                && rowGoal <= 0.0
                 && TryCostCorrelatedSeek(join, leftGroup, rightGroup, outerPlan, indexSeekInner, group.EstimatedRows, ctx, context) is { } seekCosted)
             {
                 var seekNode = new PhysicalPlanNode(
@@ -123,13 +122,21 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     group.AverageRowBytes,
                     seekCosted.Cost,
                     [seekCosted.Outer, seekCosted.Inner],
-                    seekShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs) }));
+                    seekShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs) }))
+                {
+                    ActiveRowGoal = rowGoal,
+                };
                 yield return EngineSubstitute.FromPhysical(
                     new DeliveredPlan(seekNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
                 continue;
             }
 
             var seekPages = Math.Max(1.0, indexSeekInner.Details.Index?.PageCount ?? indexSeekInner.Details.Table?.DataPageCount ?? 1.0);
+            if (join.Predicates.Count > 1)
+            {
+                seekPages = Math.Max(1.0, seekPages * LeadingKeyPagesRatio(join, leftGroup, rightGroup, indexSeekInner, context));
+            }
+
             var (rebindFactor, rewindFactor) = OperatorCostModel.ComputeCorrelatedIoFactors(
                 effectiveOuterRows,
                 distinctOuter,
@@ -247,6 +254,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     joinShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds }))
                 {
                     IsParallel = parallel,
+                    ActiveRowGoal = rowGoal,
                 };
 
                 yield return EngineSubstitute.FromPhysical(
@@ -332,12 +340,19 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             || join.Predicates.Count != 1
             || join.Predicates[0].Operator != ComparisonOperator.Equal
             || seek.Kind is not (PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.ClusteredIndexSeek)
-            || seek.Details.ResidualPredicate is not null
             || seek.Details.Table is not { RowCount: > 0 } table
             || seek.Details.Index is not { } index
-            || rightGroup.Stats.RowCount != rightGroup.Stats.BaseRowCount
             || context.Memo.Catalog is { SecurityPredicates.Count: > 0 }
             || outerPlan.Node.Cost.Lines is not { } outerLines)
+        {
+            return null;
+        }
+
+        var innerFilter = EngineAccessHelper.FindBaseGetWithFilter(rightGroup).Filter;
+        var filterFollowsSeekKey = innerFilter is not null
+            && innerFilter.UsedColRefs().ToList().All(column => column == join.Predicates[0].RightCol);
+        if (!filterFollowsSeekKey
+            && (seek.Details.ResidualPredicate is not null || rightGroup.Stats.RowCount != rightGroup.Stats.BaseRowCount))
         {
             return null;
         }
@@ -361,7 +376,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var parentContext = ParentContext(context);
-        var info = LoopJoinCostModel.CalcCachedInfo(outerLines.Card, seek.EstimatedRows, join.Kind, outputRows, false, executions.Counts, 0.0, parentContext, executions.Distinct);
+        var rowGoal = context.RequiredProperties.RowGoal;
+        var info = LoopJoinCostModel.CalcCachedInfo(outerLines.Card, seek.EstimatedRows, join.Kind, outputRows, false, executions.Counts, rowGoal, parentContext, executions.Distinct);
         if (info is null)
         {
             return null;
@@ -381,7 +397,37 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             pagesTouchedRatio);
         var seekCost = HeapScanCostModel.ToOperatorCost(vectors, seek.EstimatedRows, indexPages, seek.EstimatedRows, 0.0);
         var seekNode = seek with { Cost = seekCost };
-        return CostWithInner(join, outerPlan, seekNode, outputRows, 0, info, executions.Counts);
+        return CostWithInner(join, outerPlan, seekNode, outputRows, 0, info, executions.Counts, rowGoal);
+    }
+
+    private static double LeadingKeyPagesRatio(
+        RelJoin join,
+        EngineGroup leftGroup,
+        EngineGroup rightGroup,
+        PhysicalPlanNode inner,
+        EngineRuleContext context)
+    {
+        if (inner.Details.Index is not { KeyColumns.Count: > 0 } index)
+        {
+            return 1.0;
+        }
+
+        foreach (var predicate in join.Predicates)
+        {
+            if (string.Equals(context.Memo.ColRefs.Get(predicate.RightCol).BaseColumnName, index.KeyColumns[0], StringComparison.OrdinalIgnoreCase)
+                && JoinCeCalculator.TryColumnOverlapRatio(
+                    predicate.LeftCol,
+                    OuterRewindHistogram.SourceStats(context.Memo, leftGroup, predicate.LeftCol),
+                    predicate.RightCol,
+                    rightGroup.Stats,
+                    context.CeOptions.IntervalTranslationLevel,
+                    out var ratio))
+            {
+                return ratio;
+            }
+        }
+
+        return 1.0;
     }
 
     private static InnerExecutionGoal SeekGoal(LoopJoinContext parent, LoopJoinCachedInfo info, bool ordered)
@@ -442,7 +488,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             histogramRewinds = 0.0;
         }
         else if (!ordered && references.Count == 1
-            && !OuterRewindHistogram.TryEstimate(context.Memo, leftGroup, references[0], out histogramRewinds))
+            && !OuterRewindHistogram.TryEstimate(context.Memo, leftGroup, references[0], context.CeOptions.EffectiveCompatibilityLevel, out histogramRewinds))
         {
             return null;
         }
@@ -492,7 +538,6 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
     {
         var innerCorrelated = rightGroup.Properties.OuterRefs.Overlaps(leftGroup.Properties.OutputCols);
         if (parallel
-            || (rowGoal > 0.0 && join.Kind != JoinKind.Inner)
             || (innerCorrelated && applied is null)
             || !LoopJoinCostModel.IsSupported(join.Kind)
             || outerPlan.Node.Cost.Lines is not { } outerLines
@@ -525,7 +570,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         }
 
         var parentContext = ParentContext(context);
-        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, innerLines, join.Kind, outputRows, conjuncts > 0, applied?.Counts, rowGoal, parentContext, applied?.Distinct, !leftGroup.Properties.OuterRefs.IsEmpty);
+        var info = LoopJoinCostModel.CalcCachedInfo(outerLines, innerLines, join.Kind, outputRows, conjuncts > 0, applied?.Counts, rowGoal, parentContext, applied?.Distinct, !leftGroup.Properties.OuterRefs.IsEmpty, InnerKeyDistinct(join, leftGroup, rightGroup, context.CeOptions));
         if (info is null)
         {
             return null;
@@ -809,6 +854,23 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             [shownScan],
             new PhysicalPlanMetadata(TopN: 1));
         return CostWithInner(join, outerPlan, topNode, outputRows, 0, info, executions.Counts, rowGoal);
+    }
+
+    private static double? InnerKeyDistinct(RelJoin join, EngineGroup left, EngineGroup right, CardinalityModelOptions ceOptions)
+    {
+        if (left.Properties.OuterRefs.IsEmpty)
+        {
+            return null;
+        }
+
+        var keys = join.Predicates.Where(static p => p.Operator == ComparisonOperator.Equal).ToList();
+        if (keys.Count == 0 || !left.Properties.HasUniqueKey(ColRefSet.From(keys.Select(static p => p.LeftCol))))
+        {
+            return null;
+        }
+
+        var inner = keys.Select(static p => p.RightCol).Distinct().ToList();
+        return GroupByAndSetOpCeCalculator.EstimateGroupBy(right.Stats, inner, false, ceOptions).EstimatedRows;
     }
 
     private static double? HistogramDistinctCount(ColRefStatInfo column)
@@ -1109,7 +1171,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var totalRows = Math.Max(1.0, rightGroup.BaseRows);
         var innerRowsPerExec = Math.Max(1.0, joinRowsPerExec);
         var innerSelectivity = innerFilter is null ? 1.0 : Math.Clamp(rightGroup.EstimatedRows / totalRows, 1.0 / totalRows, 1.0);
-        var seekRowsPerExec = Math.Clamp(joinRowsPerExec / innerSelectivity, 1.0, totalRows);
+        var independentSeekRows = Math.Clamp(joinRowsPerExec / innerSelectivity, 1.0, totalRows);
         var tablePages = EngineAccessHelper.EstimateTablePages(rightTable, totalRows);
         var requiredCols = rightGroup.Properties.OutputCols.Count > 0
             ? rightGroup.Properties.OutputCols.ToList()
@@ -1129,6 +1191,10 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 continue;
             }
 
+            var filterFollowsSeekKey = innerFilter is not null
+                && join.Kind is JoinKind.Inner or JoinKind.LeftOuter
+                && innerFilter.UsedColRefs().ToList().All(column => leadPreds.Any(p => p.Operator == ComparisonOperator.Equal && p.RightCol == column));
+            var seekRowsPerExec = filterFollowsSeekKey ? Math.Clamp(joinRowsPerExec, 1.0, totalRows) : independentSeekRows;
             var idxPages = EngineAccessHelper.EstimateIndexPages(rightTable, index, tablePages);
             var singleSeekCost = OperatorCostModel.CostRangeScanOrSeek(seekRowsPerExec, totalRows, idxPages, isSeek: true, ctx);
             var seekKind = index.IsClustered ? PhysicalOperatorKind.ClusteredIndexSeek : PhysicalOperatorKind.IndexSeek;

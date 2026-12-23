@@ -21,6 +21,10 @@ public sealed record ColRefStatInfo(
     internal ConstraintDomain? AlignedDomain { get; init; }
 
     internal LegacyJoinedHistogram? LegacyJoined { get; init; }
+
+    internal ContextStatistic? Context { get; init; }
+
+    internal ConstraintDomain? OrderedRange { get; init; }
 }
 
 internal sealed record LegacyJoinedHistogram(LegacyHistogramWalk Histogram, double ColumnRows)
@@ -68,6 +72,10 @@ public sealed class EngineStatsState
 
     public double BaseRowCount { get; }
 
+    internal AggregateInput? AggregateInput { get; private init; }
+
+    internal JoinShape? JoinShape { get; private init; }
+
     public IReadOnlyDictionary<ColRefId, ColRefStatInfo> ColumnStats { get; }
 
     public IReadOnlyList<MultiColDensity> MultiColDensities { get; }
@@ -96,8 +104,34 @@ public sealed class EngineStatsState
             NullExtendedColumns = NullExtendedColumns,
             KeyedNullExtendedColumns = KeyedNullExtendedColumns,
             ParameterBoundColumns = ParameterBoundColumns,
+            AggregateInput = AggregateInput,
+            JoinShape = JoinShape,
         };
     }
+
+    internal EngineStatsState WithJoinShape(JoinShape? shape) =>
+        new(RowCount, BaseRowCount, ColumnStats, MultiColDensities, FilteredStats, Constraints)
+        {
+            IsFilteredLeaf = IsFilteredLeaf,
+            HasFilterPredicate = HasFilterPredicate,
+            NullExtendedColumns = NullExtendedColumns,
+            KeyedNullExtendedColumns = KeyedNullExtendedColumns,
+            ParameterBoundColumns = ParameterBoundColumns,
+            AggregateInput = AggregateInput,
+            JoinShape = shape,
+        };
+
+    internal EngineStatsState WithAggregateInput(AggregateInput input) =>
+        new(RowCount, BaseRowCount, ColumnStats, MultiColDensities, FilteredStats, Constraints)
+        {
+            IsFilteredLeaf = IsFilteredLeaf,
+            HasFilterPredicate = HasFilterPredicate,
+            NullExtendedColumns = NullExtendedColumns,
+            KeyedNullExtendedColumns = KeyedNullExtendedColumns,
+            ParameterBoundColumns = ParameterBoundColumns,
+            AggregateInput = input,
+            JoinShape = JoinShape,
+        };
 
     internal EngineStatsState ScopedToHistogram(ColRefId column, CatalogStatisticsInfo statistic)
     {
@@ -110,6 +144,7 @@ public sealed class EngineStatsState
             AlignedHistogram = null,
             AlignedDomain = null,
             LegacyJoined = null,
+            Context = null,
         };
         return new EngineStatsState(rows, rows, new Dictionary<ColRefId, ColRefStatInfo> { [column] = info }, [], [], ConstraintProperty.Empty);
     }
@@ -259,6 +294,7 @@ public sealed class EngineStatsState
             NullExtendedColumns = scaled.NullExtendedColumns,
             KeyedNullExtendedColumns = scaled.KeyedNullExtendedColumns,
             ParameterBoundColumns = scaled.ParameterBoundColumns,
+            JoinShape = scaled.JoinShape,
         };
     }
 
@@ -290,6 +326,7 @@ public sealed class EngineStatsState
             NullExtendedColumns = NullExtendedColumns,
             KeyedNullExtendedColumns = KeyedNullExtendedColumns,
             ParameterBoundColumns = parameterBound is { Count: > 0 } ? new HashSet<ColRefId>(ParameterBoundColumns.Concat(parameterBound)) : ParameterBoundColumns,
+            JoinShape = JoinShape,
         };
     }
 
@@ -341,6 +378,7 @@ public sealed class EngineStatsState
                     DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, RowCount),
                     NullFraction = nextNull,
                     LegacyJoined = null,
+                    Context = null,
                 };
             }
         }
@@ -363,6 +401,7 @@ public sealed class EngineStatsState
                     DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, right.RowCount),
                     NullFraction = nextNull,
                     LegacyJoined = null,
+                    Context = null,
                 };
             }
         }

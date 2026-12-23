@@ -37,7 +37,13 @@ public static class EnginePropertyEnforcer
         }
 
         var supportsBackwardScan = !current.IsParallel && SupportsBackwardScan(current.Node);
+        if (required.RequiredOrder.Count > 0 && maximumRows is <= 1)
+        {
+            current = current with { DeliveredOrder = required.RequiredOrder };
+        }
+
         if (required.RequiredOrder.Count > 0
+            && maximumRows is null or > 1
             && !RequiredProperties.OrderSatisfies(
                 current.DeliveredOrder,
                 required.RequiredOrder,

@@ -19,7 +19,7 @@ public sealed class JoinToMergeJoinRule : IEngineRule
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
-        context.ForceMerge ? 30 : 12;
+        JoinImplementationPromise.ForMerge(expr, context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -33,12 +33,92 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             return false;
         }
 
+        if (join.Kind == JoinKind.FullOuter)
+        {
+            return true;
+        }
+
         if (!context.ForceMerge)
         {
             return JoinEquiKeyAvailability.HasKeys(join, context.Memo.GetGroup(expr.ChildGroupIds[0]), context.Memo.GetGroup(expr.ChildGroupIds[1]));
         }
 
         return join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal);
+    }
+
+    private static bool IsKeylessFullJoin(RelJoin join, EngineGroup left, EngineGroup right, EngineRuleContext context) =>
+        join.Kind == JoinKind.FullOuter
+        && (context.ForceMerge
+            ? !join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
+            : !JoinEquiKeyAvailability.HasKeys(join, left, right));
+
+    private static IEnumerable<EngineSubstitute> ApplyKeylessFullJoin(RelJoin join, int leftId, int rightId, EngineRuleContext context)
+    {
+        if (context.RequiredProperties.Parallel && context.CostContext.EffectiveDop > 1)
+        {
+            yield break;
+        }
+
+        var leftGroup = context.Memo.GetGroup(leftId);
+        var rightGroup = context.Memo.GetGroup(rightId);
+        var group = context.Group;
+        var rowGoal = context.RequiredProperties.RowGoal;
+        var leftRequired = new RequiredProperties(
+            EquatableList<ColRefSortKey>.Empty,
+            false,
+            RowGoal: RowGoalModel.CalculateChildsRowGoal(leftGroup.EstimatedRows, group.EstimatedRows, rowGoal).RowGoal);
+        var rightRequired = new RequiredProperties(
+            EquatableList<ColRefSortKey>.Empty,
+            false,
+            RowGoal: RowGoalModel.CalculateChildsRowGoal(rightGroup.EstimatedRows, group.EstimatedRows, rowGoal).RowGoal);
+        leftRequired = context.ForJoinInput(context.JoinBitmaps(leftRequired, join.Kind, 0, leftId, rightId), leftGroup);
+        rightRequired = context.ForJoinInput(context.JoinBitmaps(rightRequired, join.Kind, 1, rightId, leftId), rightGroup);
+
+        var leftPlan = context.OptimizeChild(leftId, leftRequired);
+        var rightPlan = context.OptimizeChild(rightId, rightRequired);
+        if (leftPlan is null || rightPlan is null)
+        {
+            yield break;
+        }
+
+        var mergeOpts = new MergeJoinOptions(
+            Kind: join.Kind,
+            IsManyToMany: leftGroup.EstimatedRows > 1.0,
+            LeftDistinct: leftGroup.EstimatedRows,
+            RightDistinct: rightGroup.EstimatedRows,
+            RowGoal: rowGoal,
+            KeyColumnCount: 0,
+            HasResidual: join.Predicates.Count > 0 || join.ResidualPredicate is not null,
+            PredicateUnits: HashJoinOptionsFactory.PredicateUnits(join));
+        var cost = OperatorCostModel.CostMergeJoin(
+            new JoinChildInput(leftPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
+            new JoinChildInput(rightPlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
+            group.EstimatedRows,
+            context.CostContext with { EffectiveDop = 1 },
+            mergeOpts);
+
+        var node = new PhysicalPlanNode(
+            PhysicalOperatorKind.MergeJoin,
+            $"Merge Join ({join.Kind})",
+            group.EstimatedRows,
+            group.AverageRowBytes,
+            cost,
+            [leftPlan.Node, rightPlan.Node],
+            new PhysicalPlanMetadata(JoinKind: join.Kind, KeyColumnCount: 0)
+            {
+                IsManyToMany = mergeOpts.IsManyToMany,
+                JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs),
+                MergeLeftDistinct = mergeOpts.LeftDistinct,
+                MergeRightDistinct = mergeOpts.RightDistinct,
+                HasResidual = mergeOpts.HasResidual,
+                JoinPredicateUnits = mergeOpts.PredicateUnits,
+            })
+        {
+            ActiveRowGoal = rowGoal,
+        };
+
+        yield return EngineSubstitute.FromPhysical(
+            new DeliveredPlan(node, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, false, IsBatchMode: false));
     }
 
     private static DeliveredPlan? RepartitionedInput(
@@ -71,9 +151,16 @@ public sealed class JoinToMergeJoinRule : IEngineRule
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var join = (RelJoin)expr.Op;
-        var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var leftId = expr.ChildGroupIds[0];
         var rightId = expr.ChildGroupIds[1];
+        return IsKeylessFullJoin(join, context.Memo.GetGroup(leftId), context.Memo.GetGroup(rightId), context)
+            ? ApplyKeylessFullJoin(join, leftId, rightId, context)
+            : ApplyKeyedJoin(join, leftId, rightId, context);
+    }
+
+    private static IEnumerable<EngineSubstitute> ApplyKeyedJoin(RelJoin join, int leftId, int rightId, EngineRuleContext context)
+    {
+        var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var leftGroup = context.Memo.GetGroup(leftId);
         var rightGroup = context.Memo.GetGroup(rightId);
         var group = context.Group;
@@ -97,6 +184,7 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             KeyColumnCount: eqPreds.Count,
             HasResidual: hasResidual,
             WithoutResidual: withoutResidual,
+            PredicateUnits: HashJoinOptionsFactory.PredicateUnits(join),
             FrequentValues: context.CeOptions.Estimator == CardinalityEstimator.Legacy
                 ? HashJoinOptionsFactory.ExtractFrequentValues(eqPreds, leftGroup, rightGroup)?
                     .ConvertAll(pair => new MergeFrequentValue(pair.BuildRows * pair.ProbeRows, pair.BuildRows, pair.ProbeRows))
@@ -149,9 +237,11 @@ public sealed class JoinToMergeJoinRule : IEngineRule
                     MergeRightDistinct = rightDistinct,
                     HasResidual = hasResidual,
                     JoinWithoutResidual = withoutResidual,
+                    JoinPredicateUnits = mergeOpts.PredicateUnits,
                 })
             {
                 IsParallel = parallel,
+                ActiveRowGoal = context.RequiredProperties.RowGoal,
             };
 
             var deliveredOrder = join.Kind switch

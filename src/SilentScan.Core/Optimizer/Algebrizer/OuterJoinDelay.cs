@@ -8,10 +8,13 @@ internal static class OuterJoinDelay
 {
     private sealed record DelayedOuterJoin(RelOp Node, RelJoin Join, RelOp Preserved, ColRefSet NullSupplyingCols, List<ScalarOp> Filters);
 
-    public static RelOp Apply(RelOp root, ColRefTable colTable) =>
-        colTable.JoinOrderForced || HasJoinHint(root) ? root : Visit(root, colTable);
+    public static RelOp Apply(RelOp root, ColRefTable colTable)
+    {
+        colTable.JoinOrderForced |= HasJoinHint(root);
+        return colTable.JoinOrderForced ? root : Visit(root, colTable);
+    }
 
-    private static bool HasJoinHint(RelOp op) => op switch
+    internal static bool HasJoinHint(RelOp op) => op switch
     {
         RelJoin join => join.Hint != JoinHint.None || HasJoinHint(join.Left) || HasJoinHint(join.Right),
         RelSelect select => HasJoinHint(select.Child),

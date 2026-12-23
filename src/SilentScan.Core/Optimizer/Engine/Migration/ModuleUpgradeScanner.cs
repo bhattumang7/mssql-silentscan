@@ -9,6 +9,7 @@ using SilentScan.Core.Optimizer.Engine.Costing;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
+using SilentScan.Core.Predicates;
 
 namespace SilentScan.Core.Optimizer.Engine.Migration;
 
@@ -101,9 +102,10 @@ public static class ModuleUpgradeScanner
 
         for (var i = 0; i < collector.Statements.Count; i++)
         {
-            var stmt = collector.Statements[i];
-            var bound = SqlAlgebrizer.Bind(stmt, catalog);
-            var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+            var (stmt, moduleName) = collector.Statements[i];
+            var bound = SqlAlgebrizer.Bind(stmt, catalog, moduleName);
+            var matched = ComputedColumnMatching.Apply(bound, stmt, catalog, moduleName);
+            var normalized = QueryNormalizer.Normalize(matched, bound.ColRefs, catalog, hints: bound.QueryHints);
 
             var nonParallel = normalized is RelUnmodeled
                 ? EngineNonParallelReason.None
@@ -117,7 +119,7 @@ public static class ModuleUpgradeScanner
                 normalized, bound.ColRefs, currentOptions, effCostCtx, activeRegistry, bound.QueryHints, catalog, bound.Target);
 
             var diagnostics = new List<EngineDiagnosticFinding>(
-                EngineDiagnosticsScanner.AnalyzeStatement(stmt, catalog, targetCompatibilityLevel));
+                EngineDiagnosticsScanner.AnalyzeStatement(stmt, catalog, targetCompatibilityLevel, moduleName));
 
             if (opt.Plan is not null)
             {
@@ -215,13 +217,13 @@ public static class ModuleUpgradeScanner
         }
     }
 
-    private sealed class SelectStatementCollector : TSqlFragmentVisitor
+    private sealed class SelectStatementCollector : ModuleScopedVisitor
     {
-        public List<SelectStatement> Statements { get; } = [];
+        public List<(SelectStatement Statement, string? ModuleName)> Statements { get; } = [];
 
         public override void Visit(SelectStatement node)
         {
-            Statements.Add(node);
+            Statements.Add((node, CurrentModuleName));
         }
     }
 }

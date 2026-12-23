@@ -29,6 +29,21 @@ public sealed record ColRefMetadata(
     ScalarOp? DefiningExpression = null,
     ScaAggFunc? WindowCall = null);
 
+public sealed record MergeProbeSides(ColRefSet Target, ColRefSet Source, bool ProbesTarget, bool ProbesSource)
+{
+    public int ProbeColumns(ColRefSet output)
+    {
+        var target = output.Overlaps(Target);
+        var source = output.Overlaps(Source);
+        if (target == source)
+        {
+            return 0;
+        }
+
+        return (target && ProbesTarget) || (source && ProbesSource) ? 1 : 0;
+    }
+}
+
 public sealed class ColRefTable
 {
     private readonly List<ColRefMetadata> _entries = [];
@@ -36,6 +51,16 @@ public sealed class ColRefTable
     public int Count => _entries.Count;
 
     public bool JoinOrderForced { get; set; }
+
+    public int? HintError { get; set; }
+
+    public bool HintsForceSearch { get; set; }
+
+    public bool SearchDeclined { get; set; }
+
+    public bool CompiledInModule { get; set; }
+
+    public MergeProbeSides? MergeProbes { get; set; }
 
     public IReadOnlyList<ColRefMetadata> All => _entries;
 

@@ -17,7 +17,7 @@ public sealed class JoinToHashJoinRule : IEngineRule
     public EngineStages Stages => EngineStages.AllSearch;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
-        context.ForceHash ? 30 : 14;
+        JoinImplementationPromise.ForHash((RelJoin)expr.Op, expr, context);
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -90,6 +90,19 @@ public sealed class JoinToHashJoinRule : IEngineRule
             withoutResidual,
             bitmapExponent);
         probeRequired = probeRequired with { RowGoal = probeRowGoal };
+        var rowGoalCost = context.RequiredProperties.RowGoal > 0.0
+            ? EngineAccessHelper.ResolveHashJoinRowGoal(
+                join.Kind,
+                probeRequired.Bitmaps.Reduce(rightGroup.EstimatedRows),
+                outputRows,
+                context.RequiredProperties.RowGoal,
+                withoutResidual,
+                bitmapExponent) with
+            {
+                BuildUnbound = !leftGroup.Properties.OuterRefs.IsEmpty,
+                ProbeUnbound = !rightGroup.Properties.OuterRefs.IsEmpty,
+            }
+            : null;
 
         buildRequired = context.ForHashBuildInput(buildRequired, leftGroup);
         probeRequired = context.ForJoinInput(probeRequired, rightGroup);
@@ -100,7 +113,12 @@ public sealed class JoinToHashJoinRule : IEngineRule
             yield break;
         }
 
-        var hashOpts = HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode);
+        var hashOpts = HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode) with
+        {
+            RowGoal = rowGoalCost,
+            WithoutResidual = withoutResidual,
+            BitmapExponent = bitmapExponent,
+        };
 
         var cost = OperatorCostModel.CostHashJoin(
             new JoinChildInput(buildPlan.Node.Cost, buildRequired.Bitmaps.Reduce(leftGroup.EstimatedRows), leftGroup.AverageRowBytes),
@@ -124,10 +142,12 @@ public sealed class JoinToHashJoinRule : IEngineRule
                 HasResidual = hasResidual,
                 JoinWithoutResidual = withoutResidual,
                 OutputBitmapExponent = bitmapExponent,
+                JoinPredicateUnits = hashOpts.PredicateUnits,
             })
         {
             IsParallel = parallel,
             IsBatchMode = batchMode,
+            ActiveRowGoal = cost.Lines is null ? 0.0 : context.RequiredProperties.RowGoal,
         };
 
         yield return EngineSubstitute.FromPhysical(

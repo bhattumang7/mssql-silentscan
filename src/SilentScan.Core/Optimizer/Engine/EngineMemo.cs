@@ -79,6 +79,7 @@ public sealed class EngineMemo
     private readonly List<EngineGroup> _groups = [];
     private readonly Dictionary<EngineGroupExpr, int> _exprToGroup = [];
     private readonly HashSet<(int GroupId, EngineGroupExpr Expr, int RuleId, EngineStages Stage)> _firedRules = [];
+    private readonly HashSet<EngineGroupExpr> _fromAggregateJoin = [];
 
     public EngineMemo(ColRefTable colRefs, DatabaseCatalog? catalog = null)
     {
@@ -98,6 +99,10 @@ public sealed class EngineMemo
 
     public bool MarkRuleFired(int groupId, EngineGroupExpr expr, int ruleId, EngineStages stage) =>
         _firedRules.Add((groupId, expr, ruleId, stage));
+
+    public void MarkFromAggregateJoin(EngineGroupExpr expr) => _fromAggregateJoin.Add(expr);
+
+    public bool IsFromAggregateJoin(EngineGroupExpr expr) => _fromAggregateJoin.Contains(expr);
 
     public int InsertRelOp(RelOp op, CardinalityModelOptions ceOptions)
     {
@@ -123,7 +128,7 @@ public sealed class EngineMemo
         };
     }
 
-    private void LoadStatistics(RelOp op)
+    internal void LoadStatistics(RelOp op)
     {
         switch (op)
         {
@@ -322,6 +327,11 @@ public sealed class EngineMemo
 
         var targetType = ColRefs.Get(targetCol).Type;
         var sourceType = ColRefs.Get(sourceCol).Type;
+        if (targetType is { IsStringFamily: true } && ConstraintValueOrder.IsModelled(targetType))
+        {
+            return result;
+        }
+
         if (ImpliedPointComparison(domain, sourceType, targetType, targetCol) is { } point)
         {
             result.Add(point);
@@ -424,7 +434,7 @@ public sealed class EngineMemo
             return bound.StringValue is { } text
                 && TemporalConstant.TryCreate(targetType, text) is { } moment
                 && moment.Ticks == sourceTicks
-                    ? new ScaConst(moment, targetType, false)
+                    ? new ScaConst(moment.ToClrValue(targetType.Category), targetType, false)
                     : null;
         }
 
@@ -481,7 +491,7 @@ public sealed class EngineMemo
             && (sourceType.Category == SqlTypeCategory.Date || EngineSqlSortOrder.SortKeyIdOf(sourceType.Collation) is not null))
         {
             factory = bound => bound.StringValue is { } text
-                && (targetType.Category == SqlTypeCategory.Date ? TemporalConstant.TryCreate(targetType, text) : (object)text) is { } value
+                && (targetType.Category == SqlTypeCategory.Date ? TemporalConstant.TryCreate(targetType, text)?.ToClrValue(targetType.Category) : text) is { } value
                     ? new ScaConst(value, targetType, false)
                     : null;
             return true;
@@ -971,6 +981,11 @@ public sealed class EngineMemo
         if (ExpandNAryJoins && NAryJoinExpansion.TryExpand(this, join, ceOptions, out var expandedGroupId))
         {
             return expandedGroupId;
+        }
+
+        if (JoinClusterSort.TrySort(this, join, ceOptions, out var sortedGroupId))
+        {
+            return sortedGroupId;
         }
 
         var leftId = InsertRelOp(join.Left, ceOptions);

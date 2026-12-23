@@ -302,13 +302,23 @@ public static class EngineCostingPipeline
                 var outRows = Math.Min(node.EstimatedRows, activeGoal);
                 var newCost = OperatorCostModel.CostHashJoin(
                     new JoinChildInput(build.Cost, build.EstimatedRows, build.AverageRowBytes),
-                    new JoinChildInput(newProbe.Cost, newProbe.EstimatedRows, newProbe.AverageRowBytes),
-                    outRows,
+                    new JoinChildInput(newProbe.Cost, probe.EstimatedRows, newProbe.AverageRowBytes),
+                    node.EstimatedRows,
                     effCtx,
                     new HashJoinOptions(
                         HashKeyColumns: Math.Max(1, node.Details.JoinPredicates?.Count ?? node.Details.KeyColumnCount),
                         Kind: joinKind,
-                        BatchMode: node.IsBatchMode));
+                        BatchMode: node.IsBatchMode,
+                        PredicateUnits: node.Details.JoinPredicateUnits,
+                        WithoutResidual: node.Details.JoinWithoutResidual,
+                        BitmapExponent: node.Details.OutputBitmapExponent,
+                        RowGoal: Rules.EngineAccessHelper.ResolveHashJoinRowGoal(
+                            joinKind,
+                            probe.EstimatedRows,
+                            node.EstimatedRows,
+                            activeGoal,
+                            node.Details.JoinWithoutResidual,
+                            node.Details.OutputBitmapExponent)));
                 return node with
                 {
                     EstimatedRows = outRows,
@@ -339,7 +349,8 @@ public static class EngineCostingPipeline
                         RightDistinct: node.Details.MergeRightDistinct ?? newRight.EstimatedRows,
                         KeyColumnCount: node.Details.KeyColumnCount,
                         HasResidual: node.Details.HasResidual,
-                        WithoutResidual: node.Details.JoinWithoutResidual));
+                        WithoutResidual: node.Details.JoinWithoutResidual,
+                        PredicateUnits: node.Details.JoinPredicateUnits));
                 return node with
                 {
                     EstimatedRows = outRows,

@@ -16,6 +16,27 @@ public sealed partial class NonSargablePredicateScannerTests
 
         """;
 
+    [Theory]
+    [InlineData("SELECT Id FROM dbo.Plus WHERE B + 1 = 5;", true)]
+    [InlineData("SELECT Id FROM dbo.Plus WITH (FORCESEEK) WHERE B + 1 = 5;", true)]
+    [InlineData("SELECT Id FROM dbo.Plus WHERE B + 1 = 5 OPTION (RECOMPILE);", false)]
+    [InlineData("SELECT Id FROM dbo.Plus WITH (INDEX(IX_Plus_Comp)) WHERE B + 1 = 5;", false)]
+    [InlineData("DECLARE @v INT = 5; SELECT Id FROM dbo.Plus WHERE B + 1 = @v;", false)]
+    [InlineData("CREATE PROCEDURE dbo.P AS SELECT Id FROM dbo.Plus WHERE B + 1 = 5;", false)]
+    public void IndexedComputedColumnIsNotAMatchOnceTheLiteralIsParameterized(string statement, bool fires)
+    {
+        var sql = $"""
+            CREATE TABLE dbo.Plus (Id INT NOT NULL PRIMARY KEY, B INT NOT NULL, Comp AS (B + 1) PERSISTED);
+            GO
+            CREATE INDEX IX_Plus_B ON dbo.Plus (B);
+            CREATE INDEX IX_Plus_Comp ON dbo.Plus (Comp);
+            GO
+            {statement}
+            """;
+
+        Assert.Equal(fires, ScanSqlWithCatalog(sql).Count > 0);
+    }
+
     private static IReadOnlyList<SargabilityFinding> ScanWithDeterministicComputedColumns(string sql, bool deterministic)
     {
         var result = SqlScriptParser.ParseText("test.sql", sql);
@@ -73,8 +94,9 @@ public sealed partial class NonSargablePredicateScannerTests
     }
 
     [Theory]
-    [InlineData("S + 'x' = 'abx'", false)]
-    [InlineData("S + N'x' = N'abx'", true)]
+    [InlineData("S + 'x' = 'abx'", true)]
+    [InlineData("S + 'x' = 'abx' OPTION (RECOMPILE)", false)]
+    [InlineData("S + N'x' = N'abx' OPTION (RECOMPILE)", true)]
     public void ExpressionMatchingAnIndexedComputedColumn_DistinguishesNationalFromNonNationalLiterals(string predicate, bool fires)
     {
         var findings = ScanSqlWithCatalog(

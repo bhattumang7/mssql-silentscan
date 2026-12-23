@@ -232,6 +232,25 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         CREATE STATISTICS ST_OjC ON dbo.OjC (k) WITH FULLSCAN;
         CREATE STATISTICS ST_OjD ON dbo.OjD (k) WITH FULLSCAN;
         GO
+        CREATE TABLE dbo.RcA (k INT NOT NULL, x INT NOT NULL, z INT NOT NULL, v INT NOT NULL);
+        CREATE TABLE dbo.RcB (k INT NOT NULL, y INT NOT NULL, w INT NOT NULL, v INT NOT NULL);
+        GO
+        INSERT dbo.RcA (k, x, z, v)
+        SELECT n, n % 7, n % 4, n % 1000 FROM (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+            FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+        INSERT dbo.RcB (k, y, w, v)
+        SELECT n % 100, n % 11, n % 5, n % 1000 FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+            FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+        GO
+        CREATE STATISTICS sk ON dbo.RcA (k) WITH FULLSCAN;
+        CREATE STATISTICS sx ON dbo.RcA (x) WITH FULLSCAN;
+        CREATE STATISTICS sz ON dbo.RcA (z) WITH FULLSCAN;
+        CREATE STATISTICS sv ON dbo.RcA (v) WITH FULLSCAN;
+        CREATE STATISTICS sk ON dbo.RcB (k) WITH FULLSCAN;
+        CREATE STATISTICS sy ON dbo.RcB (y) WITH FULLSCAN;
+        CREATE STATISTICS sw ON dbo.RcB (w) WITH FULLSCAN;
+        CREATE STATISTICS sv ON dbo.RcB (v) WITH FULLSCAN;
+        GO
         """;
 
     [Theory]
@@ -869,6 +888,10 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
     [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k LEFT JOIN dbo.OjD d ON d.k = a.k JOIN dbo.OjC c ON c.k = a.k", "")]
     [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = a.k AND ISNULL(b.g, c.k) = c.k", "")]
     [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k INNER HASH JOIN dbo.OjC c ON c.k = a.k", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = a.k", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjD d ON a.k = d.k JOIN dbo.OjC c ON c.k = d.k", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = b.k WHERE a.g = 3", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a CROSS JOIN dbo.OjB b CROSS JOIN dbo.OjC c", "")]
     public async Task RearrangedJoinTreeRowsMatchServerWithBothEstimators(string sql, string orderHint)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -884,6 +907,37 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
             var ours = OurJoinRows(sql + order, catalog, options);
             Assert.True(Math.Abs(ours - server) <= (server * 0.0001) + 0.01, $"{sql}{orderHint} {options.Estimator} server={server} ours={ours}");
         }
+    }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjD d ON d.k = a.k JOIN dbo.OjC c ON c.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k LEFT JOIN dbo.OjD d ON d.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k LEFT JOIN dbo.OjB b ON b.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k LEFT JOIN dbo.OjD d ON d.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.OjD d WHERE d.k = a.k)")]
+    public async Task OuterAndAntiJoinRowsMatchServer(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(170));
+        Assert.True(Math.Abs(ours - server) <= (server * 0.0001) + 0.01, $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a LEFT JOIN dbo.RcB AS b ON a.k = b.k AND a.x < b.y AND a.z <> b.w")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a FULL JOIN dbo.RcB AS b ON a.k = b.k AND a.x < b.y AND a.z <> b.w")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a FULL JOIN dbo.RcB AS b ON a.k = b.k AND a.x < b.y AND a.z < b.w")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a FULL JOIN dbo.RcB AS b ON a.k = b.k AND a.z = 1 AND a.x = 1")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a FULL JOIN dbo.RcB AS b ON a.k = b.k AND b.w = 1 AND b.y = 1")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a FULL JOIN dbo.RcB AS b ON a.k = b.k AND a.z > 1")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a INNER JOIN dbo.RcB AS b ON a.k = b.k AND a.v <> b.v")]
+    [InlineData("SELECT a.k FROM dbo.RcA AS a LEFT JOIN dbo.RcB AS b ON a.k = b.k AND a.v <> b.v")]
+    public async Task LegacyColumnComparisonJoinEstimateMatchesServer(string sql)
+    {
+        var (server, ours) = await LegacyRowsAsync(sql, false);
+
+        Assert.True(Math.Abs(ours - server) <= (server * 0.001) + 0.01, $"{sql} server={server} ours={ours}");
     }
 
     private async Task<(double Server, double Ours)> LegacyRowsAsync(string sql, bool forceOrder)

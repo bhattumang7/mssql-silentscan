@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.Predicates.Normalization;
 
@@ -248,7 +249,10 @@ public static class IndexHintScanner
             foreach (var value in hint.IndexValues)
             {
                 var hintedId = value.ValueExpression is IntegerLiteral literal && int.TryParse(literal.Value, CultureInfo.InvariantCulture, out var id) ? id : (int?)null;
-                if (FindKeyedIndex(table, value.Identifier?.Value, hintedId) is not { Name: { } indexName } matchedIndex)
+                var named = hintedId is { } number ? new IndexHint(null, number) : new IndexHint(value.Value, -1);
+                if (IndexHintResolution.Lookup(table, named, catalog.IdentifierComparer)
+                    is not { Name: { } indexName, KeyColumns.Count: > 0, IsDisabled: false } matchedIndex
+                    || hintedId == 1 && matchedIndex.IsColumnstore)
                 {
                     continue;
                 }
@@ -271,12 +275,6 @@ public static class IndexHintScanner
             }
         }
 
-
-        private CatalogIndex? FindKeyedIndex(CatalogTable table, string? hintedName, int? hintedId) =>
-            table.Indexes.FirstOrDefault(i => i.KeyColumns.Count > 0 && !i.IsDisabled
-                && (hintedId is { } id
-                    ? i.IndexId == id || id == 1 && i.IsClustered && !i.IsColumnstore
-                    : catalog.IdentifierComparer.Equals(i.Name, hintedName)));
 
         private bool IsCoveringScanWithNoPredicate(
             CatalogIndex index, CatalogTable table,

@@ -1408,7 +1408,7 @@ public sealed partial class LiveCatalogReader
                    CONVERT(nvarchar(40), CONVERT(decimal(38,0), idc.last_value)), c.encryption_type,
                    c.is_masked, mc.masking_function, c.generated_always_type, c.is_hidden,
                    CONVERT(bit, ISNULL(COLUMNPROPERTY(c.object_id, c.name, 'IsDeterministic'), 0)),
-                   c.is_sparse
+                   c.is_sparse, cc.definition
             FROM sys.columns c
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
             LEFT JOIN sys.types bt ON bt.user_type_id = ty.system_type_id AND ty.is_user_defined = 1 AND ty.is_assembly_type = 0 AND ty.is_table_type = 0
@@ -1481,7 +1481,8 @@ public sealed partial class LiveCatalogReader
             IsGeneratedAlwaysPeriod: generatedAlwaysType is 1 or 2,
             IsHidden: reader.GetBoolean(21),
             IsDeterministic: reader.GetBoolean(22),
-            IsSparse: reader.GetBoolean(23));
+            IsSparse: reader.GetBoolean(23),
+            ComputedDefinitionText: await ReadNullableStringAsync(reader, 24, cancellationToken));
         return (objectId, column);
     }
 
@@ -2514,6 +2515,7 @@ public sealed partial class LiveCatalogReader
                     PartitioningColumnName: row.PartitioningColumnName,
                     KeyColumnIsDescendingRaw: [.. orderedKeys.Select(k => k.IsDescending)],
                     FilterDefinition: kv.Value.FilterDefinition,
+                    IndexId: kv.Key.IndexId,
                     PageCount: pageCount);
             })];
         }

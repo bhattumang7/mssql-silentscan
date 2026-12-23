@@ -20,6 +20,18 @@ internal sealed class EngineSqlSortOrder
 
     public const int MaxInterpolatedWideBytes = 0x40;
 
+    public const int RawBinarySortId = -4;
+
+    public const int MaxInterpolatedRawBytes = 0x100;
+
+    private static readonly int[] GuidByteOrder = [10, 11, 12, 13, 14, 15, 8, 9, 6, 7, 4, 5, 0, 1, 2, 3];
+
+    public static byte[] GuidKeyBytes(Guid value)
+    {
+        var stored = value.ToByteArray();
+        return [.. GuidByteOrder.Select(index => stored[index])];
+    }
+
     private static readonly Dictionary<int, EngineSqlSortOrder> Orders = LoadEmbedded();
 
     private readonly byte[] _direct;
@@ -308,7 +320,7 @@ internal sealed class EngineSqlSortOrder
         bytes = [];
         foreach (var unit in text)
         {
-            if (unit >= 0x80)
+            if (unit is >= (char)0x80 and not ((char)0xfe or (char)0xff))
             {
                 return false;
             }
@@ -428,7 +440,7 @@ internal sealed class EngineSqlSortOrder
     {
         fraction = 0.5;
         EngineSqlSortOrder? order = null;
-        if (sortId != BinarySortId && !TryGet(sortId, out order))
+        if (sortId is not (BinarySortId or WideBinarySortId or WideBinary2SortId or RawBinarySortId) && !TryGet(sortId, out order))
         {
             return false;
         }
@@ -447,11 +459,13 @@ internal sealed class EngineSqlSortOrder
             high = order.Normalize(high, padded);
         }
 
-        fraction = AccumulatedFraction(low, value, high);
+        fraction = AccumulatedFraction(low, value, high, order is not null);
         return true;
     }
 
-    private static double AccumulatedFraction(byte[] low, byte[] value, byte[] high)
+    private const byte SharedKeyPrefix = 0x0e;
+
+    private static double AccumulatedFraction(byte[] low, byte[] value, byte[] high, bool passesOverSharedPrefixes)
     {
         var limit = Math.Min(low.Length, Math.Min(high.Length, value.Length));
         var index = 0;
@@ -473,8 +487,14 @@ internal sealed class EngineSqlSortOrder
         var lowNumber = 0.0;
         var highNumber = 0.0;
         var valueNumber = 0.0;
-        for (var taken = 0; index < limit && taken < 8; index++, taken++)
+        for (var taken = 0; index < limit && taken < 8; index++)
         {
+            if (passesOverSharedPrefixes && low[index] == high[index] && low[index] == SharedKeyPrefix)
+            {
+                continue;
+            }
+
+            taken++;
             lowNumber = lowNumber * 256.0 + low[index];
             highNumber = highNumber * 256.0 + high[index];
             valueNumber = valueNumber * 256.0 + value[index];
@@ -716,14 +736,26 @@ internal readonly record struct SqlSortString(string Text, int SortId, byte[]? B
             return EngineSqlSortOrder.TryRawBytes(Text, truncateToInterpolationWidth, out bytes);
         }
 
-        bytes = truncateToInterpolationWidth && Bytes.Length > EngineSqlSortOrder.MaxInterpolatedBytes
-            ? Bytes[..EngineSqlSortOrder.MaxInterpolatedBytes]
+        var width = SortId == EngineSqlSortOrder.RawBinarySortId
+            ? EngineSqlSortOrder.MaxInterpolatedRawBytes
+            : EngineSqlSortOrder.MaxInterpolatedBytes;
+        bytes = truncateToInterpolationWidth && Bytes.Length > width
+            ? Bytes[..width]
             : Bytes;
         return true;
     }
 
     public int CompareTo(SqlSortString other)
     {
+        if (SortId == EngineSqlSortOrder.RawBinarySortId && Bytes is { } raw && other.Bytes is { } otherRaw)
+        {
+            var common = Math.Min(raw.Length, otherRaw.Length);
+            var sign = raw.AsSpan(0, common).SequenceCompareTo(otherRaw.AsSpan(0, common));
+            return sign != 0
+                ? Math.Sign(sign)
+                : raw.AsSpan(common).ContainsAnyExcept((byte)0) ? 1 : otherRaw.AsSpan(common).ContainsAnyExcept((byte)0) ? -1 : 0;
+        }
+
         if (SortId == EngineSqlSortOrder.WideBinarySortId)
         {
             return EngineSqlSortOrder.CompareWideBinary(Text, other.Text);

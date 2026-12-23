@@ -152,6 +152,73 @@ public sealed class RowGoalCostOracleTests : IAsyncLifetime
         AssertWithinRatio("outer hash probe goal", join.Children[1].ActiveRowGoal, D(serverProbe, "EstimateRows"), 1e-3);
     }
 
+    [Fact]
+    public async Task OperatorsUnderARowGoal_RootSubtreeCost_MatchesShowplan()
+    {
+        (string Select, string Hints, PhysicalOperatorKind Kind)[] shapes =
+        [
+            ("b.y, a.x FROM dbo.HjB b JOIN dbo.HjA a ON a.k = b.k", "HASH JOIN, FORCE ORDER, MAXDOP 1", PhysicalOperatorKind.HashJoin),
+            ("t.Id, u.K FROM dbo.T t JOIN dbo.U u ON t.Id = u.Id", "MERGE JOIN, MAXDOP 1", PhysicalOperatorKind.MergeJoin),
+            ("t.Id, u.K FROM dbo.T t JOIN dbo.U u ON u.Id = t.Id", "LOOP JOIN, FORCE ORDER, MAXDOP 1", PhysicalOperatorKind.NestedLoopsJoin),
+            ("a.k, COUNT(*) AS c FROM dbo.HjA a GROUP BY a.k", "ORDER GROUP, MAXDOP 1", PhysicalOperatorKind.StreamAggregate),
+            ("a.k, a.x FROM dbo.HjA a ORDER BY a.x", "MAXDOP 1", PhysicalOperatorKind.Sort),
+        ];
+        (string Top, string Fast)[] goals = [("TOP (1) ", ""), ("TOP (10) ", ""), ("TOP (100) ", ""), ("", "FAST 10, ")];
+        var cs = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(cs).ReadAsync();
+        var failures = new List<string>();
+        foreach (var (select, hints, kind) in shapes)
+        {
+            foreach (var (top, fast) in goals)
+            {
+                var sql = $"SELECT {top}{select} OPTION ({fast}{hints})";
+                var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
+                Assert.False(parsed.HasErrors);
+                var statement = Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
+                    ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+                var result = CascadesEngine.Optimize(statement, catalog, CardinalityModelOptions.New(170), CostModelContext.From(catalog, statementMaxDop: 1));
+                Assert.NotNull(result.Plan);
+                var server = (await GetPlanAsync(cs, sql)).Descendants(Ns + "RelOp").First();
+                var expected = D(server, "EstimatedTotalSubtreeCost");
+                var actual = result.Plan!.Cost.SubtreeCost;
+                if (!Contains(result.Plan, kind) || Math.Abs(actual - expected) > Math.Max(1e-6, expected * 0.03))
+                {
+                    failures.Add($"{sql}: SilentScan={actual:F7} ({result.Plan.Signature()}), SQLServer={expected:F7}");
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP (10) a.x FROM dbo.HjA a WHERE EXISTS (SELECT 1 FROM dbo.HjB b WHERE b.k = a.k) OPTION (HASH JOIN, MAXDOP 1)")]
+    [InlineData("SELECT a.x FROM dbo.HjA a WHERE EXISTS (SELECT 1 FROM dbo.HjB b WHERE b.k = a.k) OPTION (HASH JOIN, MAXDOP 1)")]
+    [InlineData("SELECT t.K FROM dbo.T t WHERE t.Id = 1 ORDER BY t.Pad OPTION (MAXDOP 1)")]
+    [InlineData("SELECT TOP (1) a.x, b.y FROM dbo.HjA a JOIN dbo.HjB b ON a.k = b.k OPTION (HASH JOIN, FORCE ORDER, MAXDOP 1)")]
+    public async Task SemiJoinSortAndHashShapes_RootSubtreeCost_MatchesShowplan(string sql)
+    {
+        var cs = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(cs).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("oracle.sql", sql);
+        Assert.False(parsed.HasErrors);
+        var select = Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
+            ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
+        var result = CascadesEngine.Optimize(select, catalog, CardinalityModelOptions.New(170), CostModelContext.From(catalog, statementMaxDop: 1));
+        Assert.NotNull(result.Plan);
+        var server = (await GetPlanAsync(cs, sql)).Descendants(Ns + "RelOp").ToList();
+
+        if (server.TrueForAll(o => o.Attribute("PhysicalOp")!.Value != "Sort"))
+        {
+            Assert.False(Contains(result.Plan!, PhysicalOperatorKind.Sort), result.Plan!.Signature());
+        }
+
+        AssertWithinRatio("root subtree", result.Plan!.Cost.SubtreeCost, D(server[0], "EstimatedTotalSubtreeCost"), 0.03);
+    }
+
+    private static bool Contains(PhysicalPlanNode node, PhysicalOperatorKind kind) =>
+        node.Kind == kind || node.Children.Any(child => Contains(child, kind));
+
     private async Task<(PhysicalPlanNode Plan, XElement ServerTop)> OptimizeBothAsync(string sql)
     {
         var cs = Options.BuildConnectionString(_databaseName);

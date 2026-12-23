@@ -47,7 +47,12 @@ public sealed record HashJoinOptions(
     int? ProbeDistributionCount = null,
     double? BuildRecordWidth = null,
     double? ProbeRecordWidth = null,
-    IReadOnlyList<FrequentValuePair>? FrequentValues = null);
+    IReadOnlyList<FrequentValuePair>? FrequentValues = null,
+    HashJoinRowGoal? RowGoal = null,
+    bool SingleBitKey = false,
+    double PredicateUnits = 0.0,
+    JoinWithoutResidualEstimate? WithoutResidual = null,
+    int? BitmapExponent = null);
 
 public sealed record MergeJoinOptions(
     JoinKind Kind = JoinKind.Inner,
@@ -58,7 +63,8 @@ public sealed record MergeJoinOptions(
     int KeyColumnCount = 1,
     bool HasResidual = false,
     JoinWithoutResidualEstimate? WithoutResidual = null,
-    IReadOnlyList<MergeFrequentValue>? FrequentValues = null);
+    IReadOnlyList<MergeFrequentValue>? FrequentValues = null,
+    double PredicateUnits = 0.0);
 
 public sealed record SortOptions(
     bool IsTopNSort = false,
@@ -412,18 +418,33 @@ public static class OperatorCostModel
         }
 
         chain = Saturate(Saturate(chain) / buildDop);
-        if (chain < 1.0)
+        if (chain < 1.0 || opts.BatchMode)
         {
             chain = 1.0;
         }
 
         var matchRows = Math.Max(0.0, outputRows);
+        if (opts.WithoutResidual is not null)
+        {
+            var cards = RowGoalModel.CalcCardWithoutResidualPredicate(
+                RowGoalModel.EngineJoinType(opts.Kind), matchRows, matchRows, opts.BitmapExponent, opts.WithoutResidual);
+            matchRows = Math.Max(matchRows, Saturate(Saturate(cards.B + cards.A) + cards.C));
+        }
+
         double rawCpu;
-        if (opts.HashKeyColumns == 1 && opts.FrequentValues is { Count: > 0 } frequentPairs)
+        double firstBuild;
+        double firstProbeAndMatch;
+        double firstFrequentBuild = 0.0;
+        double firstFrequentProbe = 0.0;
+        double firstFrequentMatch = 0.0;
+        var neededCard = Math.Max(matchRows, opts.RowGoal?.NeededCard ?? matchRows);
+        var firstShare = 1.0 / Math.Max(1.0, Math.Min(probeRows, neededCard));
+        if (opts.HashKeyColumns == 1 && !opts.BatchMode && opts.FrequentValues is { Count: > 0 } frequentPairs)
         {
             double totalFreqBuild = 0.0;
             double totalFreqProbe = 0.0;
             var threadFreqCpu = new double[buildDop];
+            var threadFreqParts = new HashRowCpu[buildDop];
             var threadIdx = 0;
             foreach (var pair in frequentPairs)
             {
@@ -432,8 +453,11 @@ public static class OperatorCostModel
                 var mFreq = bFreq * pFreq;
                 totalFreqBuild += bFreq;
                 totalFreqProbe += pFreq;
-                var pairCpu = HashPerRowCpu(bFreq, pFreq, mFreq, chain, widthSteps, extraKeys, opts.Kind);
-                threadFreqCpu[threadIdx] = Saturate(threadFreqCpu[threadIdx] + pairCpu);
+                var pairParts = HashPerRowCpu(bFreq, pFreq, mFreq, 0.0, widthSteps, extraKeys, opts.Kind);
+                var held = threadFreqParts[threadIdx];
+                var heldProbe = opts.SingleBitKey ? held.Probe / 2.0 : held.Probe;
+                threadFreqCpu[threadIdx] = Saturate(threadFreqCpu[threadIdx] - (held.Probe - heldProbe) + pairParts.Total);
+                threadFreqParts[threadIdx] = new HashRowCpu(Saturate(held.Build + pairParts.Build), Saturate(heldProbe + pairParts.Probe), Saturate(held.Match + pairParts.Match));
                 threadIdx = threadIdx + 1 == buildDop ? 0 : threadIdx + 1;
             }
 
@@ -441,18 +465,31 @@ public static class OperatorCostModel
             totalFreqProbe = Math.Min(probeRows, totalFreqProbe);
             var nonFreqBuild = Math.Max(0.0, buildRows - totalFreqBuild);
             var nonFreqProbe = Math.Max(0.0, probeRows - totalFreqProbe);
-            var matchFloor = Saturate(chain * Saturate(probeRows / probeDop));
+            var nonFreqChain = Saturate(nonFreqBuild / buckets);
+            if (opts.BuildKeysDistinct)
+            {
+                nonFreqChain /= 2.0;
+            }
+
+            nonFreqChain = Math.Max(1.0, Saturate(nonFreqChain / buildDop));
+            var matchFloor = Saturate(nonFreqChain * Saturate(probeRows / probeDop));
             var nonFreqCpu = HashPerRowCpu(
                 Saturate(nonFreqBuild / buildDop),
                 Saturate(nonFreqProbe / probeDop),
                 Math.Max(Saturate(matchRows / dop), matchFloor),
-                chain,
+                nonFreqChain,
                 widthSteps,
                 extraKeys,
                 opts.Kind);
             var maxFreqCpu = threadFreqCpu.Max();
+            var maxFreqParts = threadFreqParts[Array.IndexOf(threadFreqCpu, maxFreqCpu)];
             var outputCpu = Saturate(matchRows * CostConstants.HashOutputCpuPerRow);
-            rawCpu = Saturate(Saturate(nonFreqCpu + maxFreqCpu) + outputCpu);
+            rawCpu = Saturate(Saturate(nonFreqCpu.Total + maxFreqCpu) + outputCpu);
+            firstBuild = nonFreqCpu.Build;
+            firstProbeAndMatch = Saturate(Saturate(firstShare * nonFreqCpu.Probe) + Saturate(firstShare * nonFreqCpu.Match));
+            firstFrequentBuild = maxFreqParts.Build;
+            firstFrequentProbe = maxFreqParts.Probe;
+            firstFrequentMatch = maxFreqParts.Match;
         }
         else
         {
@@ -469,35 +506,67 @@ public static class OperatorCostModel
 
             var perRowCpu = HashPerRowCpu(buildRowsPerThread, probeCpuRows, matchPerThread, chain, widthSteps, extraKeys, opts.Kind);
             var outputCpu = Saturate(matchRows * CostConstants.HashOutputCpuPerRow);
-            rawCpu = Saturate(perRowCpu + outputCpu);
+            rawCpu = Saturate(perRowCpu.Total + outputCpu);
+            firstBuild = perRowCpu.Build;
+            firstProbeAndMatch = Saturate(Saturate(firstShare * perRowCpu.Probe) + Saturate(firstShare * perRowCpu.Match));
+        }
+
+        var firstCpu = Saturate(Saturate(firstBuild + firstProbeAndMatch) + firstFrequentBuild);
+        firstCpu = Saturate(firstCpu + Saturate(firstShare * firstFrequentProbe));
+        firstCpu = Saturate(firstCpu + Saturate(firstShare * firstFrequentMatch));
+        firstCpu = Saturate(firstCpu + CostConstants.HashOutputCpuPerRow);
+        if (firstCpu > rawCpu)
+        {
+            firstCpu = rawCpu;
         }
 
         if (!opts.FastHash && !opts.BatchMode)
         {
             rawCpu = Saturate(rawCpu * CostConstants.HashSlowKeyCpuFactor);
+            firstCpu = Saturate(firstCpu * CostConstants.HashSlowKeyCpuFactor);
         }
 
         rawCpu = Saturate(rawCpu + CostConstants.HashStartupCpu);
+        firstCpu = Saturate(firstCpu + CostConstants.HashStartupCpu);
 
-        var spillIo = HashSpillIo(buildRows, probeRows, buildWidth, probeWidth, buildDop, probeDop, memoryBytes);
+        var spillIo = opts.BatchMode ? 0.0 : HashSpillIo(buildRows, probeRows, buildWidth, probeWidth, buildDop, probeDop, memoryBytes);
+        var predicateCost = Saturate(opts.PredicateUnits * CostConstants.ScalarCpuPerUnit);
 
         var grant = MemoryGrantCalculator.EstimateHashGrant(Math.Max(1.0, buildRows), build.RowBytes, Math.Max(1.0, probeRows), probe.RowBytes, opts.BatchMode, isHashJoin: true, dop: dop);
 
         if (opts.BatchMode)
         {
-            spillIo /= 3.0;
             var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
             rawCpu /= speedup;
+            firstCpu /= speedup;
         }
 
-        var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo;
+        var subtree = build.Cost.SubtreeCost + probe.Cost.SubtreeCost + rawCpu + spillIo + predicateCost;
         var subtreeIo = build.Cost.EffectiveSubtreeIoCost + probe.Cost.EffectiveSubtreeIoCost + spillIo;
         var totalGrant = grant.DesiredKb + Math.Max(build.Cost.MemoryGrantKb, probe.Cost.MemoryGrantKb);
         var totalSpill = build.Cost.SpillIoCost + probe.Cost.SpillIoCost + spillIo;
-        return new OperatorCost(spillIo, rawCpu, subtree, totalGrant, totalSpill, grant.DesiredKb, subtreeIo);
+        if (opts.RowGoal is not { Goal: > 0.0 } rowGoal)
+        {
+            return new OperatorCost(spillIo, rawCpu, subtree, totalGrant, totalSpill, grant.DesiredKb, subtreeIo);
+        }
+
+        var lines = HashJoinCombineCost.Combine(new HashJoinCombineInput(
+            build.Cost,
+            probe.Cost,
+            new CpuIo(firstCpu, spillIo),
+            new CpuIo(rawCpu, spillIo),
+            outputRows,
+            rowGoal,
+            predicateCost));
+        return new OperatorCost(spillIo, rawCpu, lines.InitialAtGoal(rowGoal.Goal), totalGrant, totalSpill, grant.DesiredKb, subtreeIo, lines);
     }
 
-    private static double HashPerRowCpu(
+    private readonly record struct HashRowCpu(double Build, double Probe, double Match)
+    {
+        public double Total => Saturate(Saturate(Probe + Build) + Match);
+    }
+
+    private static HashRowCpu HashPerRowCpu(
         double buildRowsPerThread,
         double probeRowsPerThread,
         double matchRowsPerThread,
@@ -519,7 +588,7 @@ public static class OperatorCostModel
 
         var probeCpu = Saturate(CostConstants.HashProbeCpuPerRow * probeRowsPerThread);
         var matchCpu = Saturate(CostConstants.HashMatchCpuPerRow * effectiveMatch);
-        return Saturate(Saturate(probeCpu + buildCpu) + matchCpu);
+        return new HashRowCpu(buildCpu, probeCpu, matchCpu);
     }
 
     private static double Saturate(double value)
@@ -662,8 +731,10 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var opts = options ?? new MergeJoinOptions();
+        var predicateCost = opts.PredicateUnits * CostConstants.ScalarCpuPerUnit;
         var combined = MergeJoinCostModel.Combine(new MergeJoinCombineInput
         {
+            ScalarSubtreeCost = predicateCost,
             Local = new MergeJoinLocalInput
             {
                 EngineJoinType = RowGoalModel.EngineJoinType(opts.Kind),
@@ -689,7 +760,7 @@ public static class OperatorCostModel
         var local = combined.Local.Last;
         var subtree = opts.RowGoal > 0.0
             ? combined.Lines.InitialAtGoal(opts.RowGoal)
-            : left.Cost.SubtreeCost + right.Cost.SubtreeCost + local.Cpu + local.Io;
+            : left.Cost.SubtreeCost + right.Cost.SubtreeCost + local.Cpu + local.Io + (opts.Kind == JoinKind.RightSemi ? predicateCost : 0.0);
         var subtreeIo = left.Cost.EffectiveSubtreeIoCost + right.Cost.EffectiveSubtreeIoCost + local.Io;
         var maxGrant = left.Cost.MemoryGrantKb + right.Cost.MemoryGrantKb;
         return new OperatorCost(local.Io, local.Cpu, subtree, maxGrant, left.Cost.SpillIoCost + right.Cost.SpillIoCost, 0.0, subtreeIo, combined.Lines);
@@ -726,41 +797,51 @@ public static class OperatorCostModel
             cpuPerUnit = CostConstants.SortBaseCpuPerUnit + CostConstants.SortCacheMissPenaltyPerUnit;
         }
 
-        var isInMemoryTopN = opts.IsTopNSort && opts.TopN is > 0 and <= 100;
-        var effectiveSortRows = isInMemoryTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
-        var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
-        var startupCpu = opts.BatchMode ? CostConstants.SortStartupCpu : CostConstants.SortStartupCpu / dop;
-        var sortWorkCpu = (safeBytes * 1e-9 + cpuPerUnit * work) / dop;
-        var rereadWorkCpu = cpuPerUnit * work / dop;
-
-        var grant = MemoryGrantCalculator.EstimateSortGrant(effectiveSortRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
+        var outputRows = opts.OutputRows ?? (opts.IsTopNSort && opts.TopN is > 0 ? Math.Min(safeIn, opts.TopN.Value) : safeIn);
         var effectiveGrantKb = opts.MemoryGrantOverrideKb ?? (ctx.AvailableMemoryBytes / 1024.0);
-        var spillIo = MemoryGrantCalculator.EstimateSortSpillIo(effectiveSortRows, safeBytes, effectiveGrantKb, dop) / dop;
+        var memoryPages = Math.Max(2.0, effectiveGrantKb * 1024.0 / CostConstants.PageSizeBytes);
+        var pages = Math.Ceiling((safeIn + outputRows) / 2.0 / SortRowsPerPage(safeBytes));
+        var passes = pages >= 1.0 ? Math.Max(0.0, Math.Ceiling(Math.Log(pages) / Math.Log(memoryPages)) - 1.0) : 0.0;
+        var spills = passes > 0.0;
+        var rowsPerMemoryPage = safeIn / memoryPages;
+        var work = safeIn * Math.Log2(spills && rowsPerMemoryPage >= 2.0 ? rowsPerMemoryPage : safeIn);
 
-        var nonSpillIo = opts.BatchMode ? CostConstants.SortIoPerPage : CostConstants.SortIoPerPage / dop;
-        var io = spillIo > 0.0 ? spillIo : nonSpillIo;
+        var io = (spills ? pages * passes : 1.0) * CostConstants.SortIoPerPage;
         if (opts.BatchMode)
         {
             io /= 3.0;
-            var speedup = dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
-            sortWorkCpu /= speedup;
-            rereadWorkCpu /= speedup;
+            cpuPerUnit /= dop > 1 ? CostConstants.BatchModeCpuSpeedup : CostConstants.BatchModeSerialCpuSpeedup;
         }
 
-        var cpu = startupCpu + sortWorkCpu;
+        io /= dop;
+        var spillIo = spills ? io : 0.0;
+        var startupCpu = CostConstants.SortStartupCpu / dop;
+        var sortWorkCpu = cpuPerUnit * work / dop;
+        var rowCopyCpu = safeBytes * 1e-9 / dop;
+
+        var grantRows = opts.IsTopNSort && opts.TopN is > 0 and <= 100 ? Math.Min(safeIn, Math.Max(1.0, opts.TopN.Value)) : safeIn;
+        var grant = MemoryGrantCalculator.EstimateSortGrant(grantRows, safeBytes, opts.IsTopNSort, opts.TopN, opts.BatchMode, dop: dop);
+
+        var cpu = startupCpu + sortWorkCpu + rowCopyCpu;
         var lines = childCost.Lines is null
             ? null
             : SortLines(
                 childCost.Lines,
                 new CpuIo(cpu, io),
-                new CpuIo(startupCpu + rereadWorkCpu, io),
-                opts.OutputRows ?? (opts.IsTopNSort && opts.TopN is > 0 ? Math.Min(safeIn, opts.TopN.Value) : safeIn),
+                new CpuIo(startupCpu + sortWorkCpu, io),
+                outputRows,
                 opts.ChildHasUnboundParameters);
 
         var subtree = childCost.SubtreeCost + cpu + io;
         var subtreeIo = childCost.EffectiveSubtreeIoCost + io;
         var totalGrant = grant.DesiredKb + childCost.MemoryGrantKb;
         return new OperatorCost(io, cpu, subtree, totalGrant, childCost.SpillIoCost + spillIo, grant.DesiredKb, subtreeIo, lines);
+    }
+
+    private static double SortRowsPerPage(int rowBytes)
+    {
+        var recordBytes = rowBytes + (int)CostConstants.SortOverheadBytesPerRow;
+        return recordBytes - 1 > 0x1f7a ? 1.0 : Math.Max(1.0, Math.Floor(8060.0 / recordBytes));
     }
 
     private static OptCostLines SortLines(OptCostLines child, CpuIo initial, CpuIo reread, double card, bool childHasUnboundParameters)
@@ -785,7 +866,7 @@ public static class OperatorCostModel
         ArgumentNullException.ThrowIfNull(ctx);
 
         var safeIn = Math.Max(1.0, inputRows);
-        var safeOut = Math.Max(1.0, outputGroups);
+        var safeOut = Math.Min(Math.Max(1.0, outputGroups), safeIn);
         var dop = Math.Max(1, ctx.EffectiveDop);
 
         var cpu = (safeIn * CostConstants.StreamAggCpuPerInputRow

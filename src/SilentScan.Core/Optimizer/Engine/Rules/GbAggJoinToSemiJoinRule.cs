@@ -56,6 +56,7 @@ public sealed class GbAggJoinToSemiJoinRule : IEngineRule
             }
 
             var semiJoin = join with { Kind = JoinKind.LeftSemi };
+            context.Memo.MarkFromAggregateJoin(new EngineGroupExpr(semiJoin, EquatableList.Of(leftId, rightId)));
             if (leftProps.OutputCols.IsSubsetOf(ColRefSet.From(gb.OutputCols)))
             {
                 yield return EngineSubstitute.FromLogical(

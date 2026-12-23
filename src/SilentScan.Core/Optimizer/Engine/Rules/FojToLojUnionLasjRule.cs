@@ -12,14 +12,15 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
 
     public EngineRuleKind Kind => EngineRuleKind.Exploration;
 
-    public EngineStages Stages => EngineStages.Search2;
+    public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 7;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelJoin { Kind: JoinKind.FullOuter, IsApply: false } join
         && expr.ChildGroupIds.Count == 2
-        && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual)
+        && (join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal && !p.IsNullSafeEqual)
+            || !join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal))
         && !IsRemotableGroup(context.Memo.GetGroup(expr.ChildGroupIds[0]))
         && !IsRemotableGroup(context.Memo.GetGroup(expr.ChildGroupIds[1]));
 

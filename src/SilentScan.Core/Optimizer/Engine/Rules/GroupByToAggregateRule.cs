@@ -62,6 +62,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
                         new PhysicalPlanMetadata(HasAggregateExpressions: gb.HasAggregateExpressions) { GroupByColumns = gbColNames })
                     {
                         IsParallel = parallel,
+                        ActiveRowGoal = context.RequiredProperties.RowGoal,
                     };
                     yield return EngineSubstitute.FromPhysical(
                         new DeliveredPlan(permNode, permOrder, ColRefSet.Empty, parallel, IsBatchMode: false));
@@ -91,6 +92,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
                     new PhysicalPlanMetadata(HasAggregateExpressions: gb.HasAggregateExpressions) { GroupByColumns = gbColNames })
                 {
                     IsParallel = parallel,
+                    ActiveRowGoal = context.RequiredProperties.RowGoal,
                 };
                 yield return EngineSubstitute.FromPhysical(
                     new DeliveredPlan(streamNode, sortKeys, ColRefSet.Empty, parallel, IsBatchMode: false));

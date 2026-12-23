@@ -87,13 +87,20 @@ public sealed class AdaptiveJoinRule : IEngineRule
             isSeek: true,
             ctx);
 
-        OperatorCost HashAt(double outer) =>
-            OperatorCostModel.CostHashJoin(
+        OperatorCost HashAt(double outer, double rowGoal = 0.0)
+        {
+            var output = AdaptiveJoinThreshold.ScaledOutput(group.EstimatedRows, leftGroup.EstimatedRows, outer);
+            return OperatorCostModel.CostHashJoin(
                 new JoinChildInput(buildPlan.Node.Cost, outer, leftGroup.AverageRowBytes),
                 new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-                AdaptiveJoinThreshold.ScaledOutput(group.EstimatedRows, leftGroup.EstimatedRows, outer),
+                output,
                 ctx,
-                new HashJoinOptions(HashKeyColumns: Math.Max(1, eqCount), BatchMode: true));
+                EngineAccessHelper.UnderRowGoal(
+                    new HashJoinOptions(HashKeyColumns: Math.Max(1, eqCount), Kind: rowGoal > 0.0 ? join.Kind : JoinKind.Inner, BatchMode: true, PredicateUnits: HashJoinOptionsFactory.PredicateUnits(join)),
+                    rightGroup.EstimatedRows,
+                    output,
+                    rowGoal));
+        }
 
         var probePages = Math.Max(1.0, probeIndex.PageCount ?? 1.0);
 
@@ -124,7 +131,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
             yield break;
         }
 
-        var hashCost = HashAt(leftGroup.EstimatedRows);
+        var hashCost = HashAt(leftGroup.EstimatedRows, context.RequiredProperties.RowGoal);
         var nlCost = NestedLoopsAt(leftGroup.EstimatedRows);
         var chosenCost = leftGroup.EstimatedRows >= threshold ? hashCost : nlCost;
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
@@ -139,6 +146,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
         {
             IsParallel = parallel,
             IsBatchMode = true,
+            ActiveRowGoal = chosenCost.Lines is null ? 0.0 : context.RequiredProperties.RowGoal,
         };
 
         yield return EngineSubstitute.FromPhysical(

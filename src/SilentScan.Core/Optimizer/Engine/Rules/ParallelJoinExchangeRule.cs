@@ -16,7 +16,8 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
 
     public EngineStages Stages => EngineStages.Search1 | EngineStages.Search2;
 
-    public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 13;
+    public int Promise(EngineGroupExpr expr, EngineRuleContext context) =>
+        JoinImplementationPromise.ForHash(JoinOf(expr.Op)!, expr, context) - 1;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         JoinOf(expr.Op) is { } join
@@ -92,6 +93,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 ? EngineAccessHelper.EstimateWithoutResidual(join, eqPreds, leftGroup, rightGroup, context)
                 : null,
             OutputBitmapExponent = bitmapExponent == 0 ? null : bitmapExponent,
+            JoinPredicateUnits = HashJoinOptionsFactory.PredicateUnits(join),
         };
 
         (PhysicalPlanNode Build, PhysicalPlanNode Probe)? inputs = null;
@@ -117,7 +119,15 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 new JoinChildInput(pair.Probe.Cost, probeRows, rightGroup.AverageRowBytes),
                 outputRows,
                 ctx,
-                HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode));
+                EngineAccessHelper.UnderRowGoal(
+                    HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode) with
+                    {
+                        WithoutResidual = metadata.JoinWithoutResidual,
+                        BitmapExponent = metadata.OutputBitmapExponent,
+                    },
+                    probeRows,
+                    outputRows,
+                    context.RequiredProperties.RowGoal));
             var hashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
@@ -129,6 +139,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             {
                 IsParallel = true,
                 IsBatchMode = batchMode,
+                ActiveRowGoal = hashCost.Lines is null ? 0.0 : context.RequiredProperties.RowGoal,
             };
 
             yield return EngineSubstitute.FromPhysical(
@@ -149,7 +160,15 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 new JoinChildInput(broadcastProbe.Cost, probeRows, rightGroup.AverageRowBytes),
                 outputRows,
                 ctx,
-                HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode));
+                EngineAccessHelper.UnderRowGoal(
+                    HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode) with
+                    {
+                        WithoutResidual = metadata.JoinWithoutResidual,
+                        BitmapExponent = metadata.OutputBitmapExponent,
+                    },
+                    probeRows,
+                    outputRows,
+                    context.RequiredProperties.RowGoal));
             var bHashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
@@ -161,6 +180,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             {
                 IsParallel = true,
                 IsBatchMode = batchMode,
+                ActiveRowGoal = bHashCost.Lines is null ? 0.0 : context.RequiredProperties.RowGoal,
             };
 
             yield return EngineSubstitute.FromPhysical(

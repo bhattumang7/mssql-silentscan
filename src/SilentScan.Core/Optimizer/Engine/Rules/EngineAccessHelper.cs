@@ -22,8 +22,16 @@ internal static class EngineAccessHelper
         !index.IsDisabled && !index.IsColumnstore && !index.IsXmlIndex && !index.IsSpatialIndex
         && !index.IsJsonIndex && !index.IsVectorIndex && !index.IsHash;
 
+    public static bool IsScanAllowedByHints(CatalogIndex index, LogGetTableHints? hints) =>
+        hints?.Resolved is { Heap: true, Indexes.Count: 0 } ? index.IsClustered : IsIndexAllowedByHints(index, hints);
+
     public static bool IsIndexAllowedByHints(CatalogIndex index, LogGetTableHints? hints)
     {
+        if (hints?.Resolved is { } resolved)
+        {
+            return resolved.Indexes.Contains(index);
+        }
+
         if (hints?.ForcedIndexes is not { Count: > 0 } forced)
         {
             return true;
@@ -311,6 +319,39 @@ internal static class EngineAccessHelper
         var cards = RowGoalModel.CalcCardWithoutResidualPredicate(joinType, outputCard, outputCard, bitmapExponent, withoutResidual);
         var goals = RowGoalModel.CalculateHashJoinProbeRowGoals(joinType, outputCard, outputCard, bitmapExponent, rowGoal, probeRows, cards, 0.0);
         return goals.ProbeRowGoal ?? 0.0;
+    }
+
+    public static HashJoinRowGoal ResolveHashJoinRowGoal(
+        JoinKind kind,
+        double probeRows,
+        double outputRows,
+        double rowGoal,
+        JoinWithoutResidualEstimate? withoutResidual = null,
+        int? bitmapExponent = null)
+    {
+        var joinType = RowGoalModel.EngineJoinType(kind);
+        var outputCard = Math.Max(1.0, outputRows);
+        var cards = RowGoalModel.CalcCardWithoutResidualPredicate(joinType, outputCard, outputCard, bitmapExponent, withoutResidual);
+        var goals = RowGoalModel.CalculateHashJoinProbeRowGoals(joinType, outputCard, outputCard, bitmapExponent, rowGoal, probeRows, cards, 0.0);
+        var needed = CorrelatedExecutionModel.Handle(cards.C + CorrelatedExecutionModel.Handle(cards.B + cards.A));
+        return new HashJoinRowGoal(rowGoal, goals.RowsPerOutput, needed);
+    }
+
+    public static HashJoinOptions UnderRowGoal(
+        HashJoinOptions options,
+        double probeRows,
+        double outputRows,
+        double rowGoal)
+    {
+        if (rowGoal <= 0.0)
+        {
+            return options;
+        }
+
+        return options with
+        {
+            RowGoal = ResolveHashJoinRowGoal(options.Kind, probeRows, outputRows, rowGoal, options.WithoutResidual, options.BitmapExponent),
+        };
     }
 
     public static bool HasResidual(RelJoin join, List<JoinColPredicate> eqPreds) =>
@@ -822,7 +863,7 @@ internal static class EngineAccessHelper
             seekCtx.Get.ColumnBindings,
             context.Memo.ColRefs,
             context.CeOptions.EffectiveCompatibilityLevel);
-        if (seekPred is null)
+        if (seekPred is null || !SeeksListedColumns(index, seekPred, seekCtx.Get))
         {
             return null;
         }
@@ -840,6 +881,14 @@ internal static class EngineAccessHelper
             new SeekPlanContext(seekCtx.Parallel, seekCtx.CostContext, context.Memo.ColRefs));
 
         return new DeliveredPlan(planNode, order, eqBound, seekCtx.Parallel, IsBatchMode: false);
+    }
+
+    private static bool SeeksListedColumns(CatalogIndex index, ScalarOp seekPredicate, RelGet get)
+    {
+        var listed = get.TableHints?.SeekColumnCount ?? 0;
+        var used = seekPredicate.UsedColRefs();
+        return index.KeyColumns.Take(listed).All(key => get.ColumnBindings.Any(binding =>
+            string.Equals(binding.ColumnName, key, StringComparison.OrdinalIgnoreCase) && used.Contains(binding.ColRef)));
     }
 
     internal readonly record struct SeekRuleContext(

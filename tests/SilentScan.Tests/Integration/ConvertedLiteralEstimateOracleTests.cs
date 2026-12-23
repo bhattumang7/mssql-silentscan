@@ -120,6 +120,48 @@ public sealed class ConvertedLiteralEstimateOracleTests(ConvertedLiteralEstimate
     }
 
     [Theory]
+    [InlineData("LEN(v) = 2", false, false)]
+    [InlineData("LEN(v) = 2", true, false)]
+    [InlineData("UPPER(v) = '5'", false, false)]
+    [InlineData("UPPER(v) = '5'", true, false)]
+    [InlineData("LOWER(v) = '5'", false, false)]
+    [InlineData("RTRIM(v) = '5'", false, false)]
+    [InlineData("UPPER(v) > '5'", false, false)]
+    [InlineData("ISNUMERIC(v) = 1", false, false)]
+    [InlineData("MONTH(dt) = 3", false, false)]
+    [InlineData("v = 5", false, true)]
+    [InlineData("LEN(v) = 2", false, true)]
+    [InlineData("LEN(v) <> 2", true, false)]
+    [InlineData("LEN(v) > 2", true, false)]
+    [InlineData("LEN(v) IN (1, 2)", true, false)]
+    [InlineData("LEN(v) NOT IN (1, 2)", true, false)]
+    [InlineData("LTRIM(v) = '5'", true, false)]
+    [InlineData("MONTH(dt) = 3", true, false)]
+    [InlineData("DATEPART(month, dt) = 3", true, false)]
+    public async Task HiddenColumnEstimatesMatchTheServer(string predicate, bool legacy, bool noTrivialPlan)
+    {
+        var connectionString = ConvertedLiteralEstimateDatabase.Options.BuildConnectionString(database.DatabaseName);
+        var catalog = await new LiveCatalogReader(connectionString).ReadAsync();
+        var model = legacy ? CardinalityModelOptions.Legacy(170) : CardinalityModelOptions.New(170);
+        var hint = legacy ? ", USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION')" : string.Empty;
+        var flag = noTrivialPlan ? ", QUERYTRACEON 8757" : string.Empty;
+        var sql = $"SELECT Id FROM dbo.DD WHERE {predicate} OPTION (RECOMPILE{hint}{flag});";
+        var select = (SelectStatement)((TSqlScript)SqlScriptParser.ParseText("q.sql", sql).Fragment!).Batches[0].Statements[0];
+        var bound = SqlAlgebrizer.Bind(select, catalog);
+        var converted = ComparisonConstantConversion.Apply(bound.Root, bound.ColRefs, noTrivialPlan);
+        var filter = Assert.IsType<RelSelect>(Assert.IsType<RelProject>(converted).Child);
+        var get = Assert.IsType<RelGet>(filter.Child);
+
+        var (rows, _) = SingleTableCeCalculator.EstimateSelect(
+            EngineStatsState.FromTable(get.Table, get.ColumnBindings, bound.ColRefs, catalog, model),
+            filter.Predicate,
+            bound.ColRefs,
+            model);
+
+        await CardinalityEstimatorParityOracleTests.AssertParityAsync(connectionString, sql, rows, 0.02);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ConvertedEqualityBelowAJoinMatchesTheServer(bool legacy)

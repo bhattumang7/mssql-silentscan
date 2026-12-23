@@ -87,7 +87,8 @@ public static class GroupByAndSetOpCeCalculator
         }
 
         estGroups = CardinalityConstants.ApplyRowFloor(estGroups, options.DisableOneRowFloor);
-        return (estGroups, WithGroupedHistograms(childStats, childStats.ScaleRows(estGroups), groupByCols, options));
+        var grouped = WithGroupedHistograms(childStats, childStats.ScaleRows(estGroups), groupByCols, options);
+        return (estGroups, grouped.WithAggregateInput(new AggregateInput(childStats.RowCount, estGroups, childStats)));
     }
 
     private static EngineStatsState WithGroupedHistograms(

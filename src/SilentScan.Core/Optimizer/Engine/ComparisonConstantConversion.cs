@@ -20,12 +20,15 @@ public static class ComparisonConstantConversion
 
     private static readonly DateTime SmallDateTimeMaximum = new(2079, 6, 6, 23, 59, 0, DateTimeKind.Unspecified);
 
-    public static RelOp Apply(RelOp root, ColRefTable colRefs)
+    public static RelOp Apply(RelOp root, ColRefTable colRefs, bool trivialPlanDisabled = false)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(colRefs);
 
-        return ConvertTree(root, colRefs, HasJoin(root));
+        var fullOptimization = trivialPlanDisabled
+            || HasJoin(root)
+            || TrivialPlanEligibility.Evaluate(root, colRefs, StringComparer.OrdinalIgnoreCase) == TrivialPlanVerdict.NotEligible;
+        return ConvertTree(root, colRefs, fullOptimization);
     }
 
     private static bool HasJoin(RelOp op) => op switch
@@ -42,6 +45,14 @@ public static class ComparisonConstantConversion
         _ => false,
     };
 
+    private static bool IsAboveGroupBy(RelOp op) => op switch
+    {
+        RelGroupBy { GroupByCols.Count: > 0 } => true,
+        RelSelect select => IsAboveGroupBy(select.Child),
+        RelProject project => IsAboveGroupBy(project.Child),
+        _ => false,
+    };
+
     private static ScalarOp Filter(ScalarOp predicate, ColRefTable colRefs, bool joined)
     {
         var converted = Apply(predicate, colRefs);
@@ -53,13 +64,17 @@ public static class ComparisonConstantConversion
         ScaLogical logical => logical with { Children = EquatableList.From(logical.Children.Select(UseMeasuredDensity)) },
         ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConvert { Child: ScaColRef } convert, Right: ScaConst } comparison =>
             comparison with { Left = convert with { MeasuredDensity = true } },
+        ScaComp { Operator: ComparisonOperator.Equal, Left: ScaIntrinsic function, Right: ScaConst } comparison =>
+            comparison with { Left = function with { MeasuredDensity = true } },
+        ScaComp { Operator: ComparisonOperator.Equal, Left: ScaConst, Right: ScaIntrinsic function } comparison =>
+            comparison with { Right = function with { MeasuredDensity = true } },
         _ => predicate,
     };
 
     private static RelOp ConvertTree(RelOp root, ColRefTable colRefs, bool joined) =>
         root switch
         {
-            RelSelect select => select with { Child = ConvertTree(select.Child, colRefs, joined), Predicate = Filter(select.Predicate, colRefs, joined) },
+            RelSelect select => select with { Child = ConvertTree(select.Child, colRefs, joined), Predicate = Filter(select.Predicate, colRefs, joined || IsAboveGroupBy(select.Child)) },
             RelJoin join => join with
             {
                 Left = ConvertTree(join.Left, colRefs, joined),
@@ -250,7 +265,7 @@ public static class ComparisonConstantConversion
         return convert.Flavor == "TRY" && IsSupportedTarget(target.Category) ? new ScaConst(null, target, true) : operand;
     }
 
-    private static ScalarOp ToColumnType(ScaConst constant, SqlType columnType)
+    internal static ScalarOp ToColumnType(ScaConst constant, SqlType columnType)
     {
         if (constant.Value is not { } value || constant.Type is not { } sourceType || !IsSupportedTarget(columnType.Category))
         {

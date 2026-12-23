@@ -22,6 +22,20 @@ public sealed class GetToScanRule : IEngineRule
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
         var get = (RelGet)expr.Op;
+        if (get.TableHints?.Resolved is { } forced && forced.Indexes.Count + (forced.Heap ? 1 : 0) > 1)
+        {
+            var intersections = SelectToIndexSeekRule.ForcedIntersectionSubstitutes(expr, context).ToList();
+            if (intersections.Count > 0)
+            {
+                foreach (var intersection in intersections)
+                {
+                    yield return intersection;
+                }
+
+                yield break;
+            }
+        }
+
         var table = get.Table;
         var group = context.Group;
         var rows = Math.Max(1.0, group.EstimatedRows);
@@ -40,7 +54,7 @@ public sealed class GetToScanRule : IEngineRule
 
         var clustered = table.Indexes.FirstOrDefault(i => i.IsClustered && EngineAccessHelper.IsBTreeIndex(i));
         var clusteredColumnstore = table.Indexes.FirstOrDefault(i => i.IsClustered && i.IsColumnstore && !i.IsDisabled);
-        if (clustered is not null && EngineAccessHelper.IsIndexAllowedByHints(clustered, get.TableHints))
+        if (clustered is not null && EngineAccessHelper.IsScanAllowedByHints(clustered, get.TableHints))
         {
             var cPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, clustered, totalPages));
             var cost = BTreeScanCost(cPages);
@@ -60,7 +74,8 @@ public sealed class GetToScanRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(node, order, ColRefSet.Empty, parallel, IsBatchMode: false));
         }
-        else if (clustered is null && clusteredColumnstore is null && get.TableHints?.ForcedIndexes is not { Count: > 0 })
+        else if (clustered is null && clusteredColumnstore is null
+            && (get.TableHints?.ForcedIndexes is not { Count: > 0 } || get.TableHints.Resolved is { Heap: true, Indexes.Count: 0 }))
         {
             var useVectors = !parallel && table.PartitionSchemeName is null;
             var cost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, totalPages, isSeek: hasRowGoal, ctx);
@@ -104,7 +119,7 @@ public sealed class GetToScanRule : IEngineRule
 
         foreach (var cs in table.Indexes)
         {
-            if (!cs.IsColumnstore || cs.IsDisabled || cs.IsFiltered || !EngineAccessHelper.IsIndexAllowedByHints(cs, get.TableHints))
+            if (!cs.IsColumnstore || cs.IsDisabled || cs.IsFiltered || !EngineAccessHelper.IsScanAllowedByHints(cs, get.TableHints))
             {
                 continue;
             }
@@ -158,13 +173,14 @@ public sealed class GetToScanRule : IEngineRule
             var covers = EngineAccessHelper.IndexCovers(table, nci, get.OutputCols, context.Memo.ColRefs);
             if (!covers)
             {
-                if (context.RequiredProperties.RequiredOrder.Count == 0
-                    || !RequiredProperties.OrderSatisfies(
-                        order,
-                        context.RequiredProperties.RequiredOrder,
-                        ColRefSet.Empty,
-                        group.Properties.EquivalenceClasses,
-                        allowBackwardScan: !parallel))
+                if ((get.TableHints is not { ForcedIndexes.Count: > 0, ForceScan: false })
+                    && (context.RequiredProperties.RequiredOrder.Count == 0
+                        || !RequiredProperties.OrderSatisfies(
+                            order,
+                            context.RequiredProperties.RequiredOrder,
+                            ColRefSet.Empty,
+                            group.Properties.EquivalenceClasses,
+                            allowBackwardScan: !parallel)))
                 {
                     continue;
                 }

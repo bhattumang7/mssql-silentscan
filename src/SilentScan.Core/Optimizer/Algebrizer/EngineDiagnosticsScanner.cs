@@ -27,13 +27,15 @@ public static class EngineDiagnosticsScanner
     public static IReadOnlyList<EngineDiagnosticFinding> AnalyzeStatement(
         SelectStatement statement,
         DatabaseCatalog catalog,
-        int? targetCompatibilityLevel = null)
+        int? targetCompatibilityLevel = null,
+        string? moduleName = null)
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        var bound = SqlAlgebrizer.Bind(statement, catalog);
-        var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+        var bound = SqlAlgebrizer.Bind(statement, catalog, moduleName);
+        var matched = ComputedColumnMatching.Apply(bound, statement, catalog, moduleName);
+        var normalized = QueryNormalizer.Normalize(matched, bound.ColRefs, catalog, hints: bound.QueryHints);
         var findings = new List<EngineDiagnosticFinding>();
 
         WalkRelOp(normalized, bound.ColRefs, catalog, findings);

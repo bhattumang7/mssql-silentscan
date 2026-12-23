@@ -80,6 +80,9 @@ public static partial class NonSargablePredicateScanner
             root.Accept(collector);
             _optionHintsByScope = collector.ByScope;
             _recompileScopes = collector.RecompileScopes;
+            _adHocSelects = root is TSqlScript script
+                ? [.. script.Batches.SelectMany(batch => batch.Statements).OfType<SelectStatement>()]
+                : [];
         }
 
         private void EnterScanScope(TSqlFragment node) =>
@@ -95,17 +98,23 @@ public static partial class NonSargablePredicateScanner
 
         private readonly Stack<bool> _contradictorySelects = new();
 
+        private HashSet<TSqlFragment> _adHocSelects = [];
+
+        private SelectStatement? _adHocSelect;
+
         public void OnEnterSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
+            _adHocSelect = _adHocSelects.Contains(node) ? node : null;
             var bound = SqlAlgebrizer.Bind(node, catalog);
             bound.ColRefs.VariableTypes = VariableTypes;
             _contradictorySelects.Push(
                 bound.Root is not RelUnmodeled
-                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, walker.LiteralBindingOf(node)) is RelConstTableGet { RowCount: 0 });
+                && QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog, walker.LiteralBindingOf(node), bound.QueryHints) is RelConstTableGet { RowCount: 0 });
         }
 
         public void OnLeaveSelectStatementScope(SelectStatement node, ModuleWalker walker)
         {
+            _adHocSelect = null;
             if (_contradictorySelects.Count > 0)
             {
                 _contradictorySelects.Pop();
@@ -1032,7 +1041,34 @@ public static partial class NonSargablePredicateScanner
         }
 
         private bool HasRescuingComputedColumn(string tableQualifiedName, ScalarExpression expression) =>
-            !_leafBlocksComputedColumnRewrite && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, tableQualifiedName, expression);
+            !_leafBlocksComputedColumnRewrite
+            && ComputedColumnMatcher.HasIndexedMatchingComputedColumn(catalog, tableQualifiedName, expression)
+            && !LosesMatchToParameterization(expression);
+
+        private bool LosesMatchToParameterization(ScalarExpression expression) =>
+            _adHocSelect is { } statement
+            && HasLiteral(expression)
+            && (catalog.IsParameterizationForced
+                ? PredicateLiteralParameterization.ForcedParameterizes(statement, expression)
+                : PredicateLiteralParameterization.Decide(statement, catalog, null) == PredicateLiteralFate.Parameterized);
+
+        private static bool HasLiteral(ScalarExpression expression)
+        {
+            var finder = new ExpressionLiteralFinder();
+            expression.Accept(finder);
+            return finder.Found;
+        }
+
+        private sealed class ExpressionLiteralFinder : TSqlFragmentVisitor
+        {
+            public bool Found { get; private set; }
+
+            public override void ExplicitVisit(SqlDataTypeReference node)
+            {
+            }
+
+            public override void Visit(Literal node) => Found = true;
+        }
 
         private static bool ReadsVariableOrColumn(ScalarExpression expression)
         {

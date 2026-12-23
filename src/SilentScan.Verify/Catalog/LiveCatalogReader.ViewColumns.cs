@@ -6,7 +6,7 @@ namespace SilentScan.Verify.Catalog;
 
 public sealed partial class LiveCatalogReader
 {
-    private const int FilestreamOrdinal = 24;
+    private const int FilestreamOrdinal = 25;
 
     private static async Task<Dictionary<string, List<CatalogColumn>>> ReadViewStoredColumnsAsync(
         SqlConnection connection, CancellationToken cancellationToken)
@@ -19,7 +19,7 @@ public sealed partial class LiveCatalogReader
                    CONVERT(nvarchar(40), NULL), c.encryption_type,
                    c.is_masked, CONVERT(nvarchar(4000), NULL), c.generated_always_type, c.is_hidden,
                    CONVERT(bit, 0),
-                   c.is_sparse,
+                   c.is_sparse, CONVERT(nvarchar(max), NULL),
                    c.is_filestream
             FROM sys.columns c
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id

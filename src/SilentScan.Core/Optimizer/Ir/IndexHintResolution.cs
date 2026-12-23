@@ -2,6 +2,10 @@ using SilentScan.Core.Catalog;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
+public sealed record ResolvedIndexHints(IReadOnlyList<CatalogIndex> Indexes, bool Heap);
+
+public readonly record struct IndexHintSubject(string DisplayName, uint Line, bool IsTriggerTable = false);
+
 public static class IndexHintResolution
 {
     public const int IndexIdMissing = 307;
@@ -56,13 +60,44 @@ public static class IndexHintResolution
         }
 
         var definition = Definition(table) ?? throw new NotSupportedException("index hints on a table source without a stored definition");
-        var walk = new Walk(table, hints, definition, names, errors);
+        Select(definition, new IndexHintSubject(table.DisplayName, (uint)table.ErrorLine, table.IsTriggerTable), hints, names, errors);
+    }
+
+    public static ResolvedIndexHints Select(
+        CatalogTable definition,
+        IndexHintSubject subject,
+        TableHintState hints,
+        IEqualityComparer<string> names,
+        IEngineErrorSink errors)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(hints);
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(errors);
+        var walk = new Walk(subject, hints, definition, names, errors);
         foreach (var hint in hints.Indexes)
         {
             walk.Add(hint);
         }
 
-        walk.Finish();
+        return walk.Finish();
+    }
+
+    public static CatalogIndex? Lookup(CatalogTable definition, IndexHint hint, IEqualityComparer<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(names);
+        if (hint.Name is { } name)
+        {
+            return definition.Indexes.FirstOrDefault(entry => entry.Name is { } own && names.Equals(own, name));
+        }
+
+        return hint.IndexId switch
+        {
+            HeapId => null,
+            ClusteredId => definition.Indexes.FirstOrDefault(entry => entry.IsClustered),
+            _ => definition.Indexes.FirstOrDefault(entry => entry.IndexId == hint.IndexId),
+        };
     }
 
     public static IndexHint? FirstHint(TableBinding table)
@@ -102,8 +137,19 @@ public static class IndexHintResolution
         ArgumentNullException.ThrowIfNull(names);
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(errors);
-        var tableName = table.DisplayName;
-        var line = (uint)table.ErrorLine;
+        CheckPrefix(index, seekColumns, definition, names, new IndexHintSubject(table.DisplayName, (uint)table.ErrorLine), errors);
+    }
+
+    private static void CheckPrefix(
+        CatalogIndex index,
+        IReadOnlyList<string> seekColumns,
+        CatalogTable definition,
+        IEqualityComparer<string> names,
+        IndexHintSubject subject,
+        IEngineErrorSink errors)
+    {
+        var tableName = subject.DisplayName;
+        var line = subject.Line;
         var indexName = index.Name ?? string.Empty;
         if (seekColumns.Count > index.KeyColumns.Count)
         {
@@ -140,7 +186,7 @@ public static class IndexHintResolution
         ?? (index.IsClustered ? ClusteredId : throw new NotSupportedException($"The scanned catalog has no index id for {index.Name}."));
 
     private sealed class Walk(
-        TableBinding table,
+        IndexHintSubject subject,
         TableHintState hints,
         CatalogTable definition,
         IEqualityComparer<string> names,
@@ -156,11 +202,9 @@ public static class IndexHintResolution
 
         private bool ForceSeek => (hints.EffectiveFlags & ForceSeekHint) != 0;
 
-        private uint Line => (uint)table.ErrorLine;
-
         public void Add(IndexHint hint)
         {
-            if (table.IsTriggerTable)
+            if (subject.IsTriggerTable)
             {
                 ReportMissing(hint);
             }
@@ -175,7 +219,7 @@ public static class IndexHintResolution
             }
         }
 
-        public void Finish()
+        public ResolvedIndexHints Finish()
         {
             if (heapChosen && chosen.Count > 1)
             {
@@ -186,6 +230,17 @@ public static class IndexHintResolution
             {
                 Report(SpatialIndexHintPosition, 3);
             }
+
+            var indexes = chosen.OfType<CatalogIndex>().ToList();
+            if (heapChosen
+                && chosen.Count == 1
+                && !definition.IsMemoryOptimized
+                && definition.Indexes.FirstOrDefault(entry => entry is { IsClustered: true, IsColumnstore: true, IsDisabled: false }) is { } columnstore)
+            {
+                return new ResolvedIndexHints([columnstore], false);
+            }
+
+            return new ResolvedIndexHints(indexes, heapChosen);
         }
 
         private void AddByName(IndexHint hint, string name)
@@ -200,14 +255,14 @@ public static class IndexHintResolution
             CheckSpecialSeek(index);
             if (index.IsXmlIndex)
             {
-                Report(XmlIndexInHint, 1, name, table.DisplayName);
+                Report(XmlIndexInHint, 1, name, subject.DisplayName);
                 return;
             }
 
             CheckColumnstoreSeek(index);
             if (index.IsDisabled)
             {
-                Report(DisabledIndexName, 1, name, table.DisplayName);
+                Report(DisabledIndexName, 1, name, subject.DisplayName);
                 return;
             }
 
@@ -244,13 +299,13 @@ public static class IndexHintResolution
 
             if (index is null || index.IsXmlIndex)
             {
-                Report(IndexIdMissing, 1, id, table.DisplayName);
+                Report(IndexIdMissing, 1, id, subject.DisplayName);
                 return;
             }
 
             if (index.IsDisabled)
             {
-                Report(DisabledIndexId, 1, id, table.DisplayName);
+                Report(DisabledIndexId, 1, id, subject.DisplayName);
                 return;
             }
 
@@ -283,7 +338,7 @@ public static class IndexHintResolution
             var found = definition.Indexes.FirstOrDefault(entry => entry.IndexId == id);
             if (found is null && definition.Indexes.Any(index => !index.IsClustered && index.IndexId is null))
             {
-                throw new NotSupportedException($"The scanned catalog has no index ids for {table.DisplayName}.");
+                throw new NotSupportedException($"The scanned catalog has no index ids for {subject.DisplayName}.");
             }
 
             return found;
@@ -294,7 +349,7 @@ public static class IndexHintResolution
             if ((index.IsSpatialIndex || index.IsJsonIndex) && hints.IndexHintCount > 0)
             {
                 var kind = index.IsSpatialIndex ? "spatial index" : "JSON index";
-                Report(ForceSeekOnSpecialIndex, 1, table.DisplayName, kind, index.Name ?? string.Empty);
+                Report(ForceSeekOnSpecialIndex, 1, subject.DisplayName, kind, index.Name ?? string.Empty);
             }
         }
 
@@ -302,7 +357,7 @@ public static class IndexHintResolution
         {
             if (index.IsColumnstore && (ForceSeek || hints.IndexHintCount > 0))
             {
-                Report(ForceSeekOnColumnstore, 1, table.DisplayName, index.Name ?? string.Empty);
+                Report(ForceSeekOnColumnstore, 1, subject.DisplayName, index.Name ?? string.Empty);
             }
         }
 
@@ -310,7 +365,7 @@ public static class IndexHintResolution
         {
             if (hints.IndexHintCount > 0 && index is not null)
             {
-                CheckSeekColumns(index, hints.SeekColumns, definition, names, table, errors);
+                CheckPrefix(index, hints.SeekColumns, definition, names, subject, errors);
             }
         }
 
@@ -339,15 +394,15 @@ public static class IndexHintResolution
         {
             if (hint.Name is { } name)
             {
-                Report(IndexNameMissing, 1, name, table.DisplayName);
+                Report(IndexNameMissing, 1, name, subject.DisplayName);
             }
             else
             {
-                Report(IndexIdMissing, 1, hint.IndexId, table.DisplayName);
+                Report(IndexIdMissing, 1, hint.IndexId, subject.DisplayName);
             }
         }
 
         private void Report(int number, int state, params object[] arguments) =>
-            errors.Report(new EngineError(number, ErrorSeverity, state, arguments) { Line = Line });
+            errors.Report(new EngineError(number, ErrorSeverity, state, arguments) { Line = subject.Line });
     }
 }

@@ -5,6 +5,17 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
+internal sealed record LegacyReplacedColumn(
+    ColRefId Column,
+    CatalogStatisticsInfo Statistic,
+    IReadOnlyList<double> Reductions,
+    bool RestrictedByResidual);
+
+internal sealed record LegacyFilteredOutput(
+    IReadOnlyList<LegacyReplacedColumn> Replaced,
+    IReadOnlyList<double> SelectSelectivities,
+    IReadOnlySet<ColRefId> PredicateColumns);
+
 internal static class LegacyFilteredStatsSelector
 {
     private const string NotModelled = "A filtered statistic is combined with the other conjuncts by a strategy that is not modelled.";
@@ -21,9 +32,11 @@ internal static class LegacyFilteredStatsSelector
         ColRefTable colRefs,
         CardinalityModelOptions options,
         Func<EngineStatsState, IReadOnlyList<ScalarOp>, double> estimate,
-        out double selectivity)
+        out double selectivity,
+        out LegacyFilteredOutput? output)
     {
         selectivity = 1.0;
+        output = null;
         if (options.Estimator != CardinalityEstimator.Legacy
             || stats.FilteredStats.Count == 0
             || !stats.IsFilteredLeaf
@@ -55,7 +68,7 @@ internal static class LegacyFilteredStatsSelector
             return false;
         }
 
-        selectivity = Apply(stats, conjuncts, chosen, colRefs, options, estimate);
+        (selectivity, output) = Apply(stats, conjuncts, chosen, colRefs, options, estimate);
         return true;
     }
 
@@ -115,7 +128,7 @@ internal static class LegacyFilteredStatsSelector
         return chosen;
     }
 
-    private static double Apply(
+    private static (double Selectivity, LegacyFilteredOutput Output) Apply(
         EngineStatsState stats,
         IReadOnlyList<ScalarOp> conjuncts,
         List<Chosen> chosen,
@@ -130,6 +143,9 @@ internal static class LegacyFilteredStatsSelector
         var applied = new Dictionary<ColRefId, List<ScalarOp>>();
         var replaced = new Dictionary<ColRefId, CatalogStatisticsInfo>();
         var card = stats.RowCount;
+        var selects = new List<double>();
+        var installed = new List<(ColRefId Column, double Prior, int Select)>();
+        var priorFiltered = 1.0;
         foreach (var candidate in chosen)
         {
             if (applied.ContainsKey(candidate.Column))
@@ -168,10 +184,36 @@ internal static class LegacyFilteredStatsSelector
                 ? CardSet(HistogramEvaluator.TotalHistogramRows(candidate.Statistic, stats.RowCount), stats.RowCount)
                 : CardSet(card * filterSelectivity, stats.RowCount);
             replaced[candidate.Column] = candidate.Statistic;
+            installed.Add((candidate.Column, priorFiltered, selects.Count));
+            selects.Add(filterSelectivity);
+            priorFiltered *= FilteredStatsSelector.FilteredSelectivity(candidate.Statistic, stats.BaseRowCount);
         }
 
         var residualSelectivity = EstimateResidual(stats, residual, applied, replaced, options, estimate);
-        return CardinalityConstants.ClampSelectivity(card * residualSelectivity / stats.RowCount);
+        var residualColumns = residual.Select(SingleColumn).ToHashSet();
+        var columns = installed
+            .Select(entry =>
+            {
+                var restricted = residualColumns.Contains(entry.Column);
+                var reductions = new List<double> { entry.Prior };
+                reductions.AddRange(selects.Skip(entry.Select + 1));
+                if (!restricted && residual.Count > 0)
+                {
+                    reductions.Add(residualSelectivity);
+                }
+
+                return new LegacyReplacedColumn(entry.Column, replaced[entry.Column], reductions, restricted);
+            })
+            .ToList();
+        if (residual.Count > 0)
+        {
+            selects.Add(residualSelectivity);
+        }
+
+        var predicateColumns = conjuncts.SelectMany(static conjunct => conjunct.UsedColRefs().ToList()).ToHashSet();
+        return (
+            CardinalityConstants.ClampSelectivity(card * residualSelectivity / stats.RowCount),
+            new LegacyFilteredOutput(columns, selects, predicateColumns));
     }
 
     private static double EstimateResidual(

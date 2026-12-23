@@ -7,13 +7,18 @@ namespace SilentScan.Core.Optimizer.Algebrizer;
 
 public static class QueryNormalizer
 {
-    public static RelOp Normalize(RelOp root, ColRefTable colTable, DatabaseCatalog? catalog = null, LiteralBinding literals = LiteralBinding.Constants)
+    public static RelOp Normalize(RelOp root, ColRefTable colTable, DatabaseCatalog? catalog = null, LiteralBinding literals = LiteralBinding.Constants, IReadOnlyList<Microsoft.SqlServer.TransactSql.ScriptDom.OptimizerHint>? hints = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(colTable);
 
         var current = LowerSubqueries(root, colTable);
         current = SimplifyOuterJoins(current, colTable);
+        if (hints?.Any(hint => hint.HintKind == Microsoft.SqlServer.TransactSql.ScriptDom.OptimizerHintKind.Recompile) == true)
+        {
+            current = RecompileNullTestFold.Apply(current, colTable);
+        }
+
         current = PushDownPredicates(current, colTable);
         current = SimplifyOuterJoins(current, colTable);
         current = PushDownPredicates(current, colTable);
@@ -34,6 +39,14 @@ public static class QueryNormalizer
         }
 
         current = JoinEliminator.Eliminate(current, colTable, catalog);
+        if (ImpliedJoinFilters.Apply(current, colTable, catalog, hints ?? []) is { } derived)
+        {
+            using (LiteralBindingScope.Enter(literals))
+            {
+                current = FoldContradictions(derived, colTable, catalog);
+            }
+        }
+
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
         current = UnusedAggregateRemoval.Apply(current, colTable);
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
@@ -961,6 +974,14 @@ public static class QueryNormalizer
                     return ProjectEmptySideAsNulls(right, rightProps, leftProps, joinOutputCols, colTable);
                 }
 
+                if (join.Predicates.Count == 0 && join.ResidualPredicate is { } condition && IsConstantFalseOrNull(condition))
+                {
+                    return new RelUnionAll(
+                        ProjectEmptySideAsNulls(left, leftProps, rightProps, joinOutputCols, colTable),
+                        ProjectEmptySideAsNulls(right, rightProps, leftProps, joinOutputCols, colTable),
+                        EquatableList.From(joinOutputCols.Select(c => new UnionColumnMap(c, c, c))));
+                }
+
                 break;
 
             case JoinKind.LeftAntiSemi:
@@ -1271,6 +1292,14 @@ public static class QueryNormalizer
                 return op;
         }
     }
+
+    private static bool IsConstantFalseOrNull(ScalarOp op) => op switch
+    {
+        ScaConst constant => ConstraintProperty.IsFalseOrNullPredicate(constant),
+        ScaComp { IsNullSafe: false, Left: ScaConst left, Right: ScaConst right } comparison =>
+            left.IsNull || right.IsNull || ConstraintProperty.ExtractFromScalar(comparison, ColRefSet.Empty).IsContradiction,
+        _ => false,
+    };
 
     internal static bool IsAlwaysTrueScalar(ScalarOp op) => op switch
     {
