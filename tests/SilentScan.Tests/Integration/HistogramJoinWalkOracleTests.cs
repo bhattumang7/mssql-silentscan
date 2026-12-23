@@ -134,18 +134,6 @@ public sealed class HistogramJoinWalkOracleTests(HistogramJoinWalkDatabase datab
     [InlineData(160, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
     [InlineData(130, "SELECT u.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE a.Z < 10")]
     [InlineData(130, "SELECT u.Z AS c FROM dbo.FlA a FULL JOIN dbo.FlU u ON a.K = u.K")]
-    public async Task OuterKeyedOtherSideBelowBoundLevelIsDeclined(int level, string sql)
-    {
-        var connStr = Options.BuildConnectionString(_databaseName);
-        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
-        var hint = $"OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{level}'));";
-        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} {hint}");
-        Assert.True(server > 0.0);
-        var declined = Assert.Throws<InvalidOperationException>(() => JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(level)));
-        Assert.Contains("not modelled below compatibility level 170", declined.Message);
-    }
-
-    [Theory]
     [InlineData(170, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K AND u.Z < 5 WHERE a.Z < 10")]
     [InlineData(170, "SELECT u.Z AS c FROM dbo.FlA a LEFT JOIN dbo.FlU u ON a.K = u.K WHERE a.Z < 10")]
     [InlineData(170, "SELECT u.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE a.Z < 10")]
@@ -154,7 +142,7 @@ public sealed class HistogramJoinWalkOracleTests(HistogramJoinWalkDatabase datab
     [InlineData(170, "SELECT a.Z AS c FROM dbo.FlU u RIGHT JOIN dbo.FlA a ON a.K = u.K WHERE a.Z < 10")]
     [InlineData(170, "SELECT v.Z AS c FROM dbo.FlV v FULL JOIN dbo.FlU u ON v.K = u.K")]
     [InlineData(170, "SELECT v.Z AS c FROM dbo.FlV v LEFT JOIN dbo.FlU u ON v.K = u.K AND u.Z < 5")]
-    public async Task OuterKeyedOtherSideEstimateMatchesServerAtBoundLevel(int level, string sql)
+    public async Task OuterKeyedOtherSideEstimateMatchesServer(int level, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();

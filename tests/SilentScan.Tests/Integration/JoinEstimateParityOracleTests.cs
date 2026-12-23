@@ -61,6 +61,21 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         CREATE TABLE dbo.NearFact (Id INT NOT NULL, K INT NOT NULL);
         CREATE TABLE dbo.TA (Id INT NOT NULL, D DATE NOT NULL, M DECIMAL(9,2) NOT NULL, S VARCHAR(12) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, G BIGINT NOT NULL);
         CREATE TABLE dbo.TB (Id INT NOT NULL, D DATE NOT NULL, M DECIMAL(9,2) NOT NULL, S VARCHAR(12) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, G BIGINT NOT NULL);
+        CREATE TABLE dbo.FA (Id INT NOT NULL, K INT NOT NULL, N INT NULL);
+        CREATE TABLE dbo.FB (Id INT NOT NULL, K INT NOT NULL, N INT NULL);
+        CREATE TABLE dbo.FC (Id INT NOT NULL, K INT NOT NULL);
+        GO
+        WITH N AS (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.FA SELECT n, n % 800, CASE WHEN n % 10 = 0 THEN NULL ELSE n % 700 END FROM N;
+        WITH N AS (SELECT TOP (6000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.FB SELECT n, n % 1000, CASE WHEN n % 20 = 0 THEN NULL ELSE n % 900 END FROM N;
+        WITH N AS (SELECT TOP (2000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.FC SELECT n, n % 400 FROM N;
+        CREATE STATISTICS S_FA_K ON dbo.FA (K) WITH FULLSCAN;
+        CREATE STATISTICS S_FB_K ON dbo.FB (K) WITH FULLSCAN;
+        CREATE STATISTICS S_FC_K ON dbo.FC (K) WITH FULLSCAN;
+        CREATE STATISTICS S_FA_N ON dbo.FA (N) WITH FULLSCAN;
+        CREATE STATISTICS S_FB_N ON dbo.FB (N) WITH FULLSCAN;
         GO
         WITH N AS (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.SkewA SELECT n, CASE WHEN n <= 3000 THEN 1 ELSE n END FROM N;
@@ -120,6 +135,10 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         INSERT dbo.IneqB SELECT n % 200, n % 30 FROM N;
         CREATE STATISTICS ST_IneqA ON dbo.IneqA (X) WITH FULLSCAN;
         CREATE STATISTICS ST_IneqB ON dbo.IneqB (X) WITH FULLSCAN;
+        CREATE TABLE dbo.HjA (k INT NOT NULL, x INT NOT NULL);
+        CREATE TABLE dbo.OsA (k INT NOT NULL, x INT NOT NULL, z INT NOT NULL);
+        CREATE TABLE dbo.OsB (k INT NOT NULL, y INT NOT NULL, w INT NOT NULL);
+        CREATE TABLE dbo.HjB (k INT NOT NULL, y INT NOT NULL);
         CREATE TABLE dbo.TyA (D DATE NOT NULL, M DECIMAL(10,2) NOT NULL, V VARCHAR(12) NOT NULL, N INT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.TyB (D DATE NOT NULL, M DECIMAL(10,2) NOT NULL, V VARCHAR(12) NOT NULL, N INT NULL, Z INT NOT NULL);
         WITH N AS (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
@@ -163,6 +182,55 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         DELETE TOP (500) FROM dbo.MixA;
         WITH N AS (SELECT TOP (200) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.MixB SELECT 5500 + n FROM N;
+        GO
+        INSERT dbo.HjA (k, x)
+        SELECT n, n % 7 FROM (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+            FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+        INSERT dbo.HjB (k, y)
+        SELECT n % 100, n % 11 FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+            FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+        GO
+        CREATE STATISTICS ST_HjAk ON dbo.HjA (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_HjAx ON dbo.HjA (x) WITH FULLSCAN;
+        CREATE STATISTICS ST_HjBk ON dbo.HjB (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_HjBy ON dbo.HjB (y) WITH FULLSCAN;
+        GO
+        INSERT dbo.OsA (k, x, z)
+        SELECT n, n % 7, n % 4 FROM (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+            FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+        INSERT dbo.OsB (k, y, w)
+        SELECT n % 100, n % 11, n % 5 FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+            FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+        GO
+        CREATE STATISTICS ST_OsAk ON dbo.OsA (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OsAx ON dbo.OsA (x) WITH FULLSCAN;
+        CREATE STATISTICS ST_OsAz ON dbo.OsA (z) WITH FULLSCAN;
+        CREATE STATISTICS ST_OsBk ON dbo.OsB (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OsBy ON dbo.OsB (y) WITH FULLSCAN;
+        CREATE STATISTICS ST_OsBw ON dbo.OsB (w) WITH FULLSCAN;
+        GO
+        CREATE TABLE dbo.OjA (Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL, g INT NOT NULL);
+        CREATE TABLE dbo.OjB (Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL, g INT NOT NULL);
+        CREATE TABLE dbo.OjC (Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL);
+        CREATE TABLE dbo.OjD (Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL);
+        GO
+        INSERT dbo.OjA
+        SELECT TOP (1000) CASE WHEN n <= 500 THEN 1 WHEN n <= 800 THEN 2 ELSE 3 END, n % 10
+        FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        INSERT dbo.OjB
+        SELECT TOP (600) CASE WHEN n <= 400 THEN 1 ELSE 2 END, n % 10
+        FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        INSERT dbo.OjC
+        SELECT TOP (60) CASE WHEN n <= 10 THEN 1 WHEN n <= 30 THEN 2 ELSE 3 END
+        FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        INSERT dbo.OjD
+        SELECT TOP (550) CASE WHEN n <= 50 THEN 2 ELSE 4 END
+        FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        GO
+        CREATE STATISTICS ST_OjA ON dbo.OjA (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OjB ON dbo.OjB (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OjC ON dbo.OjC (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OjD ON dbo.OjD (k) WITH FULLSCAN;
         GO
         """;
 
@@ -215,6 +283,30 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
     [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.TinyA t ON a.Z = t.Z WHERE EXISTS (SELECT 1 FROM dbo.GuessB b INNER JOIN dbo.TinyB u ON b.Z = u.Z WHERE a.X + t.X + b.X + u.X = 7)")]
     [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.TinyA t ON a.Z = t.Z WHERE EXISTS (SELECT 1 FROM dbo.GuessB b INNER JOIN dbo.TinyB u ON b.Z = u.Z WHERE a.X + t.X + b.X = 7)")]
     [InlineData(170, "SELECT 1 AS c FROM dbo.GuessA a INNER JOIN dbo.TinyA t ON a.Z = t.Z WHERE NOT EXISTS (SELECT 1 FROM dbo.GuessB b INNER JOIN dbo.TinyB u ON b.Z = u.Z WHERE a.X + t.X + b.X = 7)")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a INNER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a INNER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a RIGHT OUTER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a RIGHT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a FULL OUTER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a FULL OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a INNER JOIN dbo.HjB b ON a.k = b.k AND a.x < b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a INNER JOIN dbo.HjB b ON a.k = b.k AND a.x <> b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x < b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x <> b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a RIGHT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x < b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a RIGHT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x <> b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a FULL OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x < b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.HjA a FULL OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x <> b.y")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a INNER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND a.z = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a INNER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND b.w = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a LEFT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND a.z = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a LEFT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND b.w = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a RIGHT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND a.z = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a RIGHT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND b.w = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a FULL OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND a.z = 1")]
+    [InlineData(170, "SELECT 1 AS c FROM dbo.OsA a FULL OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x < b.y AND b.w = 1")]
     public async Task JoinEstimateMatchesServer(int compatibilityLevel, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -239,6 +331,35 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         var script = (TSqlScript)SqlScriptParser.ParseText("j.sql", hinted).Fragment!;
         var stmt = Assert.IsType<SelectStatement>(script.Batches[0].Statements[0]);
         var ours = OurJoinRows(hinted, catalog, CardinalityModelOptions.From(catalog, stmt.OptimizerHints));
+        Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a INNER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a INNER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a RIGHT OUTER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a FULL OUTER JOIN dbo.HjB b ON a.k = b.k")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a FULL OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData("SELECT 1 AS c FROM dbo.HjA a RIGHT OUTER JOIN dbo.HjB b ON a.k = b.k AND a.x = b.y")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a LEFT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.z = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a LEFT OUTER JOIN dbo.OsB b ON a.k = b.k AND b.w = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a RIGHT OUTER JOIN dbo.OsB b ON a.k = b.k AND b.w = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a RIGHT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.z = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a FULL OUTER JOIN dbo.OsB b ON a.k = b.k AND a.z = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a FULL OUTER JOIN dbo.OsB b ON a.k = b.k AND b.w = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a FULL OUTER JOIN dbo.OsB b ON a.k = b.k AND a.z = 1 AND b.w = 1")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a INNER JOIN dbo.OsB b ON a.k = b.k AND a.x = b.y AND a.z = b.w")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a LEFT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x = b.y AND a.z = b.w")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a RIGHT OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x = b.y AND a.z = b.w")]
+    [InlineData("SELECT 1 AS c FROM dbo.OsA a FULL OUTER JOIN dbo.OsB b ON a.k = b.k AND a.x = b.y AND a.z = b.w")]
+    public async Task ForcedLegacyJoinEstimateMatchesServer(string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'));");
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(170));
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
     }
 
@@ -662,6 +783,11 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
     [InlineData(170, "SELECT d.Id FROM dbo.NearDim d FULL JOIN dbo.NearFact f ON f.K = d.K")]
     [InlineData(170, "SELECT d.Id FROM (SELECT Id, K FROM dbo.NearDim WHERE K < 600) d FULL JOIN (SELECT K FROM dbo.NearFact WHERE K > 300) f ON f.K = d.K")]
     [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.S = b.S WHERE a.Id < 5000")]
+    [InlineData(170, "SELECT a.Id FROM dbo.FA a JOIN dbo.FB b ON a.K = b.K")]
+    [InlineData(170, "SELECT a.Id FROM dbo.FA a JOIN dbo.FB b ON a.K = b.K JOIN dbo.FC c ON a.K = c.K")]
+    [InlineData(170, "SELECT a.Id FROM dbo.FA a JOIN dbo.FB b ON a.K = b.K WHERE EXISTS (SELECT 1 FROM dbo.FC c WHERE c.K = a.K)")]
+    [InlineData(170, "SELECT b.Id FROM dbo.FB b WHERE EXISTS (SELECT 1 FROM dbo.FC c WHERE c.K = b.K)")]
+    [InlineData(170, "SELECT a.Id FROM dbo.FA a JOIN dbo.FB b ON a.N IS NOT DISTINCT FROM b.N")]
     public async Task LegacyFilteredJoinEstimateMatchesServer(int compatibilityLevel, string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
@@ -711,6 +837,63 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
         var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(compatibilityLevel));
         Assert.True(Math.Abs(ours - server) <= (server * 0.0001) + 0.01, $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = a.k", true)]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = b.k", false)]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k WHERE NOT EXISTS (SELECT 1 FROM dbo.OjB b WHERE b.k = a.k)", false)]
+    public async Task LegacyJoinOverOuterOrAntiJoinOutputMatchesServer(string sql, bool forceOrder)
+    {
+        var (server, ours) = await LegacyRowsAsync(sql, forceOrder);
+        Assert.True(Math.Abs(ours - server) <= (server * 0.0001) + 0.01, $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a FULL JOIN dbo.OjD d ON a.k = d.k JOIN dbo.OjC c ON c.k = a.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a FULL JOIN dbo.OjD d ON a.k = d.k JOIN dbo.OjC c ON c.k = d.k")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = a.k WHERE a.g + ISNULL(b.g, 0) > 5")]
+    public async Task LegacyJoinReorderedByTheServerStaysNearTheServer(string sql)
+    {
+        var (server, ours) = await LegacyRowsAsync(sql, false);
+        Assert.True(Math.Abs(ours - server) <= server * 0.01, $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k WHERE NOT EXISTS (SELECT 1 FROM dbo.OjB b WHERE b.k = a.k)", ", FORCE ORDER")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k WHERE NOT EXISTS (SELECT 1 FROM dbo.OjB b WHERE b.k = a.k) AND NOT EXISTS (SELECT 1 FROM dbo.OjD d WHERE d.k = a.k)", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k WHERE NOT EXISTS (SELECT 1 FROM dbo.OjB b WHERE b.g = 100)", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a JOIN dbo.OjC c ON c.k = a.k WHERE NOT EXISTS (SELECT 1 FROM dbo.OjD d WHERE d.k = c.k)", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjB b RIGHT JOIN dbo.OjA a ON b.k = a.k JOIN dbo.OjC c ON c.k = a.k", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k LEFT JOIN dbo.OjD d ON d.k = a.k JOIN dbo.OjC c ON c.k = a.k", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k JOIN dbo.OjC c ON c.k = a.k AND ISNULL(b.g, c.k) = c.k", "")]
+    [InlineData("SELECT a.Id FROM dbo.OjA a LEFT JOIN dbo.OjB b ON a.k = b.k INNER HASH JOIN dbo.OjC c ON c.k = a.k", "")]
+    public async Task RearrangedJoinTreeRowsMatchServerWithBothEstimators(string sql, string orderHint)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var order = orderHint.Length == 0 ? string.Empty : " OPTION (FORCE ORDER)";
+        foreach (var (hints, options) in new[]
+        {
+            ("'FORCE_LEGACY_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'", CardinalityModelOptions.Legacy(170)),
+            ("'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'", CardinalityModelOptions.New(170)),
+        })
+        {
+            var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT({hints}){orderHint});");
+            var ours = OurJoinRows(sql + order, catalog, options);
+            Assert.True(Math.Abs(ours - server) <= (server * 0.0001) + 0.01, $"{sql}{orderHint} {options.Estimator} server={server} ours={ours}");
+        }
+    }
+
+    private async Task<(double Server, double Ours)> LegacyRowsAsync(string sql, bool forceOrder)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var order = forceOrder ? ", FORCE ORDER" : string.Empty;
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'){order});");
+        var ours = OurJoinRows(forceOrder ? $"{sql} OPTION (FORCE ORDER)" : sql, catalog, CardinalityModelOptions.Legacy(170));
+        return (server, ours);
     }
 
     internal static double OurJoinRows(string sql, DatabaseCatalog catalog, CardinalityModelOptions options)

@@ -377,7 +377,8 @@ public static class JoinEliminator
         DatabaseCatalog catalog,
         ColRefTable colTable)
     {
-        if (UnwrapChildGet(childSide) is not { } childGet
+        var childColumns = predicates.Select(p => isRightParent ? p.LeftCol : p.RightCol).ToList();
+        if (UnwrapChildGet(childSide, childColumns) is not { } childGet
             || UnwrapParentGet(parentSide) is not { } parentGet
             || childGet.TvfKind is not null
             || parentGet.TvfKind is not null
@@ -460,13 +461,18 @@ public static class JoinEliminator
         return false;
     }
 
-    private static RelGet? UnwrapChildGet(RelOp op) => op switch
+    private static RelGet? UnwrapChildGet(RelOp op, List<ColRefId> childColumns) => op switch
     {
         RelGet get => get,
-        RelSelect sel => UnwrapChildGet(sel.Child),
-        RelProject proj => UnwrapChildGet(proj.Child),
+        RelSelect sel => UnwrapChildGet(sel.Child, childColumns),
+        RelProject proj => UnwrapChildGet(proj.Child, childColumns),
+        RelJoin { Kind: JoinKind.Inner, IsApply: false, IsNullAware: false } join =>
+            OwningGet(join.Left, childColumns) ?? OwningGet(join.Right, childColumns),
         _ => null,
     };
+
+    private static RelGet? OwningGet(RelOp op, List<ColRefId> childColumns) =>
+        UnwrapChildGet(op, childColumns) is { } get && childColumns.TrueForAll(get.OutputCols.Contains) ? get : null;
 
     private static RelGet? UnwrapParentGet(RelOp op) => op switch
     {

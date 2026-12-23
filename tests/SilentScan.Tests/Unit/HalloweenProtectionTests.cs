@@ -5,6 +5,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
@@ -14,16 +15,15 @@ public sealed class HalloweenProtectionTests
 {
     [Theory]
     [InlineData("SELECT A FROM dbo.Source;")]
-    [InlineData("UPDATE dbo.Source SET A = 1;")]
-    public void StatementThatIsNeitherInsertSelectNorDelete_HasNoDmlTarget(string sql)
+    [InlineData("INSERT dbo.Target (A) VALUES (1);")]
+    public void StatementThatIsNeitherInsertSelectUpdateDeleteNorMerge_HasNoDmlTarget(string sql)
     {
         Assert.Null(SqlAlgebrizer.Bind(Parse(sql), Catalog()).Target);
     }
 
     [Theory]
-    [InlineData("INSERT dbo.Target (A) SELECT s.A FROM dbo.Source s JOIN dbo.Target t ON t.A = s.A;", "joins")]
-    [InlineData("INSERT dbo.Target (A) SELECT A FROM dbo.Source WHERE A IN (SELECT A FROM dbo.Target);", "subquery")]
-    [InlineData("DELETE dbo.Target WHERE A IN (SELECT A FROM dbo.Target);", "subquery")]
+    [InlineData("INSERT dbo.Target (A) SELECT A FROM dbo.Source UNION ALL SELECT A FROM dbo.Target;", "set operator")]
+    [InlineData("WITH c AS (SELECT A FROM dbo.Target) INSERT dbo.Target (A) SELECT A FROM c;", "common table expression")]
     public void TargetWithAnUnportedReadShape_IsDeclinedWithItsReason(string sql, string reason)
     {
         var (bound, result) = Optimize(sql, Catalog(), withTarget: true);
@@ -32,6 +32,154 @@ public sealed class HalloweenProtectionTests
         Assert.Null(result.Halloween);
         Assert.Contains(reason, result.HalloweenDecline, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("DELETE t FROM dbo.Target AS t JOIN dbo.Source AS s ON s.A = t.A;", 2)]
+    [InlineData("DELETE dbo.Target WHERE A IN (SELECT A FROM dbo.Source);", 2)]
+    [InlineData("DELETE dbo.Target FROM dbo.Source AS s WHERE s.A = 1;", 2)]
+    [InlineData("DELETE dbo.Target WHERE A < 100;", 1)]
+    public void DeleteTarget_CountsItsTableReads(string sql, int reads)
+    {
+        var target = SqlAlgebrizer.Bind(Parse(sql), Catalog()).Target!;
+
+        Assert.Equal("Target", target.Table.Name);
+        Assert.Equal(reads, target.Reads);
+    }
+
+    [Fact]
+    public void JoinDeliversTheUnionOfItsChildren()
+    {
+        var requirement = Requirement("DELETE dbo.Target WHERE A < 100;");
+
+        var delivered = requirement.Derive(Join(Read("Source"), Read("Target"), rewindsInner: false))!;
+
+        Assert.Equal(2, delivered.Tables.Count);
+        Assert.All(delivered.Tables, table => Assert.Equal(HalloweenTableState.WillRewind | HalloweenTableState.NeedsPrefetch, table.State));
+        Assert.True(delivered.SatisfiesRequired(requirement.Required));
+    }
+
+    [Fact]
+    public void RewoundInnerSideWithoutDistinctKeys_DoesNotSatisfy()
+    {
+        var requirement = Requirement("DELETE dbo.Target WHERE A < 100;");
+
+        var delivered = requirement.Derive(Join(Read("Source"), Read("Target"), rewindsInner: true))!;
+
+        Assert.Equal(HalloweenTableState.None, delivered.Tables[0].State & HalloweenTableState.RewoundBelow);
+        Assert.Equal(HalloweenTableState.RewoundBelow, delivered.Tables[1].State & HalloweenTableState.RewoundBelow);
+        Assert.False(delivered.SatisfiesRequired(requirement.Required));
+    }
+
+    [Theory]
+    [InlineData("Target", "Source", true)]
+    [InlineData("Source", "Target", false)]
+    public void HashJoin_ProtectsOnlyItsBuildSide(string build, string probe, bool satisfied)
+    {
+        var requirement = Requirement("INSERT dbo.Target (A) SELECT A FROM dbo.Target;");
+        var join = new PhysicalPlanNode(PhysicalOperatorKind.HashJoin, "Hash Match", 100.0, 4, OperatorCost.Zero, [Read(build), Read(probe)]);
+
+        Assert.Equal(satisfied, requirement.Satisfies(join));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, HalloweenTableState.WillRewind, false)]
+    [InlineData(true, true, false, HalloweenTableState.WillRewind, false)]
+    [InlineData(true, true, true, HalloweenTableState.None, false)]
+    [InlineData(false, false, false, HalloweenTableState.None, false)]
+    public void LoopInnerRequirement_WillRewindFollowsOuterRowsAndDistinctness(
+        bool overOne, bool apply, bool distinct, HalloweenTableState expected, bool impossible)
+    {
+        var requirement = Requirement("DELETE dbo.Target WHERE A < 100;");
+
+        var inner = requirement.ForLoopInnerInput(new LoopInnerInput([Table("Target")], [Table("Source")], overOne, apply, distinct, false, false))!;
+
+        Assert.Equal(expected, inner.Required.Tables[0].State & HalloweenTableState.WillRewind);
+        Assert.Equal(impossible, (inner.Required.State & HalloweenState.Impossible) != 0);
+    }
+
+    [Theory]
+    [InlineData(false, true, false, "Source", true)]
+    [InlineData(true, true, false, "Target", true)]
+    [InlineData(true, false, true, "Target", true)]
+    [InlineData(true, false, true, "Source", false)]
+    public void LoopInnerRequirement_AntiSemiAndResidualBecomeImpossible(bool apply, bool antiSemi, bool residual, string outer, bool impossible)
+    {
+        var requirement = Requirement("DELETE dbo.Target WHERE A < 100;");
+
+        var inner = requirement.ForLoopInnerInput(new LoopInnerInput([Table("Target")], [Table(outer)], false, apply, false, antiSemi, residual))!;
+
+        Assert.Equal(impossible, (inner.Required.State & HalloweenState.Impossible) != 0);
+    }
+
+    [Fact]
+    public void ChildThatReadsNoRequiredTable_NeedsNothing()
+    {
+        var requirement = Requirement("DELETE dbo.Target WHERE A < 100;");
+
+        Assert.Null(requirement.ForJoinInput([Table("Source")]));
+        Assert.Same(requirement, requirement.ForJoinInput([Table("Target")]));
+        Assert.Null(requirement.ForHashBuildInput([Table("Target")], correlated: false));
+        Assert.Same(requirement, requirement.ForHashBuildInput([Table("Target")], correlated: true));
+        Assert.Null(requirement.ForLoopInnerInput(new LoopInnerInput([Table("Source")], [Table("Target")], true, true, false, false, false)));
+    }
+
+    [Theory]
+    [InlineData("A", false, false)]
+    [InlineData("B", false, true)]
+    [InlineData("A", true, true)]
+    public void UpdateOfAReadColumn_ConflictsUnlessTheNewValueLiesOutsideTheReadRange(string readColumn, bool valueOutside, bool satisfied)
+    {
+        var required = new HalloweenProtection();
+        var value = valueOutside ? ConstraintDomain.FromEquals(1000m) : ConstraintDomain.Unconstrained;
+        required.AskUpdate(1, 1, [(1u, value)], exclusiveAccess: false);
+        var read = new HalloweenProtection();
+        var constraints = new Dictionary<uint, ConstraintDomain> { [1u] = ConstraintDomain.FromEquals(5m) };
+
+        read.UseTable(1, 1, null, [readColumn == "A" ? 1u : 2u], constraints);
+
+        Assert.Equal(satisfied, read.SatisfiesRequired(required));
+    }
+
+    [Theory]
+    [InlineData(1L, true)]
+    [InlineData(2L, false)]
+    [InlineData(null, false)]
+    public void OneRowTop_IsOfferedOnlyForAMaximumOfOneRow(long? maximumRows, bool expected)
+    {
+        Assert.Equal(expected, Requirement("DELETE dbo.Target WHERE A < 100;").OneRowTopMayProvide(maximumRows));
+    }
+
+    [Theory]
+    [InlineData("INSERT dbo.Target (A) SELECT A FROM dbo.Target WHERE A = 5;", PhysicalOperatorKind.Top)]
+    [InlineData("INSERT dbo.Target (A) SELECT A FROM dbo.Target WHERE A < 2;", PhysicalOperatorKind.TableSpool)]
+    public void OneEstimatedRow_TakesTheTopOnlyWhenOneRowIsGuaranteed(string sql, PhysicalOperatorKind protector)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(Table("Target") with
+        {
+            RowCount = 1,
+            DataPageCount = 1,
+            Indexes = [new CatalogIndex("UX", CatalogIndexKind.Index, IsUnique: true, ["A"], [])],
+        });
+
+        var (_, result) = Optimize(sql, catalog, withTarget: true);
+
+        var kinds = Nodes(result.Plan!).Select(node => node.Kind).ToList();
+        Assert.Contains(protector, kinds);
+        Assert.Equal(protector == PhysicalOperatorKind.TableSpool, result.Halloween == HalloweenOutcome.EagerSpool);
+    }
+
+    private static HalloweenRequirement Requirement(string sql)
+    {
+        var bound = SqlAlgebrizer.Bind(Parse(sql), Catalog());
+        return HalloweenRequirement.ForRoot(bound.Root, bound.Target, StringComparer.OrdinalIgnoreCase, traceFlag8692: false).Requirement!;
+    }
+
+    private static PhysicalPlanNode Read(string table) => new(
+        PhysicalOperatorKind.TableScan, "Table Scan", 100.0, 4, OperatorCost.Zero, [], new PhysicalPlanMetadata(Table: Table(table)));
+
+    private static PhysicalPlanNode Join(PhysicalPlanNode outer, PhysicalPlanNode inner, bool rewindsInner) => new(
+        PhysicalOperatorKind.NestedLoopsJoin, "Nested Loops", 100.0, 4, OperatorCost.Zero, [outer, inner], new PhysicalPlanMetadata { RewindsInner = rewindsInner });
 
     [Theory]
     [InlineData("max", "large object")]
@@ -144,6 +292,147 @@ public sealed class HalloweenProtectionTests
         var (_, result) = Optimize(sql, Catalog(), withTarget: true);
 
         Assert.Equal(HalloweenOutcome.NoProtectionNeeded, result.Halloween);
+    }
+
+    [Theory]
+    [InlineData("INSERT dbo.Target (A) SELECT A FROM dbo.Target;", null)]
+    [InlineData("DELETE dbo.Target WHERE A < 100;", null)]
+    [InlineData("UPDATE dbo.Target SET A = 1 WHERE A < 100;", null)]
+    public void FilteredIndex_DoesNotKeepAStatementFromAnAnswer(string sql, string? reason)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(Table("Target") with
+        {
+            Indexes = [new CatalogIndex("FX", CatalogIndexKind.Index, false, ["A"], [], IsFiltered: true, FilterDefinition: "([A]>(10))")],
+        });
+
+        var (_, result) = Optimize(sql, catalog, withTarget: true);
+
+        if (reason is null)
+        {
+            Assert.True(result.Halloween is not null, result.HalloweenDecline);
+            return;
+        }
+
+        Assert.Null(result.Halloween);
+        Assert.Contains(reason, result.HalloweenDecline, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("UPDATE dbo.Target SET A = A + 100000 WHERE A < 50;", true, HalloweenOutcome.BlockingOperator)]
+    [InlineData("UPDATE dbo.Target SET A = A + 100000 FROM dbo.Target WITH (INDEX(UX)) WHERE A < 50;", false, HalloweenOutcome.EagerSpool)]
+    public void ChangedUniqueKey_IsProtectedBySplitSortOnlyOnTheClusteredIndex(string sql, bool clustered, HalloweenOutcome expected)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(Table("Target") with
+        {
+            Indexes = [new CatalogIndex("UX", CatalogIndexKind.Index, true, ["A"], [], IsClustered: clustered)],
+        });
+
+        var (_, result) = Optimize(sql, catalog, withTarget: true);
+
+        Assert.True(result.Halloween == expected, result.HalloweenDecline ?? result.Plan?.Signature());
+    }
+
+    [Theory]
+    [InlineData("SET A = 5", true)]
+    [InlineData("SET A = @v", true)]
+    [InlineData("SET A = A", true)]
+    [InlineData("SET A = A + 1", false)]
+    [InlineData("SET A += 1", false)]
+    public void UpdateTarget_MarksConstantWrites(string set, bool constant)
+    {
+        var target = SqlAlgebrizer.Bind(Parse($"UPDATE dbo.Target {set};"), Catalog()).Target!;
+
+        Assert.Equal(constant, Assert.Single(target.Writes).IsConstant);
+    }
+
+    [Theory]
+    [InlineData("MERGE dbo.Target AS t USING dbo.Source AS s ON s.A = t.A WHEN MATCHED THEN DELETE;", 2)]
+    [InlineData("MERGE dbo.Target AS t USING (SELECT A + 100 AS A FROM dbo.Target) AS s ON s.A = t.A WHEN NOT MATCHED THEN INSERT (A) VALUES (s.A);", 2)]
+    public void MergeTarget_CountsItsTableReads(string sql, int reads)
+    {
+        var target = SqlAlgebrizer.Bind(Parse(sql), Catalog()).Target!;
+
+        Assert.Equal("Target", target.Table.Name);
+        Assert.Equal(reads, target.Reads);
+    }
+
+    [Fact]
+    public void MergeThatDeletesAndUpdates_MakesNoClaim()
+    {
+        var (_, result) = Optimize(
+            "MERGE dbo.Target AS t USING dbo.Source AS s ON s.A = t.A WHEN MATCHED THEN UPDATE SET A = 1 WHEN NOT MATCHED BY SOURCE THEN DELETE;",
+            Catalog(),
+            withTarget: true);
+
+        Assert.Null(result.Halloween);
+    }
+
+    [Fact]
+    public void MergeThatOnlyDeletes_NeedsNoSpool()
+    {
+        var (_, result) = Optimize("MERGE dbo.Target AS t USING dbo.Source AS s ON s.A = t.A WHEN MATCHED THEN DELETE;", Catalog(), withTarget: true);
+
+        Assert.True(result.Halloween is HalloweenOutcome.NoProtectionNeeded or HalloweenOutcome.BlockingOperator, result.HalloweenDecline ?? result.Plan?.Signature());
+    }
+
+    [Theory]
+    [InlineData(PhysicalOperatorKind.HashJoin, true)]
+    [InlineData(PhysicalOperatorKind.MergeJoin, false)]
+    public void InsertOnlyMergeThatIsNotLocated_IsProtectedByTheHashBuildOfItsTarget(PhysicalOperatorKind kind, bool satisfied)
+    {
+        var requirement = Requirement("MERGE dbo.Target AS t USING dbo.Source AS s ON t.A = s.A WHEN NOT MATCHED THEN INSERT (A) VALUES (s.A + 1);");
+        var join = new PhysicalPlanNode(kind, "Join", 100.0, 4, OperatorCost.Zero, [Read("Target"), Read("Source")]);
+
+        Assert.Equal(satisfied, requirement.Satisfies(join));
+    }
+
+    [Theory]
+    [InlineData("WHEN MATCHED THEN UPDATE SET B = s.A")]
+    [InlineData("WHEN MATCHED THEN UPDATE SET B = s.A WHEN NOT MATCHED THEN INSERT (A, B) VALUES (s.A, s.A)")]
+    public void MergeFromAnotherTable_NeedsNoSpool(string actions)
+    {
+        var catalog = new DatabaseCatalog();
+        catalog.AddOrReplace(Table("Source"));
+        catalog.AddOrReplace(Table("Target") with
+        {
+            Columns =
+            [
+                new CatalogColumn("A", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+                new CatalogColumn("B", new SqlType(SqlTypeCategory.Int), false, false, false, false),
+            ],
+            Indexes = [new CatalogIndex("PK", CatalogIndexKind.Index, true, ["A"], [], IsClustered: true)],
+        });
+
+        var (_, result) = Optimize($"MERGE dbo.Target AS t USING dbo.Source AS s ON t.A = s.A {actions};", catalog, withTarget: true);
+
+        Assert.True(result.Halloween == HalloweenOutcome.NoProtectionNeeded, result.HalloweenDecline ?? result.Plan?.Signature());
+    }
+
+    [Theory]
+    [InlineData("t.A = s.A", "s.A", 1)]
+    [InlineData("s.A = t.A AND s.A > 0", "s.A", 1)]
+    [InlineData("t.A = s.A", "s.A + 1", 0)]
+    [InlineData("t.A > s.A", "s.A", 0)]
+    [InlineData("t.A = s.A + 1", "(s.A + 1)", 1)]
+    public void MergeTarget_FindsTheInsertLocators(string condition, string value, int locators)
+    {
+        var sql = $"MERGE dbo.Target AS t USING dbo.Source AS s ON {condition} WHEN NOT MATCHED THEN INSERT (A) VALUES ({value});";
+
+        var actions = SqlAlgebrizer.Bind(Parse(sql), Catalog()).Target!.MergeActions!;
+
+        Assert.True(actions.HasInsert);
+        Assert.Equal(locators, actions.InsertLocatorColumnIds.Count);
+    }
+
+    [Theory]
+    [InlineData(1u, 2u, true)]
+    [InlineData(2u, 2u, false)]
+    [InlineData(1u, 1u, false)]
+    public void MergeInfo_IsSimpleForReadColumnsThatAreLocatedAndNotUpdated(uint read, uint updated, bool expected)
+    {
+        Assert.Equal(expected, new HalloweenMergeInfo([updated], [1u]).IsSimpleFor([read]));
     }
 
     [Theory]

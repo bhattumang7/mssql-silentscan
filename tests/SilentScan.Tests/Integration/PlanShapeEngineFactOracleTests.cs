@@ -1,10 +1,21 @@
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Parsing;
 using SilentScan.Tests.Support;
+using SilentScan.Verify;
+using SilentScan.Verify.Catalog;
 
 namespace SilentScan.Tests.Integration;
 
 [Trait("Category", "Oracle")]
 public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
 {
+    protected override SqlServerOptions Options => SqlServerOptions.LocalDockerLatest;
+
     protected override string Ddl => """
         CREATE TABLE dbo.Src (Id INT PRIMARY KEY, K INT NOT NULL);
         INSERT INTO dbo.Src SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a, sys.all_objects b;
@@ -64,6 +75,20 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
         CREATE VIEW dbo.VMsBig AS SELECT Id, V FROM dbo.MsBig();
         GO
         CREATE VIEW dbo.VMsNested AS SELECT Id, V FROM dbo.VMsBig;
+        GO
+        CREATE TABLE dbo.OrdA (id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL);
+        CREATE TABLE dbo.OrdC (id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL);
+        CREATE TABLE dbo.OrdD (id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, k INT NOT NULL);
+        INSERT dbo.OrdA (k) SELECT TOP (1000) CASE WHEN n <= 500 THEN 1 WHEN n <= 800 THEN 2 ELSE 3 END FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        INSERT dbo.OrdC (k) SELECT TOP (60) CASE WHEN n <= 10 THEN 1 WHEN n <= 30 THEN 2 ELSE 3 END FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns) AS s ORDER BY n;
+        INSERT dbo.OrdD (k) SELECT TOP (550) CASE WHEN n <= 50 THEN 2 ELSE 4 END FROM (SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns x CROSS JOIN sys.all_columns y) AS s ORDER BY n;
+        CREATE STATISTICS ST_OrdA ON dbo.OrdA (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OrdC ON dbo.OrdC (k) WITH FULLSCAN;
+        CREATE STATISTICS ST_OrdD ON dbo.OrdD (k) WITH FULLSCAN;
+        GO
+        CREATE TABLE dbo.OrdP (id INT NOT NULL PRIMARY KEY);
+        CREATE TABLE dbo.OrdCh (id INT NOT NULL PRIMARY KEY, pid INT NOT NULL REFERENCES dbo.OrdP (id));
+        CREATE TABLE dbo.OrdL (id INT NOT NULL PRIMARY KEY, chid INT NOT NULL);
         GO
         """;
 
@@ -232,5 +257,91 @@ public sealed class PlanShapeEngineFactOracleTests : OracleTestFixture
 
         Assert.Contains("IX_Ansi", ShowPlan.IndexNames(on));
         Assert.DoesNotContain("IX_Ansi", ShowPlan.IndexNames(off));
+    }
+
+    [Theory]
+    [InlineData("SELECT a.Id FROM dbo.Src a INNER LOOP JOIN dbo.Big b ON b.Id = a.K;")]
+    [InlineData("SELECT a.Id FROM dbo.Src a INNER HASH JOIN dbo.Big b ON b.Id = a.K;")]
+    [InlineData("SELECT a.Id FROM dbo.Src a INNER MERGE JOIN dbo.Big b ON b.Id = a.K;")]
+    [InlineData("SELECT a.Id FROM dbo.Big b INNER LOOP JOIN dbo.Src a ON b.Id = a.K;")]
+    [InlineData("SELECT a.Id FROM dbo.Src a INNER HASH JOIN dbo.Big b ON b.Id = a.K INNER LOOP JOIN dbo.E1 e ON e.Id = a.Id;")]
+    [InlineData("SELECT a.Id FROM dbo.Src a LEFT HASH JOIN dbo.Big b ON b.Id = a.K OPTION (HASH JOIN, LOOP JOIN);")]
+    public async Task LocalJoinHintPlansTheServersJoinOperators(string statement)
+    {
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("test.sql", statement);
+        var bound = SqlAlgebrizer.Bind(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0], catalog);
+        var result = CascadesEngine.OptimizeRelOp(
+            QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog),
+            bound.ColRefs,
+            CardinalityModelOptions.From(catalog),
+            CostModelContext.From(catalog),
+            hints: bound.QueryHints,
+            catalog: catalog);
+        var server = await PlanInSessionAsync(string.Empty, statement);
+
+        Assert.True(result.Plan is not null, result.UnmodeledReason ?? "no plan");
+        Assert.Equal(
+            ShowPlan.PhysicalOps(server).Where(static op => op is "Nested Loops" or "Hash Match" or "Merge Join"),
+            JoinOperators(result.Plan!));
+    }
+
+    [Theory]
+    [InlineData("SELECT a.id, (SELECT MAX(d.k) FROM dbo.OrdD d WHERE d.k = a.k) FROM dbo.OrdA a JOIN dbo.OrdC c ON c.k = a.k;")]
+    [InlineData("SELECT a.id, x.k FROM dbo.OrdA a JOIN dbo.OrdC c ON c.k = a.k OUTER APPLY (SELECT TOP (1) d.k FROM dbo.OrdD d WHERE d.k < a.k ORDER BY d.k) x;")]
+    [InlineData("SELECT a.id, x.k FROM dbo.OrdA a JOIN dbo.OrdC c ON c.k = a.k CROSS APPLY (SELECT TOP (1) d.k FROM dbo.OrdD d WHERE d.k < a.k ORDER BY d.k) x;")]
+    [InlineData("SELECT ch.id, l.id FROM dbo.OrdCh ch JOIN dbo.OrdL l ON l.chid = ch.id JOIN dbo.OrdP p ON p.id = ch.pid;")]
+    public async Task EachJoinOfThePlanReadsTheTablesTheServersJoinReads(string statement)
+    {
+        var catalog = await new LiveCatalogReader(Options.BuildConnectionString(DatabaseName)).ReadAsync();
+        var parsed = SqlScriptParser.ParseText("test.sql", statement);
+        var bound = SqlAlgebrizer.Bind(((TSqlScript)parsed.Fragment!).Batches[0].Statements[0], catalog);
+        var result = CascadesEngine.OptimizeRelOp(
+            QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog),
+            bound.ColRefs,
+            CardinalityModelOptions.From(catalog),
+            CostModelContext.From(catalog),
+            hints: bound.QueryHints,
+            catalog: catalog);
+        var server = await PlanInSessionAsync(string.Empty, statement);
+
+        Assert.True(result.Plan is not null, result.UnmodeledReason ?? "no plan");
+        Assert.Equal(
+            server.Descendants(ShowPlan.Ns + "RelOp")
+                .Where(static op => (string?)op.Attribute("PhysicalOp") is "Nested Loops" or "Hash Match" or "Merge Join")
+                .Where(static op => ((string?)op.Attribute("LogicalOp"))?.Contains("Join", StringComparison.Ordinal) == true)
+                .Select(static op => TableList(op.Descendants(ShowPlan.Ns + "Object")
+                    .Select(static table => ((string?)table.Attribute("Table"))!.Trim('[', ']'))))
+                .Order(StringComparer.Ordinal),
+            JoinTables(result.Plan!).Order(StringComparer.Ordinal));
+    }
+
+    private static string TableList(IEnumerable<string> tables) =>
+        string.Join(",", tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+
+    private static IEnumerable<string> JoinTables(PhysicalPlanNode node)
+    {
+        var below = node.Children.SelectMany(JoinTables);
+        return node.Kind is PhysicalOperatorKind.NestedLoopsJoin or PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.MergeJoin
+            ? below.Prepend(TableList(Tables(node)))
+            : below;
+    }
+
+    private static IEnumerable<string> Tables(PhysicalPlanNode node)
+    {
+        var below = node.Children.SelectMany(Tables);
+        return node.Details.Table is { } table ? below.Prepend(table.Name) : below;
+    }
+
+    private static IEnumerable<string> JoinOperators(PhysicalPlanNode node)
+    {
+        var below = node.Children.SelectMany(JoinOperators);
+        return node.Kind switch
+        {
+            PhysicalOperatorKind.NestedLoopsJoin => below.Prepend("Nested Loops"),
+            PhysicalOperatorKind.HashJoin => below.Prepend("Hash Match"),
+            PhysicalOperatorKind.MergeJoin => below.Prepend("Merge Join"),
+            _ => below,
+        };
     }
 }

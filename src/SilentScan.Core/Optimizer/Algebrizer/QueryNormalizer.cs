@@ -38,7 +38,7 @@ public static class QueryNormalizer
         current = UnusedAggregateRemoval.Apply(current, colTable);
         current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
         current = SimplifyRedundantOps(current, colTable);
-        return current;
+        return OuterJoinDelay.Apply(current, colTable);
     }
 
     private static RelOp LowerSubqueries(RelOp op, ColRefTable colTable)
@@ -54,12 +54,12 @@ public static class QueryNormalizer
                     if (conj is ScaSubquery { Kind: SubqueryKind.Exists } existsSub)
                     {
                         var sub = LowerSubqueries(existsSub.Subquery, colTable);
-                        child = BuildExistenceJoin(child, sub, JoinKind.LeftSemi, colTable);
+                        child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftSemi, colTable), colTable);
                     }
                     else if (conj is ScaSubquery { Kind: SubqueryKind.NotExists } notExistsSub)
                     {
                         var sub = LowerSubqueries(notExistsSub.Subquery, colTable);
-                        child = BuildExistenceJoin(child, sub, JoinKind.LeftAntiSemi, colTable);
+                        child = PushBelowInnerJoins(child, BuildExistenceJoin(child, sub, JoinKind.LeftAntiSemi, colTable), colTable);
                     }
                     else if (conj is ScaSubquery { Kind: SubqueryKind.In, LeftExpr: ScaColRef leftCol } inSub)
                     {
@@ -70,7 +70,7 @@ public static class QueryNormalizer
                         {
                             var pred = new JoinColPredicate(leftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
                             var isCorr = !subProps.OuterRefs.IsEmpty;
-                            child = new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList.Of(pred), IsApply: isCorr);
+                            child = PushBelowInnerJoins(child, new RelJoin(child, sub, JoinKind.LeftSemi, EquatableList.Of(pred), IsApply: isCorr), colTable);
                         }
                         else
                         {
@@ -89,13 +89,14 @@ public static class QueryNormalizer
                                 || !subProps.NotNullCols.Contains(rightCols[0]);
                             var pred = new JoinColPredicate(notInLeftCol.ColRef, rightCols[0], ComparisonOperator.Equal);
                             var isCorr = !subProps.OuterRefs.IsEmpty;
-                            child = new RelJoin(
+                            var antiJoin = new RelJoin(
                                 child,
                                 sub,
                                 JoinKind.LeftAntiSemi,
                                 EquatableList.Of(pred),
                                 IsApply: isCorr,
                                 IsNullAware: isNullAware);
+                            child = PushBelowInnerJoins(child, antiJoin, colTable);
                         }
                         else
                         {
@@ -129,7 +130,7 @@ public static class QueryNormalizer
             case RelJoin join:
             {
                 var lowered = join with { Left = LowerSubqueries(join.Left, colTable), Right = LowerSubqueries(join.Right, colTable) };
-                return lowered.IsApply ? DecorrelateApply(lowered, colTable) : lowered;
+                return lowered.IsApply ? PushBelowInnerJoins(lowered.Left, DecorrelateApply(lowered, colTable), colTable) : lowered;
             }
 
             case RelGroupBy gb:
@@ -147,6 +148,35 @@ public static class QueryNormalizer
             default:
                 return op;
         }
+    }
+
+    private static RelOp PushBelowInnerJoins(RelOp target, RelJoin apply, ColRefTable colTable)
+    {
+        if (target is RelSelect { Child: RelJoin { Kind: JoinKind.Inner, IsApply: false, IsNullAware: false } } select)
+        {
+            return select with { Child = PushBelowInnerJoins(select.Child, apply, colTable) };
+        }
+
+        if (target is not RelJoin { Kind: JoinKind.Inner, IsApply: false, IsNullAware: false } join)
+        {
+            return apply with { Left = target };
+        }
+
+        var referenced = ColRefSet.From(apply.Predicates.Select(p => p.LeftCol))
+            .Union(LogicalPropertyDeriver.Derive(apply.Right, colTable).OuterRefs);
+        if (apply.ResidualPredicate is { } residual)
+        {
+            referenced = referenced.Union(residual.UsedColRefs());
+        }
+
+        if (!referenced.Overlaps(LogicalPropertyDeriver.Derive(join.Right, colTable).OutputCols))
+        {
+            return join with { Left = PushBelowInnerJoins(join.Left, apply, colTable) };
+        }
+
+        return referenced.Overlaps(LogicalPropertyDeriver.Derive(join.Left, colTable).OutputCols)
+            ? apply with { Left = target }
+            : join with { Right = PushBelowInnerJoins(join.Right, apply, colTable) };
     }
 
     private static RelJoin DecorrelateApply(RelJoin join, ColRefTable colTable)
@@ -453,7 +483,7 @@ public static class QueryNormalizer
         return result;
     }
 
-    private static RelOp PushDownPredicates(RelOp op, ColRefTable colTable)
+    internal static RelOp PushDownPredicates(RelOp op, ColRefTable colTable)
     {
         switch (op)
         {
@@ -781,7 +811,7 @@ public static class QueryNormalizer
         return combined.PropagateEquivalences(eq).IsContradiction;
     }
 
-    private static ConstraintProperty ExtractSubtreeConstraints(RelOp op, ColRefTable colTable, DatabaseCatalog? catalog) => op switch
+    internal static ConstraintProperty ExtractSubtreeConstraints(RelOp op, ColRefTable colTable, DatabaseCatalog? catalog) => op switch
     {
         RelGet get when catalog is not null =>
             ConstraintProperty.ExtractFromTableConstraints(catalog, get.Table, get.ColumnBindings, colTable),
@@ -1503,12 +1533,13 @@ public static class QueryNormalizer
                 var outCols = subProps.OutputCols.ToList();
                 if (outCols.Count == 1)
                 {
-                    currentChild = new RelJoin(
+                    var apply = new RelJoin(
                         currentChild,
                         sub,
                         JoinKind.LeftOuter,
                         EquatableList<JoinColPredicate>.Empty,
                         IsApply: true);
+                    currentChild = PushBelowInnerJoins(currentChild, apply, colTable);
                     return new ScaColRef(outCols[0]);
                 }
 

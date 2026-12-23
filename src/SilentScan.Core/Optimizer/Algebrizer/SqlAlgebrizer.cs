@@ -231,6 +231,7 @@ public static partial class SqlAlgebrizer
             _ => new RelUnmodeled($"Statement '{statement.GetType().Name}' is outside algebrizer scope."),
         };
 
+        ctx.ColRefs.JoinOrderForced = ForcesJoinOrder(hints);
         return new BoundQuery(root, ctx.ColRefs, hints) { Target = DmlTarget.From(statement, catalog) };
     }
 
@@ -242,8 +243,12 @@ public static partial class SqlAlgebrizer
         var ctx = new AlgebrizerContext(catalog, statement);
         var hints = new List<OptimizerHint>();
         var root = BindSelect(statement, ctx, hints);
+        ctx.ColRefs.JoinOrderForced = ForcesJoinOrder(hints);
         return new BoundQuery(root, ctx.ColRefs, hints);
     }
+
+    private static bool ForcesJoinOrder(List<OptimizerHint> hints) =>
+        hints.Exists(hint => hint.HintKind == OptimizerHintKind.ForceOrder);
 
     public static ScalarOp BindStandaloneFilter(
         BooleanExpression boolExpr,
@@ -767,10 +772,6 @@ public static partial class SqlAlgebrizer
             case JoinParenthesisTableReference paren:
                 return BindTableReference(paren.Join, ctx, outerScope, out localScope);
 
-            case QualifiedJoin { JoinHint: not JoinHint.None }:
-                localScope = new BindScope(outerScope.Parent);
-                return new RelUnmodeled("A join-type hint on a single join fixes its algorithm and order.");
-
             case QualifiedJoin qJoin:
             {
                 var left = BindTableReference(qJoin.FirstTableReference, ctx, outerScope, out var leftScope);
@@ -802,7 +803,8 @@ public static partial class SqlAlgebrizer
                     right,
                     kind,
                     EquatableList.From(joinPreds),
-                    residual);
+                    residual,
+                    Hint: qJoin.JoinHint);
             }
 
             case UnqualifiedJoin uJoin:
@@ -1698,7 +1700,7 @@ public static partial class SqlAlgebrizer
 
     private static EquatableList<GroupByAggregate>? CollectAggregates(QuerySpecification spec, AlgebrizerContext ctx, BindScope scope)
     {
-        var collector = new AggregateCollector(distinctOnly: false) { SkipSubqueries = true };
+        var collector = new AggregateCollector(distinctOnly: false);
         foreach (var elem in spec.SelectElements)
         {
             elem.Accept(collector);
@@ -1731,11 +1733,11 @@ public static partial class SqlAlgebrizer
 
     private static bool ContainsAggregates(IList<SelectElement> elements)
     {
-        var finder = new AggregateFinderVisitor();
+        var collector = new AggregateCollector(distinctOnly: false);
         foreach (var elem in elements)
         {
-            elem.Accept(finder);
-            if (finder.Found)
+            elem.Accept(collector);
+            if (collector.Functions.Count > 0)
             {
                 return true;
             }
@@ -2175,48 +2177,81 @@ public static partial class SqlAlgebrizer
         || name.Equals("DENSE_RANK", StringComparison.OrdinalIgnoreCase)
         || name.Equals("NTILE", StringComparison.OrdinalIgnoreCase);
 
-    private sealed class AggregateFinderVisitor : TSqlFragmentVisitor
-    {
-        public bool Found { get; private set; }
-
-        public override void Visit(FunctionCall node)
-        {
-            if (node.OverClause is null && AggregateFunctions.Names.Contains(node.FunctionName.Value))
-            {
-                Found = true;
-            }
-
-            base.Visit(node);
-        }
-    }
-
     private sealed class AggregateCollector(bool distinctOnly) : TSqlFragmentVisitor
     {
+        private readonly Stack<HashSet<string>> _subqueryTables = new();
+
         public List<FunctionCall> Functions { get; } = [];
 
-        public bool SkipSubqueries { get; init; }
-
-        public override void ExplicitVisit(ScalarSubquery node)
+        public override void ExplicitVisit(QuerySpecification node)
         {
-            if (!SkipSubqueries)
-            {
-                base.ExplicitVisit(node);
-            }
+            var tables = new TableNameCollector();
+            node.FromClause?.Accept(tables);
+            _subqueryTables.Push(tables.Names);
+            base.ExplicitVisit(node);
+            _subqueryTables.Pop();
         }
 
         public override void Visit(FunctionCall node)
         {
             if (node.OverClause is null
                 && (!distinctOnly || node.UniqueRowFilter == UniqueRowFilter.Distinct)
-                && AggregateFunctions.Names.Contains(node.FunctionName.Value))
+                && AggregateFunctions.Names.Contains(node.FunctionName.Value)
+                && BelongsToTheOuterQuery(node))
             {
                 Functions.Add(node);
             }
 
             base.Visit(node);
         }
+
+        private bool BelongsToTheOuterQuery(FunctionCall aggregate)
+        {
+            if (_subqueryTables.Count == 0)
+            {
+                return true;
+            }
+
+            var columns = new ColumnReferenceCollector();
+            foreach (var parameter in aggregate.Parameters)
+            {
+                parameter.Accept(columns);
+            }
+
+            return columns.References.Count > 0 && columns.References.TrueForAll(IsOuterColumn);
+        }
+
+        private bool IsOuterColumn(ColumnReferenceExpression column) =>
+            column.MultiPartIdentifier?.Identifiers is { Count: > 0 } parts
+            && (parts.Count == 1
+                ? _subqueryTables.All(tables => tables.Count == 0)
+                : _subqueryTables.All(tables => !tables.Contains(parts[^2].Value)));
     }
 
+    private sealed class TableNameCollector : TSqlFragmentVisitor
+    {
+        public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public override void Visit(TableReferenceWithAlias node)
+        {
+            var name = node.Alias?.Value ?? (node as NamedTableReference)?.SchemaObject.BaseIdentifier.Value;
+            if (name is not null)
+            {
+                Names.Add(name);
+            }
+        }
+
+        public override void ExplicitVisit(QuerySpecification node)
+        {
+        }
+    }
+
+    private sealed class ColumnReferenceCollector : TSqlFragmentVisitor
+    {
+        public List<ColumnReferenceExpression> References { get; } = [];
+
+        public override void Visit(ColumnReferenceExpression node) => References.Add(node);
+    }
     private sealed class WindowFunctionCollector : TSqlFragmentVisitor
     {
         public List<FunctionCall> Functions { get; } = [];
@@ -2428,6 +2463,24 @@ public static partial class SqlAlgebrizer
         ScaLike lk => ContainsUnsupported(lk.Column) || ContainsUnsupported(lk.Pattern),
         ScaBetween btw => ContainsUnsupported(btw.Column) || ContainsUnsupported(btw.Low) || ContainsUnsupported(btw.High),
         _ => false,
+    };
+
+    internal static NamedTableReference? TargetInFromClause(FromClause fromClause, TableReference target)
+    {
+        var (targetAlias, targetName) = ExtractTargetIdentifiers(target);
+        var named = fromClause.TableReferences.SelectMany(NamedReferences).ToList();
+        var wanted = targetAlias ?? targetName;
+        return named.Find(n => string.Equals(SchemaObjectNameHelper.AliasOf(n), wanted, StringComparison.OrdinalIgnoreCase))
+            ?? named.Find(n => TableRefMatchesTarget(n, targetAlias, targetName));
+    }
+
+    private static IEnumerable<NamedTableReference> NamedReferences(TableReference reference) => reference switch
+    {
+        JoinParenthesisTableReference p => NamedReferences(p.Join),
+        QualifiedJoin qj => NamedReferences(qj.FirstTableReference).Concat(NamedReferences(qj.SecondTableReference)),
+        UnqualifiedJoin uj => NamedReferences(uj.FirstTableReference).Concat(NamedReferences(uj.SecondTableReference)),
+        NamedTableReference n => [n],
+        _ => [],
     };
 
     private static bool FromClauseContainsTarget(FromClause fromClause, TableReference target)

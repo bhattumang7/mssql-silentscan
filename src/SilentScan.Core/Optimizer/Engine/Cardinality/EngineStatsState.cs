@@ -19,6 +19,16 @@ public sealed record ColRefStatInfo(
     internal WalkHistogram? AlignedHistogram { get; init; }
 
     internal ConstraintDomain? AlignedDomain { get; init; }
+
+    internal LegacyJoinedHistogram? LegacyJoined { get; init; }
+}
+
+internal sealed record LegacyJoinedHistogram(LegacyHistogramWalk Histogram, double ColumnRows)
+{
+    private const double DensityEffectLimit = 0.9;
+
+    public LegacyJoinedHistogram FilteredBy(double selectivity) =>
+        selectivity > DensityEffectLimit ? this : this with { Histogram = Histogram.ReducedBy(selectivity, ColumnRows) };
 }
 
 public sealed record MultiColDensity(
@@ -99,6 +109,7 @@ public sealed class EngineStatsState
             IsUnique = false,
             AlignedHistogram = null,
             AlignedDomain = null,
+            LegacyJoined = null,
         };
         return new EngineStatsState(rows, rows, new Dictionary<ColRefId, ColRefStatInfo> { [column] = info }, [], [], ConstraintProperty.Empty);
     }
@@ -206,6 +217,14 @@ public sealed class EngineStatsState
         IReadOnlySet<ColRefId>? parameterBound = null)
     {
         var scaled = ScaleRows(newRowCount, additionalConstraints, byFilter: true, parameterBound: parameterBound);
+        if (options.Estimator == CardinalityEstimator.Legacy && newRowCount > 0.0 && RowCount > 0.0)
+        {
+            return scaled.WithColumns(ColumnStats.Values
+                .Where(info => info.LegacyJoined is not null && !predicateColumns.Contains(info.ColRef))
+                .Select(info => scaled.ColumnStats[info.ColRef] with { LegacyJoined = info.LegacyJoined!.FilteredBy(newRowCount / RowCount) })
+                .ToList());
+        }
+
         if (options.Estimator != CardinalityEstimator.New || newRowCount <= 0.0 || RowCount <= 0.0 || newRowCount >= RowCount)
         {
             return scaled;
@@ -251,7 +270,7 @@ public sealed class EngineStatsState
         foreach (var (colId, info) in ColumnStats)
         {
             var scaledDistinct = ScaleDistinctCount(info.DistinctCount, safeNewRows, RowCount);
-            scaledCols[colId] = info with { DistinctCount = scaledDistinct };
+            scaledCols[colId] = info with { DistinctCount = scaledDistinct, LegacyJoined = null };
         }
 
         var nextConstraints = additionalConstraints is not null
@@ -321,6 +340,7 @@ public sealed class EngineStatsState
                 {
                     DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, RowCount),
                     NullFraction = nextNull,
+                    LegacyJoined = null,
                 };
             }
         }
@@ -342,6 +362,7 @@ public sealed class EngineStatsState
                 {
                     DistinctCount = ScaleDistinctCount(info.DistinctCount, safeJoinRows, right.RowCount),
                     NullFraction = nextNull,
+                    LegacyJoined = null,
                 };
             }
         }

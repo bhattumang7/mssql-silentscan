@@ -193,6 +193,12 @@ public sealed record PhysicalPlanMetadata(
 
     public bool IsHalloweenSpool { get; init; }
 
+    public bool? RewindsInner { get; init; }
+
+    public bool OuterReferencesDistinct { get; init; }
+
+    public bool IsCorrelatedJoin { get; init; }
+
     public double? MergeLeftDistinct { get; init; }
 
     public double? MergeRightDistinct { get; init; }

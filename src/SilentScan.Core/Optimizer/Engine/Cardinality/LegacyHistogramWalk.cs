@@ -16,6 +16,12 @@ internal sealed class LegacyHistogramWalk
 
     private const double LargestDomain = 1000000000.0;
 
+    private const double CoalesceTolerance = 0.05000000074505806;
+
+    private const double TotalTolerance = 0.01;
+
+    private const double MergeShareLimit = 0.009999999776482582;
+
     private readonly record struct Key(double Number, SqlSortString? Text, string? Plain = null)
     {
         public bool IsText => Text is not null || Plain is not null;
@@ -43,39 +49,55 @@ internal sealed class LegacyHistogramWalk
 
     private readonly IReadOnlyList<Step> _steps;
 
-    private LegacyHistogramWalk(Key minimum, bool minimumIncluded, IReadOnlyList<Step> steps)
+    private LegacyHistogramWalk(Key minimum, bool minimumIncluded, IReadOnlyList<Step> steps, double nullRows = 0.0)
     {
         _minimum = minimum;
         _minimumIncluded = minimumIncluded;
         _steps = steps;
+        NullRows = nullRows;
     }
 
     public int StepCount => _steps.Count;
 
+    public double NullRows { get; }
+
     public double KeyedRows => _steps.Sum(static step => step.RangeRows + step.EqualRows);
 
-    public bool HasRepeatedRangeValues => _steps.Any(static step => step.RangeRows > 0.0 && step.AverageRangeRows > 1.01);
+    public double TotalRows => _steps.Aggregate(NullRows, static (total, step) => total + (step.EqualRows + step.RangeRows));
 
-    public LegacyHistogramWalk ReducedBy(double selectivity)
+    public LegacyHistogramWalk ReducedBy(double selectivity, double inputRows)
     {
-        var steps = _steps
-            .Select(step => new Step(
-                step.Upper,
-                step.RangeRows * selectivity,
-                step.EqualRows * selectivity,
-                UpdatedAverage(step.RangeRows, step.AverageRangeRows, selectivity)))
-            .ToList();
-        return new LegacyHistogramWalk(_minimum, _minimumIncluded, steps);
-    }
-
-    private static double UpdatedAverage(double rangeRows, double average, double selectivity)
-    {
-        if (average <= 1.0)
+        var total = TotalRows;
+        if (total <= 0.0)
         {
-            return average;
+            return this;
         }
 
-        var before = Math.Max(1.0, rangeRows);
+        var steps = _steps
+            .Select(step =>
+            {
+                if (step.AverageRangeRows <= 1.0)
+                {
+                    return step;
+                }
+
+                var updated = UpdatedAverage(inputRows * (step.RangeRows / total), step.AverageRangeRows, selectivity);
+                return Close(updated, step.AverageRangeRows) ? step : step with { AverageRangeRows = updated };
+            })
+            .ToList();
+        return new LegacyHistogramWalk(_minimum, _minimumIncluded, steps, NullRows);
+    }
+
+    private static bool Close(double first, double second, double tolerance = CoalesceTolerance)
+    {
+        var larger = Math.Max(first, second);
+        var smaller = Math.Min(first, second);
+        return larger == 0.0 ? smaller == larger : smaller / larger >= 1.0 - tolerance;
+    }
+
+    private static double UpdatedAverage(double stepRows, double average, double selectivity)
+    {
+        var before = Math.Max(1.0, stepRows);
         var after = Math.Max(1.0, before * selectivity);
         var capped = Math.Min(average, before);
         var distinct = Math.Max(1.0, before / capped);
@@ -91,7 +113,7 @@ internal sealed class LegacyHistogramWalk
 
         if (after * SeenAllUniqueFraction > distinct)
         {
-            return Math.Min(after, after * SeenAllUniqueFraction / distinct);
+            return Math.Min(after, after / distinct);
         }
 
         var draws = after;
@@ -103,6 +125,11 @@ internal sealed class LegacyHistogramWalk
         }
 
         var seen = (1.0 - Math.Pow(1.0 - (1.0 / domain), draws)) * distinct;
+        if (seen <= 0.0)
+        {
+            return capped;
+        }
+
         return Math.Min(capped, Math.Min(after, Math.Max(1.0, after / seen)));
     }
 
@@ -139,10 +166,12 @@ internal sealed class LegacyHistogramWalk
 
         var factor = tableRows / total;
         var steps = new List<Step>();
+        var nullRows = 0.0;
         foreach (var step in statistic.HistogramSteps)
         {
             if (step.RangeHighKey is not { } raw)
             {
+                nullRows += (step.RangeRows + step.EqualRows) * factor;
                 continue;
             }
 
@@ -154,7 +183,7 @@ internal sealed class LegacyHistogramWalk
             steps.Add(new Step(key, step.RangeRows * factor, step.EqualRows * factor, step.AverageRangeRows * factor));
         }
 
-        return steps.Count == 0 ? null : (new LegacyHistogramWalk(steps[0].Upper, true, steps), tableRows);
+        return steps.Count == 0 ? null : (new LegacyHistogramWalk(steps[0].Upper, true, steps, nullRows), tableRows);
     }
 
     public static double? RestrictedRows(
@@ -254,23 +283,165 @@ internal sealed class LegacyHistogramWalk
         return new LegacyHistogramWalk(value, inclusive, [cut, .. _steps.Skip(index + 1)]);
     }
 
-    public static double JoinRows(LegacyHistogramWalk left, double leftScale, LegacyHistogramWalk right, double rightScale)
+    public static double JoinRows(LegacyHistogramWalk left, double leftScale, LegacyHistogramWalk right, double rightScale, bool matchesNulls = false)
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        var total = 0.0;
+        var total = matchesNulls ? MatchedNulls(left, right) : 0.0;
         Walk(left, leftScale, right, rightScale, (_, first, second) => total += Matched(first, second));
         return total;
     }
 
-    public static double SemiRows(LegacyHistogramWalk exposed, double exposedScale, LegacyHistogramWalk other, double otherScale)
+    public static double SemiRows(LegacyHistogramWalk exposed, double exposedScale, LegacyHistogramWalk other, double otherScale, bool matchesNulls = false)
     {
         ArgumentNullException.ThrowIfNull(exposed);
         ArgumentNullException.ThrowIfNull(other);
-        var total = 0.0;
+        var total = matchesNulls ? SemiMatchedNulls(exposed, other, otherScale) : 0.0;
         Walk(exposed, exposedScale, other, otherScale, (_, first, second) => total += SemiMatched(first, second, otherScale));
         return total;
     }
+
+    public static LegacyHistogramWalk? JoinOutput(LegacyHistogramWalk left, double leftScale, LegacyHistogramWalk right, double rightScale, bool matchesNulls)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        var otherTotal = right.TotalRows;
+        if (otherTotal <= 0.0 || !CanOutput(left, right))
+        {
+            return null;
+        }
+
+        var perOtherRow = 1.0 / otherTotal;
+        var output = new Output(Smaller(left._minimum, right._minimum));
+        Walk(left, leftScale, right, rightScale, (key, first, second) => output.Add(
+            key,
+            MatchedRange(first, second) * perOtherRow,
+            MatchedEqual(first, second) * perOtherRow,
+            first.Average * second.Average,
+            first.PerValue * second.PerValue * perOtherRow));
+        return output.Finish(left, matchesNulls ? MatchedNulls(left, right) * perOtherRow : 0.0, left.TotalRows);
+    }
+
+    public static LegacyHistogramWalk? SemiOutput(LegacyHistogramWalk exposed, double exposedScale, LegacyHistogramWalk other, double otherScale, bool matchesNulls)
+    {
+        ArgumentNullException.ThrowIfNull(exposed);
+        ArgumentNullException.ThrowIfNull(other);
+        if (!CanOutput(exposed, other))
+        {
+            return null;
+        }
+
+        var output = new Output(Smaller(exposed._minimum, other._minimum));
+        Walk(exposed, exposedScale, other, otherScale, (key, first, second) => output.Add(
+            key,
+            SemiMatchedRange(first, second),
+            SemiMatchedEqual(first, second, otherScale),
+            first.Average,
+            first.PerValue));
+        return output.Finish(exposed, matchesNulls ? SemiMatchedNulls(exposed, other, otherScale) : 0.0, exposed.TotalRows);
+    }
+
+    public static LegacyHistogramWalk NullsOnly() => new(default, false, [], 1.0);
+
+    public static LegacyHistogramWalk Complement(
+        LegacyHistogramWalk original,
+        LegacyHistogramWalk semi,
+        double originalRows,
+        bool keepsNulls)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(semi);
+        var semiRows = semi.TotalRows;
+        if (original._steps.Count == 0
+            || semi._steps.Count == 0
+            || originalRows <= MergeShareLimit
+            || semiRows / (originalRows + semiRows) <= MergeShareLimit)
+        {
+            return original;
+        }
+
+        var originalScale = original.TotalRows / originalRows;
+        var semiScale = originalRows / semiRows;
+        var ratio = originalScale / semiScale;
+        var output = new Output(Smaller(original._minimum, semi._minimum));
+        Walk(
+            original,
+            originalScale,
+            semi,
+            semiScale,
+            (key, first, second) => output.Append(
+                key,
+                Math.Abs(first.RangeRows - (second.RangeRows * ratio)),
+                Math.Abs(first.EqualRows - (second.EqualRows * ratio)),
+                first.Average),
+            movesRows: false);
+        var nullRows = Math.Abs(original.NullRows - (semi.NullRows * ratio));
+        return output.Finish(original, keepsNulls ? Math.Max(nullRows, original.NullRows) : nullRows, semiRows);
+    }
+
+    public static LegacyHistogramWalk MergeByRows(LegacyHistogramWalk inner, double innerRows, LegacyHistogramWalk other, double otherRows)
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        ArgumentNullException.ThrowIfNull(other);
+        var rows = innerRows + otherRows;
+        if (rows <= 0.0 || otherRows / rows < MergeShareLimit)
+        {
+            return inner;
+        }
+
+        return innerRows / rows < MergeShareLimit ? other : UnionAll(inner, inner.TotalRows / innerRows, other, other.TotalRows / otherRows);
+    }
+
+    private static LegacyHistogramWalk UnionAll(LegacyHistogramWalk first, double firstScale, LegacyHistogramWalk second, double secondScale)
+    {
+        var firstFactor = firstScale == 0.0 ? 0.0 : 1.0 / firstScale;
+        var secondFactor = secondScale == 0.0 ? 0.0 : 1.0 / secondScale;
+        var nullRows = (first.NullRows * firstFactor) + (second.NullRows * secondFactor);
+        if (first._steps.Count == 0 || second._steps.Count == 0)
+        {
+            var (kept, factor) = first._steps.Count == 0 ? (second, secondFactor) : (first, firstFactor);
+            if (kept._steps.Count == 0)
+            {
+                return new LegacyHistogramWalk(kept._minimum, kept._minimumIncluded, [], nullRows);
+            }
+
+            var alone = new Output(kept._minimum);
+            foreach (var step in kept._steps)
+            {
+                alone.Add(step.Upper, step.RangeRows * factor, step.EqualRows * factor, step.AverageRangeRows, step.AverageRangeRows);
+            }
+
+            return alone.Finish(kept, nullRows, double.PositiveInfinity);
+        }
+
+        var output = new Output(Smaller(first._minimum, second._minimum));
+        Walk(
+            first,
+            firstScale,
+            second,
+            secondScale,
+            (key, left, right) =>
+            {
+                var leftRange = left.RangeRows * firstFactor;
+                var rightRange = right.RangeRows * secondFactor;
+                var leftDistinct = left.Average > 0.0 ? leftRange / left.Average : 0.0;
+                var rightDistinct = right.Average > 0.0 ? rightRange / right.Average : 0.0;
+                var distinct = (leftDistinct + rightDistinct + Math.Max(leftDistinct, rightDistinct)) / 2.0;
+                var average = distinct == 0.0 ? 1.0 : (leftRange + rightRange) / distinct;
+                output.Add(key, leftRange + rightRange, (left.EqualRows * firstFactor) + (right.EqualRows * secondFactor), average, average);
+            },
+            movesRows: false);
+        return output.Finish(first, nullRows, double.PositiveInfinity);
+    }
+
+    private static bool CanOutput(LegacyHistogramWalk left, LegacyHistogramWalk right) =>
+        left._steps.Count > 0 && right._steps.Count > 0 && left._minimum.Plain is null && right._minimum.Plain is null;
+
+    private static double MatchedNulls(LegacyHistogramWalk left, LegacyHistogramWalk right) =>
+        left.NullRows >= Epsilon && right.NullRows >= Epsilon ? right.NullRows * left.NullRows : 0.0;
+
+    private static double SemiMatchedNulls(LegacyHistogramWalk exposed, LegacyHistogramWalk other, double otherScale) =>
+        otherScale == 0.0 ? 0.0 : Math.Min(1.0, other.NullRows / otherScale) * exposed.NullRows;
 
     public LegacyHistogramWalk And(LegacyHistogramWalk other)
     {
@@ -364,7 +535,8 @@ internal sealed class LegacyHistogramWalk
         double leftScale,
         LegacyHistogramWalk right,
         double rightScale,
-        Action<Key, Portion, Portion> visit)
+        Action<Key, Portion, Portion> visit,
+        bool movesRows = true)
     {
         if (left._steps.Count == 0 || right._steps.Count == 0)
         {
@@ -385,7 +557,7 @@ internal sealed class LegacyHistogramWalk
             var key = Smaller(firstKey, secondKey);
             var secondPortion = second.Take(previous, key);
             var firstPortion = first.Take(previous, key);
-            if (leftScale > Epsilon && rightScale > Epsilon && !MoveToEqual(ref firstPortion, secondPortion))
+            if (movesRows && leftScale > Epsilon && rightScale > Epsilon && !MoveToEqual(ref firstPortion, secondPortion))
             {
                 MoveToEqual(ref secondPortion, firstPortion);
             }
@@ -493,27 +665,40 @@ internal sealed class LegacyHistogramWalk
         return steps;
     }
 
-    private static double Matched(Portion left, Portion right)
+    private static double Matched(Portion left, Portion right) => MatchedEqual(left, right) + MatchedRange(left, right);
+
+    private static double MatchedEqual(Portion left, Portion right) =>
+        left.EqualRows >= Epsilon && right.EqualRows >= Epsilon ? right.EqualRows * left.EqualRows : 0.0;
+
+    private static double MatchedRange(Portion left, Portion right)
     {
-        var equal = left.EqualRows >= Epsilon && right.EqualRows >= Epsilon ? left.EqualRows * right.EqualRows : 0.0;
         if (left.PerValue < Epsilon || right.PerValue < Epsilon)
         {
-            return equal;
+            return 0.0;
         }
 
-        var distinct = Math.Min(left.RangeRows / left.PerValue, right.RangeRows / right.PerValue);
-        return distinct < Epsilon
-            ? equal
-            : equal + Math.Min(left.PerValue * right.PerValue * distinct, left.RangeRows * right.RangeRows);
+        var distinct = Math.Min(right.RangeRows / right.PerValue, left.RangeRows / left.PerValue);
+        if (distinct < Epsilon)
+        {
+            return 0.0;
+        }
+
+        var product = left.RangeRows >= Epsilon && right.RangeRows >= Epsilon ? right.RangeRows * left.RangeRows : 0.0;
+        return Math.Min(left.PerValue * distinct * right.PerValue, product);
     }
 
-    private static double SemiMatched(Portion exposed, Portion other, double otherScale)
+    private static double SemiMatched(Portion exposed, Portion other, double otherScale) =>
+        SemiMatchedRange(exposed, other) + SemiMatchedEqual(exposed, other, otherScale);
+
+    private static double SemiMatchedRange(Portion exposed, Portion other)
     {
         var exposedDistinct = exposed.PerValue == 0.0 ? 0.0 : exposed.RangeRows / exposed.PerValue;
         var otherDistinct = other.PerValue == 0.0 ? 0.0 : other.RangeRows / other.PerValue;
-        var share = otherScale == 0.0 ? 0.0 : Math.Min(1.0, other.EqualRows / otherScale);
-        return (exposed.PerValue * Math.Min(exposedDistinct, otherDistinct)) + (share * exposed.EqualRows);
+        return exposed.PerValue * Math.Min(exposedDistinct, otherDistinct);
     }
+
+    private static double SemiMatchedEqual(Portion exposed, Portion other, double otherScale) =>
+        (otherScale == 0.0 ? 0.0 : Math.Min(1.0, other.EqualRows / otherScale)) * exposed.EqualRows;
 
     private static bool MoveToEqual(ref Portion target, Portion other)
     {
@@ -531,6 +716,99 @@ internal sealed class LegacyHistogramWalk
 
         target = target with { EqualRows = moved, RangeRows = target.RangeRows - moved };
         return true;
+    }
+
+    private sealed class Output
+    {
+        private readonly List<Step> _steps = [];
+
+        private readonly Key _walkMinimum;
+
+        private Key _outputMinimum;
+
+        public Output(Key walkMinimum)
+        {
+            _walkMinimum = walkMinimum;
+            _outputMinimum = walkMinimum;
+        }
+
+        public void Add(Key key, double rangeRows, double equalRows, double average, double perValue)
+        {
+            if (_steps.Count == 0 && rangeRows == 0.0 && equalRows == 0.0)
+            {
+                _outputMinimum = key;
+                return;
+            }
+
+            if (rangeRows == 0.0)
+            {
+                average = 1.0;
+                perValue = 0.0;
+            }
+
+            if (_steps.Count > 0 && TryExtend(key, rangeRows, equalRows, average, perValue))
+            {
+                return;
+            }
+
+            _steps.Add(new Step(key, rangeRows, equalRows, average));
+        }
+
+        public void Append(Key key, double rangeRows, double equalRows, double average)
+        {
+            if (_steps.Count == 0 && rangeRows == 0.0 && equalRows == 0.0)
+            {
+                _outputMinimum = key;
+                return;
+            }
+
+            _steps.Add(new Step(key, rangeRows, equalRows, rangeRows == 0.0 ? 1.0 : average));
+        }
+
+        public LegacyHistogramWalk Finish(LegacyHistogramWalk kept, double nullRows, double cap)
+        {
+            while (_steps.Count > 0 && _steps[^1].RangeRows == 0.0 && _steps[^1].EqualRows == 0.0)
+            {
+                _steps.RemoveAt(_steps.Count - 1);
+            }
+
+            var total = _steps.Aggregate(nullRows, static (sum, step) => sum + (step.EqualRows + step.RangeRows));
+            if (total > cap && !Close(total, cap, TotalTolerance))
+            {
+                var factor = cap / total;
+                for (var i = 0; i < _steps.Count; i++)
+                {
+                    _steps[i] = _steps[i] with { RangeRows = _steps[i].RangeRows * factor, EqualRows = _steps[i].EqualRows * factor };
+                }
+
+                nullRows *= factor;
+            }
+
+            var included = kept._minimumIncluded && kept._minimum.CompareTo(_walkMinimum) == 0;
+            return new LegacyHistogramWalk(_outputMinimum, included, _steps, nullRows);
+        }
+
+        private bool TryExtend(Key key, double rangeRows, double equalRows, double average, double perValue)
+        {
+            var last = _steps[^1];
+            var lastRows = last.EqualRows + last.RangeRows;
+            if ((lastRows == 0.0) != (rangeRows + equalRows == 0.0)
+                || !Close(last.AverageRangeRows, average)
+                || (last.EqualRows != 0.0 && !Close(perValue, last.EqualRows)))
+            {
+                return false;
+            }
+
+            var total = rangeRows + lastRows;
+            var fraction = Fraction(_steps.Count == 1 ? _walkMinimum : _steps[^2].Upper, last.Upper, key);
+            if (!Close(lastRows, fraction * total) || !Close(rangeRows, (1.0 - fraction) * total))
+            {
+                return false;
+            }
+
+            _steps[^1] = new Step(key, total, equalRows, average);
+            return true;
+        }
     }
 
     private sealed class Cursor(List<Step> steps, double scale)
@@ -585,7 +863,7 @@ internal sealed class LegacyHistogramWalk
                 else if (distance != 0.0)
                 {
                     share = reserved > 0.0
-                        ? Math.Min(_remaining, (reserved * distance / width) + perValue)
+                        ? Math.Min(_remaining, (reserved / (width / distance)) + perValue)
                         : _remaining / _keysWithin;
                 }
 

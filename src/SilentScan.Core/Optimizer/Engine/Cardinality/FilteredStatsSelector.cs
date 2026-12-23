@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 
@@ -27,12 +28,25 @@ public static class FilteredStatsSelector
     {
         public bool HasHistogram => Statistic.HistogramSteps.Count > 0;
 
-        public DateTime? LastUpdated => Statistic.Properties?.LastUpdated;
+        public long? ModificationCounter => Statistic.Properties?.ModificationCounter;
 
-        public bool RanksEqualTo(Candidate other) =>
-            FilterSelectivity.Equals(other.FilterSelectivity)
-            && (LastUpdated is null || other.LastUpdated is null
-                || (LastUpdated == other.LastUpdated && SampleFraction.Equals(other.SampleFraction)));
+        public bool ShouldReplace(Candidate other)
+        {
+            if (!FilterSelectivity.Equals(other.FilterSelectivity))
+            {
+                return FilterSelectivity < other.FilterSelectivity;
+            }
+
+            if (Column == other.Column
+                && ModificationCounter is { } own
+                && other.ModificationCounter is { } theirs
+                && own != theirs)
+            {
+                return own < theirs;
+            }
+
+            return SampleFraction > other.SampleFraction;
+        }
 
         public bool FiltersOnlyItsColumn => Filter.Domains.Keys.All(key => key == Column);
 
@@ -51,7 +65,7 @@ public static class FilteredStatsSelector
         ArgumentNullException.ThrowIfNull(colRefs);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (stats.FilteredStats.Count == 0)
+        if (options.Estimator == CardinalityEstimator.Legacy || stats.FilteredStats.Count == 0)
         {
             return FilteredStatsDelivery.None;
         }
@@ -128,11 +142,7 @@ public static class FilteredStatsSelector
 
     private static FilteredStatsDelivery Choose(List<Candidate> candidates, ConstraintProperty queryConstraint)
     {
-        var ordered = candidates
-            .OrderBy(static c => c.FilterSelectivity)
-            .ThenByDescending(static c => c.LastUpdated)
-            .ThenByDescending(static c => c.SampleFraction)
-            .ToList();
+        var ordered = Rank(candidates);
         RequireDeterminedOrder(ordered);
 
         var delivered = new Dictionary<ColRefId, FilteredColumnSource>();
@@ -179,6 +189,61 @@ public static class FilteredStatsSelector
         return new FilteredStatsDelivery(delivered, used, selectivity, true);
     }
 
+    private static List<Candidate> Rank(List<Candidate> inserted)
+    {
+        var heap = new List<Candidate>(inserted.Count + 1) { inserted[0] };
+        foreach (var candidate in inserted)
+        {
+            heap.Add(candidate);
+            var slot = heap.Count - 1;
+            while (slot >= 2 && candidate.ShouldReplace(heap[slot / 2]))
+            {
+                heap[slot] = heap[slot / 2];
+                slot /= 2;
+            }
+
+            heap[slot] = candidate;
+        }
+
+        var ordered = new List<Candidate>(inserted.Count);
+        while (heap.Count > 1)
+        {
+            ordered.Add(heap[1]);
+            var last = heap[^1];
+            heap.RemoveAt(heap.Count - 1);
+            if (heap.Count > 1)
+            {
+                SiftDown(heap, last);
+            }
+        }
+
+        return ordered;
+    }
+
+    private static void SiftDown(List<Candidate> heap, Candidate last)
+    {
+        var count = heap.Count - 1;
+        var slot = 1;
+        while (slot <= count / 2)
+        {
+            var child = slot * 2;
+            if (child < count && heap[child + 1].ShouldReplace(heap[child]))
+            {
+                child++;
+            }
+
+            if (last.ShouldReplace(heap[child]))
+            {
+                break;
+            }
+
+            heap[slot] = heap[child];
+            slot = child;
+        }
+
+        heap[slot] = last;
+    }
+
     private static void RequireDeterminedOrder(List<Candidate> ordered)
     {
         var built = ordered.Where(static c => c.HasHistogram).ToList();
@@ -186,7 +251,9 @@ public static class FilteredStatsSelector
         {
             for (var j = i + 1; j < built.Count; j++)
             {
-                if (built[i].Column == built[j].Column && built[i].RanksEqualTo(built[j]))
+                if (built[i].Column == built[j].Column
+                    && built[i].FilterSelectivity.Equals(built[j].FilterSelectivity)
+                    && (built[i].ModificationCounter is null || built[j].ModificationCounter is null))
                 {
                     throw new UnmodeledEstimateException("Two filtered statistics rank equally and their order is not modelled.");
                 }

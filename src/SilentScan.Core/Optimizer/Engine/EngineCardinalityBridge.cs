@@ -123,7 +123,8 @@ public static class EngineCardinalityBridge
 
     private static ColumnExpressionPredicate? ToExpressionPredicate(ScalarOp scalar, ColRefTable colRefs)
     {
-        if (scalar is not (ScaComp { Left: ScaArithmetic } or ScaComp { Right: ScaArithmetic } or ScaBetween { Column: ScaArithmetic }))
+        if (scalar is not (ScaComp { Left: ScaArithmetic or ScaConvert { IsImplicit: true, Child: ScaColRef } }
+            or ScaComp { Right: ScaArithmetic } or ScaBetween { Column: ScaArithmetic }))
         {
             return null;
         }

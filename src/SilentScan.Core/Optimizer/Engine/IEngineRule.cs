@@ -88,6 +88,24 @@ public sealed class EngineRuleContext
         return child with { Halloween = RequiredProperties.Halloween?.ForInput(parent, returnsOneRow) };
     }
 
+    public RequiredProperties ForJoinInput(RequiredProperties child, EngineGroup input)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(input);
+        return RequiredProperties.Halloween is { } halloween
+            ? child with { Halloween = halloween.ForJoinInput(input.Properties.Tables) }
+            : child;
+    }
+
+    public RequiredProperties ForHashBuildInput(RequiredProperties child, EngineGroup input)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(input);
+        return RequiredProperties.Halloween is { } halloween
+            ? child with { Halloween = halloween.ForHashBuildInput(input.Properties.Tables, !Group.Properties.OuterRefs.IsEmpty) }
+            : child;
+    }
+
     public RequiredProperties PassBitmaps(RequiredProperties child)
     {
         ArgumentNullException.ThrowIfNull(child);

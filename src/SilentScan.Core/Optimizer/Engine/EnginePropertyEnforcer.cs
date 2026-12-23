@@ -20,7 +20,8 @@ public static class EnginePropertyEnforcer
         ColRefTable colRefs,
         CostModelContext costContext,
         int outputColumns,
-        bool childHasUnboundParameters)
+        bool childHasUnboundParameters,
+        long? maximumRows = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(required);
@@ -63,10 +64,32 @@ public static class EnginePropertyEnforcer
             && halloween.Derive(current.Node) is { } delivered
             && !delivered.SatisfiesRequired(halloween.Required))
         {
-            current = EnforceEagerSpool(current, costContext, outputColumns);
+            current = halloween.OneRowTopMayProvide(maximumRows)
+                ? EnforceOneRowTop(current, costContext)
+                : EnforceEagerSpool(current, costContext, outputColumns);
         }
 
         return current;
+    }
+
+    private static DeliveredPlan EnforceOneRowTop(DeliveredPlan current, CostModelContext costContext)
+    {
+        var rows = current.Node.EstimatedRows;
+        var top = new PhysicalPlanNode(
+            PhysicalOperatorKind.Top,
+            "Top",
+            rows,
+            current.Node.AverageRowBytes,
+            OperatorCostModel.CostTop(current.Node.Cost, rows, 0.0, costContext),
+            [current.Node],
+            new PhysicalPlanMetadata(TopN: 1))
+        {
+            DeliveredOrder = current.Node.DeliveredOrder,
+            IsParallel = current.IsParallel,
+            IsBatchMode = current.IsBatchMode,
+            ActiveRowGoal = current.Node.ActiveRowGoal,
+        };
+        return current with { Node = top };
     }
 
     private static DeliveredPlan EnforceEagerSpool(DeliveredPlan current, CostModelContext costContext, int outputColumns)

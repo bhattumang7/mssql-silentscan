@@ -1,6 +1,7 @@
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -19,7 +20,8 @@ public sealed class JoinToApplyRule : IEngineRule
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
         if (expr.Op is not RelJoin { Kind: JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.LeftAntiSemi, IsApply: false, IsNullAware: false } join
-            || expr.ChildGroupIds.Count != 2)
+            || expr.ChildGroupIds.Count != 2
+            || !join.Allows(JoinHint.Loop))
         {
             return false;
         }

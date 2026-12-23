@@ -158,11 +158,6 @@ public sealed partial class QueryTreeBuilder(BindSession session, object arena, 
 
     private BoundExpression Join(QualifiedJoin join)
     {
-        if (join.JoinHint != JoinHint.None)
-        {
-            throw new NotSupportedException("join hint");
-        }
-
         var type = join.QualifiedJoinType switch
         {
             QualifiedJoinType.LeftOuter => BoundJoinType.LeftOuter,
@@ -171,7 +166,7 @@ public sealed partial class QueryTreeBuilder(BindSession session, object arena, 
             _ => BoundJoinType.Inner,
         };
         return new BoundExpression(
-            new JoinOperator(arena, type, Line(join)),
+            new JoinOperator(arena, type, Line(join)) { OrderForced = join.JoinHint != JoinHint.None },
             Table(join.FirstTableReference),
             Table(join.SecondTableReference),
             Condition(join.SearchCondition));

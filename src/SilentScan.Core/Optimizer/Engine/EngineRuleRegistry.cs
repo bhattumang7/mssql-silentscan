@@ -90,6 +90,7 @@ public sealed class EngineRuleRegistry
         registry.Register(new UnionArmsToConcatRule());
         registry.Register(new JoinIdxToHashJoinRule());
         registry.Register(new JoinIdxToMergeJoinRule());
+        registry.Register(new ProbeFilterScanRule());
 
         return registry;
     }

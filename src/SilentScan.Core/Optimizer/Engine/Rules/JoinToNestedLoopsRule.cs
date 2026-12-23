@@ -4,6 +4,7 @@ using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -27,7 +28,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             return false;
         }
 
-        if ((context.ForceHash || context.ForceMerge) && !context.ForceLoop)
+        if (!join.Allows(JoinHint.Loop) || ((context.ForceHash || context.ForceMerge) && !context.ForceLoop))
         {
             return false;
         }
@@ -57,7 +58,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             ? context.RequiredProperties.RequiredOrder
             : EquatableList<ColRefSortKey>.Empty;
         var singleOuterRow = Math.Abs(leftGroup.EstimatedRows - 1.0) < 1e-12;
-        var useBroadcast = parallel && singleOuterRow && join.Kind is not (JoinKind.RightOuter or JoinKind.FullOuter);
+        var useBroadcast = parallel && singleOuterRow && ((RowGoalModel.EngineJoinType(join.Kind) - 2) & ~6) != 0;
         var parentContext = ParentContext(context);
         var applied = !parallel && join.IsApply && rightGroup.Properties.OuterRefs.Overlaps(leftGroup.Properties.OutputCols)
             ? CorrelatedExecutions(
@@ -75,6 +76,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             ? Scoped(LoopJoinChildContext.Outer(parentContext, childInfo))
             : null;
         var outerReq = context.JoinBitmaps(new RequiredProperties(outerOrderReq, parallel && !useBroadcast, rowGoal, Context: outerContext), join.Kind, 0, leftId, rightId, false);
+        outerReq = context.ForJoinInput(outerReq, leftGroup);
         var outerPlan = context.OptimizeChild(leftId, outerReq);
         if (outerPlan is null)
         {
@@ -89,10 +91,24 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             };
         }
 
+        if (useBroadcast)
+        {
+            outerPlan = outerPlan with
+            {
+                Node = ParallelJoinExchangeRule.Broadcast(outerPlan.Node, leftGroup, leftGroup.EstimatedRows, context),
+                IsParallel = true,
+            };
+        }
+
         var joinRowsPerExec = group.EstimatedRows / Math.Max(1.0, leftGroup.EstimatedRows);
         var innerRowsPerExec = Math.Max(1.0, joinRowsPerExec);
         var distinctOuter = Math.Max(1.0, Math.Min(effectiveOuterRows, rightGroup.EstimatedRows));
         var residualCostUnits = join.ResidualPredicate is not null ? 3.0 : 0.0;
+        var outerReferences = rightGroup.Properties.OuterRefs.Intersect(leftGroup.Properties.OutputCols);
+        var seekReferences = outerReferences.Union(ColRefSet.From(
+            join.Predicates.Where(static p => p.Operator == ComparisonOperator.Equal).Select(static p => p.LeftCol)));
+        var seekShape = LoopShape.Of(leftGroup, isApply: true, seekReferences);
+        var joinShape = LoopShape.Of(leftGroup, join.IsApply && !outerReferences.IsEmpty, outerReferences);
 
         foreach (var indexSeekInner in TryBuildCorrelatedIndexSeekInner(join, rightGroup, outerPlan, new OuterExecutions(effectiveOuterRows, distinctOuter, joinRowsPerExec), ctx, context.Memo.ColRefs, context.CeOptions.EffectiveCompatibilityLevel))
         {
@@ -107,7 +123,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     group.AverageRowBytes,
                     seekCosted.Cost,
                     [seekCosted.Outer, seekCosted.Inner],
-                    new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs) });
+                    seekShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs) }));
                 yield return EngineSubstitute.FromPhysical(
                     new DeliveredPlan(seekNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
                 continue;
@@ -162,7 +178,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 group.AverageRowBytes,
                 nlCost,
                 [outerPlan.Node, indexSeekInner],
-                new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+                seekShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds }))
             {
                 IsParallel = parallel,
             };
@@ -184,6 +200,20 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         innerReq = context.JoinBitmaps(innerReq, join.Kind, 1, rightId, leftId, false);
         spoolInnerReq = context.JoinBitmaps(spoolInnerReq, join.Kind, 1, rightId, leftId, false);
+        if (context.RequiredProperties.Halloween is { } halloween)
+        {
+            var innerHalloween = halloween.ForLoopInnerInput(new LoopInnerInput(
+                rightGroup.Properties.Tables,
+                leftGroup.Properties.Tables,
+                leftGroup.EstimatedRows > 1.0,
+                joinShape.IsApply,
+                joinShape.ReferencesDistinct,
+                join.Kind == JoinKind.LeftAntiSemi,
+                join.ResidualPredicate is not null));
+            innerReq = innerReq with { Halloween = innerHalloween };
+            spoolInnerReq = spoolInnerReq with { Halloween = innerHalloween };
+        }
+
         var innerPlan = context.OptimizeChild(rightId, innerReq);
         if (innerPlan is not null)
         {
@@ -214,7 +244,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     group.AverageRowBytes,
                     costed.Cost,
                     [costed.Outer, serialInner],
-                    new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+                    joinShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds }))
                 {
                     IsParallel = parallel,
                 };
@@ -238,7 +268,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     group.AverageRowBytes,
                     spooled.Cost,
                     [spooled.Outer, spooled.Inner],
-                    new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds });
+                    seekShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds }));
                 yield return EngineSubstitute.FromPhysical(
                     new DeliveredPlan(spoolNode, spooled.OuterDelivered, outerPlan.EqualityBound, parallel, IsBatchMode: false));
             }
@@ -263,7 +293,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                 group.AverageRowBytes,
                 cost,
                 [outerPlan.Node, innerPlan.Node],
-                new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+                joinShape.Describe(new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds }))
             {
                 IsParallel = parallel,
             };
@@ -271,6 +301,18 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(nlNode, outerPlan.DeliveredOrder, outerPlan.EqualityBound, parallel, IsBatchMode: false));
         }
+    }
+
+    private readonly record struct LoopShape(bool IsApply, bool ReferencesDistinct, bool RewindsInner)
+    {
+        public static LoopShape Of(EngineGroup outer, bool isApply, ColRefSet references)
+        {
+            var distinct = isApply && !references.IsEmpty && outer.Properties.HasUniqueKey(references);
+            return new LoopShape(isApply, distinct, outer.EstimatedRows > 1.0 && !distinct);
+        }
+
+        public PhysicalPlanMetadata Describe(PhysicalPlanMetadata metadata) =>
+            metadata with { RewindsInner = RewindsInner, OuterReferencesDistinct = ReferencesDistinct };
     }
 
     private readonly record struct VectorCostedJoin(OperatorCost Cost, PhysicalPlanNode Inner, PhysicalPlanNode Outer);
@@ -1007,14 +1049,16 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
     }
 
     private static PhysicalPlanNode ShownAtInitial(PhysicalPlanNode node) =>
-        node with
-        {
-            Cost = node.Cost with { SubtreeCost = node.Cost.Lines!.Displayed().TotalToGoal(0.0, 0.0, 0.0) },
-            Metadata = node.Details with { PushedFilterCost = 0.0 },
-            EstimatedRewinds = 0.0,
-            EstimatedRebinds = 0.0,
-            Children = node.Kind == PhysicalOperatorKind.IndexSpool ? node.Children.Select(ShownAtInitial).ToList() : node.Children,
-        };
+        node.Cost.Lines is not { } lines
+            ? node
+            : node with
+            {
+                Cost = node.Cost with { SubtreeCost = lines.Displayed().TotalToGoal(0.0, 0.0, 0.0) },
+                Metadata = node.Details with { PushedFilterCost = 0.0 },
+                EstimatedRewinds = 0.0,
+                EstimatedRebinds = 0.0,
+                Children = node.Kind == PhysicalOperatorKind.IndexSpool ? node.Children.Select(ShownAtInitial).ToList() : node.Children,
+            };
 
     private readonly record struct OuterExecutions(double OuterRows, double DistinctOuter, double JoinRowsPerExec);
 

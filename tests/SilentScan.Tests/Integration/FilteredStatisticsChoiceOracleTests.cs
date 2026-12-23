@@ -5,14 +5,13 @@ using SilentScan.Verify.Deployment;
 
 namespace SilentScan.Tests.Integration;
 
-[Trait("Category", "Oracle")]
-public sealed class FilteredStatisticsChoiceOracleTests : IAsyncLifetime
+public sealed class FilteredStatisticsChoiceDatabase : IAsyncLifetime
 {
-    private const double RelativePrecision = 2e-5;
-
     private static readonly SqlServerOptions Options = SqlServerOptions.LocalDockerLatest;
 
     private readonly string _databaseName = $"{nameof(FilteredStatisticsChoiceOracleTests)}_{Guid.NewGuid():N}";
+
+    public string ConnectionString => Options.BuildConnectionString(_databaseName);
 
     public async Task InitializeAsync()
     {
@@ -195,11 +194,72 @@ public sealed class FilteredStatisticsChoiceOracleTests : IAsyncLifetime
             CREATE STATISTICS ST_P8_Pad ON dbo.P8 (Pad) WITH FULLSCAN;
             CREATE STATISTICS ST_P8_KN ON dbo.P8 (K) WHERE K IS NOT NULL WITH FULLSCAN;
             GO
+            CREATE TABLE dbo.L (Cat INT NOT NULL, K INT NOT NULL, Other INT NOT NULL, M INT NOT NULL);
+            INSERT dbo.L SELECT n % 5, CASE WHEN n % 5 = 0 THEN (n / 5) % 10 ELSE (n / 5) % 100 END, (n / 5) % 4, n % 7
+            FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) x;
+            CREATE TABLE dbo.G (Cat INT NOT NULL, K INT NOT NULL);
+            INSERT dbo.G SELECT Cat, K FROM dbo.L;
+            CREATE STATISTICS ST_L_Cat ON dbo.L (Cat) WITH FULLSCAN;
+            CREATE STATISTICS ST_L_K ON dbo.L (K) WITH FULLSCAN;
+            CREATE STATISTICS ST_L_Other ON dbo.L (Other) WITH FULLSCAN;
+            CREATE STATISTICS ST_L_M ON dbo.L (M) WITH FULLSCAN;
+            CREATE STATISTICS ST_L_KF ON dbo.L (K) WHERE Cat = 0 WITH FULLSCAN;
+            CREATE STATISTICS ST_G_Cat ON dbo.G (Cat) WITH FULLSCAN;
+            CREATE STATISTICS ST_G_K ON dbo.G (K) WITH FULLSCAN;
+            CREATE STATISTICS ST_G_KF ON dbo.G (K) WHERE Cat = 0 WITH FULLSCAN;
+            INSERT dbo.G SELECT Cat, K FROM dbo.G;
+            CREATE TABLE dbo.L2 (Cat INT NOT NULL, K INT NOT NULL);
+            INSERT dbo.L2 SELECT Cat, K FROM dbo.L;
+            CREATE STATISTICS ST_L2_Cat ON dbo.L2 (Cat) WITH FULLSCAN;
+            CREATE STATISTICS ST_L2_K ON dbo.L2 (K) WITH FULLSCAN;
+            CREATE STATISTICS ST_L2_KF ON dbo.L2 (K) WHERE Cat < 2 WITH FULLSCAN;
+            CREATE TABLE dbo.L3 (Cat INT NOT NULL, K INT NOT NULL, Other INT NOT NULL);
+            INSERT dbo.L3 SELECT Cat, K, Other FROM dbo.L;
+            CREATE STATISTICS ST_L3_Cat ON dbo.L3 (Cat) WITH FULLSCAN;
+            CREATE STATISTICS ST_L3_Other ON dbo.L3 (Other) WITH FULLSCAN;
+            CREATE STATISTICS ST_L3_K ON dbo.L3 (K) WITH FULLSCAN;
+            CREATE STATISTICS ST_L3_Narrow ON dbo.L3 (K) WHERE Cat = 0 AND Other = 1 WITH FULLSCAN;
+            CREATE STATISTICS ST_L3_Wide ON dbo.L3 (K) WHERE Cat = 0 WITH FULLSCAN;
+            GO
+            CREATE TABLE dbo.LR (Left5 INT NOT NULL, Right5 INT NOT NULL, M INT NOT NULL);
+            INSERT dbo.LR SELECT n % 5, (n / 5) % 5, CASE WHEN n % 5 = 1 THEN (n / 25) % 4 WHEN (n / 5) % 5 = 1 THEN (n / 25) % 8 ELSE 9 END
+            FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) x;
+            CREATE TABLE dbo.RL (Left5 INT NOT NULL, Right5 INT NOT NULL, M INT NOT NULL);
+            INSERT dbo.RL SELECT * FROM dbo.LR;
+            CREATE STATISTICS LR_L5 ON dbo.LR (Left5) WITH FULLSCAN;
+            CREATE STATISTICS LR_R5 ON dbo.LR (Right5) WITH FULLSCAN;
+            CREATE STATISTICS LR_M ON dbo.LR (M) WITH FULLSCAN;
+            CREATE STATISTICS LR_Left ON dbo.LR (M) WHERE Left5 = 1 WITH FULLSCAN;
+            CREATE STATISTICS RL_L5 ON dbo.RL (Left5) WITH FULLSCAN;
+            CREATE STATISTICS RL_R5 ON dbo.RL (Right5) WITH FULLSCAN;
+            CREATE STATISTICS RL_M ON dbo.RL (M) WITH FULLSCAN;
+            CREATE STATISTICS RL_Right ON dbo.RL (M) WHERE Right5 = 1 WITH FULLSCAN;
+            WAITFOR DELAY '00:00:02';
+            CREATE STATISTICS LR_Right ON dbo.LR (M) WHERE Right5 = 1 WITH FULLSCAN;
+            CREATE STATISTICS RL_Left ON dbo.RL (M) WHERE Left5 = 1 WITH FULLSCAN;
+            GO
+            CREATE TABLE dbo.C (U INT NOT NULL, D1000 INT NOT NULL, D10 INT NOT NULL, D4 INT NOT NULL, D7 INT NOT NULL, N INT NULL);
+            INSERT dbo.C SELECT n, n % 1000, n % 10, n % 4, n % 7, CASE WHEN n % 2 = 0 THEN NULL ELSE n % 4 END
+            FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) x;
+            CREATE STATISTICS C_U ON dbo.C (U) WITH FULLSCAN;
+            CREATE STATISTICS C_D1000 ON dbo.C (D1000) WITH FULLSCAN;
+            CREATE STATISTICS C_D10 ON dbo.C (D10) WITH FULLSCAN;
+            CREATE STATISTICS C_D4 ON dbo.C (D4) WITH FULLSCAN;
+            CREATE STATISTICS C_D7 ON dbo.C (D7) WITH FULLSCAN;
+            CREATE STATISTICS C_N ON dbo.C (N) WITH FULLSCAN;
+            GO
             """,
             _databaseName);
     }
 
     public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
+}
+
+[Trait("Category", "Oracle")]
+public sealed class FilteredStatisticsChoiceOracleTests(FilteredStatisticsChoiceDatabase database)
+    : IClassFixture<FilteredStatisticsChoiceDatabase>
+{
+    private const double RelativePrecision = 2e-5;
 
     [Theory]
     [InlineData("T", "t.Narrow = 0 AND t.K = 5")]
@@ -258,6 +318,8 @@ public sealed class FilteredStatisticsChoiceOracleTests : IAsyncLifetime
     [InlineData("S4", "t.A = 0 AND t.B = 1 AND t.C = 0 AND t.D = 1")]
     [InlineData("S5", "t.F = 1 AND t.G = 1 AND t.K = 0")]
     [InlineData("P8", "t.K = 5 AND t.Pad = 1")]
+    [InlineData("LR", "t.Left5 = 1 AND t.Right5 = 1 AND t.M = 3")]
+    [InlineData("RL", "t.Left5 = 1 AND t.Right5 = 1 AND t.M = 3")]
     public async Task MeasuredFilteredStatisticsShapesMatchServer(string table, string predicate)
     {
         var (server, ours) = await EstimateBothAsync(table, predicate);
@@ -265,9 +327,47 @@ public sealed class FilteredStatisticsChoiceOracleTests : IAsyncLifetime
         AssertSameRows(server, ours);
     }
 
+    [Theory]
+    [InlineData("L", "t.Cat = 0 AND t.K = 3")]
+    [InlineData("L", "t.Cat = 0 AND t.K = 3 AND t.Other < t.M")]
+    [InlineData("G", "t.Cat = 0 AND t.K = 3")]
+    [InlineData("G", "t.Cat = 0")]
+    [InlineData("L2", "t.Cat = 0 AND t.K = 3")]
+    [InlineData("L3", "t.Cat = 0 AND t.Other = 1 AND t.K = 3")]
+    [InlineData("LR", "t.Left5 = 1 AND t.Right5 = 1 AND t.M = 3")]
+    [InlineData("RL", "t.Left5 = 1 AND t.Right5 = 1 AND t.M = 3")]
+    [InlineData("C", "t.D4 = t.D7")]
+    [InlineData("C", "t.D4 <> t.D7")]
+    [InlineData("C", "t.D4 < t.D7")]
+    [InlineData("C", "t.D4 >= t.D7")]
+    [InlineData("C", "t.D10 = t.D1000")]
+    [InlineData("C", "t.U = t.D4")]
+    [InlineData("C", "t.N = t.D7")]
+    [InlineData("C", "t.N < t.D7")]
+    public Task LegacyEstimatorShapesMatchServer(string table, string predicate) =>
+        AssertHintedAsync(table, predicate, "FORCE_LEGACY_CARDINALITY_ESTIMATION", CardinalityModelOptions.Legacy());
+
+    [Theory]
+    [InlineData("L", "t.Cat = 0 AND t.K = 3 AND t.Other = 1", "ASSUME_MIN_SELECTIVITY_FOR_FILTER_ESTIMATES", 170, FilterCombinationStrategy.MinSelectivity)]
+    [InlineData("L", "t.Cat = 0 AND t.K = 3 AND t.Other = 1", "ASSUME_FULL_INDEPENDENCE_FOR_FILTER_ESTIMATES", 170, FilterCombinationStrategy.Independence)]
+    [InlineData("L", "t.Cat = 0 AND t.K = 3", "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120", 120, FilterCombinationStrategy.ExponentialBackoff)]
+    [InlineData("LR", "t.Left5 = 1 AND t.M = 3", "QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_120", 120, FilterCombinationStrategy.ExponentialBackoff)]
+    public Task NewEstimatorHintedShapesMatchServer(string table, string predicate, string hint, int level, FilterCombinationStrategy strategy) =>
+        AssertHintedAsync(table, predicate, hint, CardinalityModelOptions.New(level) with { FilterStrategy = strategy });
+
+    private async Task AssertHintedAsync(string table, string predicate, string hint, CardinalityModelOptions options)
+    {
+        var connStr = database.ConnectionString;
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var sql = $"SELECT 1 AS c FROM dbo.{table} t WHERE {predicate}";
+        var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('{hint}'));");
+
+        AssertSameRows(server, JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, options));
+    }
+
     private async Task<(double Server, double Ours)> EstimateBothAsync(string table, string predicate)
     {
-        var connStr = Options.BuildConnectionString(_databaseName);
+        var connStr = database.ConnectionString;
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var sql = $"SELECT 1 AS c FROM dbo.{table} t WHERE {predicate}";
         var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE);");

@@ -1,3 +1,5 @@
+using SilentScan.Core.Optimizer.Ir;
+
 namespace SilentScan.Core.Optimizer.Engine;
 
 [Flags]
@@ -99,10 +101,16 @@ public sealed class HalloweenProtection
         return -1;
     }
 
-    public void UseTable(uint databaseId, int objectId, object? table)
+    public void UseTable(
+        uint databaseId,
+        int objectId,
+        object? table,
+        IReadOnlyList<uint>? columnIds = null,
+        IReadOnlyDictionary<uint, ConstraintDomain>? constraints = null)
     {
-        var read = new HalloweenTableInfo(databaseId, objectId, table, null, null)
+        var read = new HalloweenTableInfo(databaseId, objectId, table, columnIds, null)
         {
+            Properties = constraints,
             Ask = HalloweenAsk.Read,
             State = HalloweenTableState.WillRewind | HalloweenTableState.NeedsPrefetch,
         };
@@ -116,6 +124,35 @@ public sealed class HalloweenProtection
     public void AskDelete(uint databaseId, int objectId, bool exclusiveAccess) =>
         Ask(databaseId, objectId, HalloweenAsk.Delete, HalloweenTableState.NeedsPrefetch, exclusiveAccess);
 
+    public void AskUpdate(
+        uint databaseId,
+        int objectId,
+        IReadOnlyList<(uint ColumnId, object NewValue)> writes,
+        bool exclusiveAccess,
+        HalloweenMergeInfo? mergeInfo = null)
+    {
+        ArgumentNullException.ThrowIfNull(writes);
+        if (writes.Count == 0)
+        {
+            return;
+        }
+
+        var table = new HalloweenTableInfo(databaseId, objectId, null, [.. writes.Select(write => write.ColumnId)], [.. writes.Select(write => write.NewValue)])
+        {
+            Ask = HalloweenAsk.Read,
+            State = HalloweenTableState.NeedsPrefetch,
+            Properties = mergeInfo is null ? writes : null,
+            MergeInfo = mergeInfo,
+        };
+        if (exclusiveAccess)
+        {
+            table.State |= HalloweenTableState.Exclusive;
+        }
+
+        AddTable(table);
+        State &= ~HalloweenState.Satisfied;
+    }
+
     public void AskArbitrary(uint databaseId, int objectId)
     {
         AddTable(new HalloweenTableInfo(databaseId, objectId, null, null, null) { Ask = HalloweenAsk.Arbitrary });
@@ -125,6 +162,12 @@ public sealed class HalloweenProtection
             State |= HalloweenState.ImaginaryTable;
         }
     }
+
+    public void SetWillRewindAllTables() => Mark(HalloweenTableState.WillRewind);
+
+    public void SetRewoundBelowAllTables() => Mark(HalloweenTableState.RewoundBelow);
+
+    public void SetComparisonKeysDistinctAllTables() => Mark(HalloweenTableState.Option08);
 
     public void SetProtectedIfNotRewoundAllTables() => Unmark(HalloweenTableState.WillRewind);
 
@@ -240,16 +283,13 @@ public sealed class HalloweenProtection
         var conflict = wanted.Ask == HalloweenAsk.Arbitrary || imaginary || wanted.Ask == HalloweenAsk.Insert;
         if (!conflict && wanted.ColumnIds is not null)
         {
-            if (wanted.MergeInfo is not null)
+            if (wanted.MergeInfo is HalloweenMergeInfo merge)
             {
-                if ((held.State & HalloweenTableState.SimpleMerge) == 0)
-                {
-                    throw new NotSupportedException("The merge test for Halloween protection is not ported.");
-                }
+                conflict = (held.State & HalloweenTableState.SimpleMerge) == 0 && !merge.IsSimpleFor(held.ColumnIds);
             }
-            else if (held.ColumnIds is not null && held.ColumnIds.Any(wanted.ColumnIds.Contains))
+            else
             {
-                throw new NotSupportedException("The constraint test between the read and the written columns is not ported.");
+                conflict = ReadsWrittenColumn(held, wanted);
             }
         }
 
@@ -260,6 +300,47 @@ public sealed class HalloweenProtection
         }
 
         return !conflict || (held.State & HalloweenTableState.WillRewind) == 0;
+    }
+
+    private static bool ReadsWrittenColumn(HalloweenTableInfo held, HalloweenTableInfo wanted)
+    {
+        if (held.ColumnIds is null || wanted.ColumnIds is null)
+        {
+            return false;
+        }
+
+        var conflict = false;
+        foreach (var column in held.ColumnIds)
+        {
+            var written = 0;
+            while (written < wanted.ColumnIds.Count && wanted.ColumnIds[written] != column)
+            {
+                written++;
+            }
+
+            if (written == wanted.ColumnIds.Count)
+            {
+                continue;
+            }
+
+            if (held.Properties is not IReadOnlyDictionary<uint, ConstraintDomain> read
+                || wanted.Properties is null
+                || wanted.ColumnReferences is null)
+            {
+                return true;
+            }
+
+            if (wanted.ColumnReferences[written] is ConstraintDomain value
+                && read.TryGetValue(column, out var constraint)
+                && constraint.Intersect(value).IsContradiction)
+            {
+                return false;
+            }
+
+            conflict = true;
+        }
+
+        return conflict;
     }
 
     private static bool IsImaginary(int objectId) =>
@@ -275,6 +356,14 @@ public sealed class HalloweenProtection
 
         AddTable(table);
         State = (State & ~HalloweenState.Satisfied) | HalloweenState.RequiredForm;
+    }
+
+    private void Mark(HalloweenTableState bit)
+    {
+        foreach (var table in Tables)
+        {
+            table.State |= bit;
+        }
     }
 
     private void Unmark(HalloweenTableState bit)

@@ -181,6 +181,54 @@ public sealed class CascadesOptimizerUnitTests
     }
 
     [Fact]
+    public void SeekWithScanLinesUnderARowGoal_CostsTheGoalOnThoseLines()
+    {
+        var cost = HeapScanCostModel.Cost(HeapScanShape.Range, 10_000.0, 50.0, 1_000_000.0, 3_000.0, 0.0);
+        var plan = new PhysicalPlanNode(PhysicalOperatorKind.IndexSeek, "Seek", 3_000.0, 4, cost, []);
+
+        var goaled = SilentScan.Core.Optimizer.Engine.Rules.SelectToIndexSeekRule.UnderRowGoal(plan, 1.0);
+
+        Assert.Equal(0.0505783, cost.SubtreeCost, 7);
+        Assert.Equal(0.0032831, goaled.Cost.SubtreeCost, 7);
+        Assert.Equal(1.0, goaled.ActiveRowGoal);
+        Assert.Same(plan, SilentScan.Core.Optimizer.Engine.Rules.SelectToIndexSeekRule.UnderRowGoal(plan, 0.0));
+        Assert.Same(plan, SilentScan.Core.Optimizer.Engine.Rules.SelectToIndexSeekRule.UnderRowGoal(plan, 3_000.0));
+    }
+
+    [Fact]
+    public void SerialRangeScanUnderARowGoal_CostsTheGoalOnTheScanLines()
+    {
+        var cost = HeapScanCostModel.Cost(HeapScanShape.Range, 10_000.0, 18.0, 1_000_000.0, 10_000.0, 100.0);
+
+        Assert.Equal(0.00351668, cost.SubtreeCost, 8);
+        Assert.Equal(0.01571759, cost.IoCost, 8);
+        Assert.Equal(0.011157, cost.CpuCost, 8);
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP (100) OrderId, Payload FROM dbo.Orders")]
+    [InlineData("SELECT TOP (100) CategoryCode FROM dbo.Orders")]
+    public void IndexScanUnderATopGoal_IsCostedFromItsScanLines(string query)
+    {
+        var plan = CascadesEngine.Optimize(
+            ParseSelect(query + ";"),
+            BuildSampleCatalog(),
+            CardinalityModelOptions.New(160),
+            CostModelContext.Serial()).Plan!;
+
+        var scan = plan;
+        while (scan.Children.Count > 0)
+        {
+            scan = scan.Children[0];
+        }
+
+        Assert.Equal(100.0, scan.ActiveRowGoal);
+        var lines = Assert.IsType<OptCostLines>(scan.Cost.Lines);
+        Assert.Equal(lines.InitialAtGoal(100.0), scan.Cost.SubtreeCost, 10);
+        Assert.True(scan.Cost.SubtreeCost < lines.InitialLastRow.Total);
+    }
+
+    [Fact]
     public void RecostPlan_ReturnsTheMeasuredRowsOfASeekThatReadsMore()
     {
         var costCtx = CostModelContext.Serial();
@@ -1862,11 +1910,12 @@ public sealed class CascadesOptimizerUnitTests
             cat,
             out _);
         var noProj = Assert.IsType<RelProject>(nestedOuter);
-        var outerJoin = noProj.Child is RelSelect noSel ? Assert.IsType<RelJoin>(noSel.Child) : Assert.IsType<RelJoin>(noProj.Child);
-        var pushedInnerSel = Assert.IsType<RelSelect>(outerJoin.Left);
-        var innerLeftJoin = Assert.IsType<RelJoin>(pushedInnerSel.Child);
-        Assert.Equal(JoinKind.LeftOuter, innerLeftJoin.Kind);
-        Assert.IsType<RelGet>(innerLeftJoin.Right);
+        var filterAboveOuterJoin = Assert.IsType<RelSelect>(noProj.Child);
+        var delayedOuterJoin = Assert.IsType<RelJoin>(filterAboveOuterJoin.Child);
+        Assert.Equal(JoinKind.LeftOuter, delayedOuterJoin.Kind);
+        Assert.IsType<RelGet>(delayedOuterJoin.Right);
+        var innerJoinBelow = Assert.IsType<RelJoin>(delayedOuterJoin.Left);
+        Assert.Equal(JoinKind.Inner, innerJoinBelow.Kind);
     }
 
     [Fact]

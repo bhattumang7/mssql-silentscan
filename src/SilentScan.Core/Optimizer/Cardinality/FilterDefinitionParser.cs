@@ -32,6 +32,6 @@ public static class FilterDefinitionParser
         }
 
         var scalar = SqlAlgebrizer.BindStandaloneFilter(condition, colMap, colTable);
-        return EngineCardinalityBridge.ToFilterPredicate(scalar, colTable);
+        return EngineCardinalityBridge.ToFilterPredicate(ComparisonConstantConversion.Apply(scalar, colTable), colTable);
     }
 }

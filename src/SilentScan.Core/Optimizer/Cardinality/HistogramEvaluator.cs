@@ -937,12 +937,25 @@ public static class HistogramEvaluator
 
         if (IsNumeric(left) && IsNumeric(right))
         {
+            if (ExceedsDecimal(left) || ExceedsDecimal(right))
+            {
+                return Convert.ToDouble(left, CultureInfo.InvariantCulture)
+                    .CompareTo(Convert.ToDouble(right, CultureInfo.InvariantCulture));
+            }
+
             return Convert.ToDecimal(left, CultureInfo.InvariantCulture)
                 .CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
         }
 
         return null;
     }
+
+    private static bool ExceedsDecimal(object value) => value switch
+    {
+        double number => !(Math.Abs(number) < (double)decimal.MaxValue),
+        float number => !(Math.Abs(number) < (float)decimal.MaxValue),
+        _ => false,
+    };
 
     private static int CompareAsText(object left, object right)
     {
@@ -978,5 +991,5 @@ public static class HistogramEvaluator
     }
 
     private static bool IsNumeric(object value) =>
-        value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
+        value is bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
 }

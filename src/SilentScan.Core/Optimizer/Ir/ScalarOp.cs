@@ -304,6 +304,8 @@ public sealed record ScaParam(string Name, SqlType? Type) : ScalarOp;
 
 public sealed record ScaConvert(ScalarOp Child, SqlType TargetType, bool IsImplicit, string? Flavor = null) : ScalarOp
 {
+    public bool MeasuredDensity { get; init; }
+
     public int DeclarationError { get; init; }
 
     public override bool IsNullRejecting(ColRefId colRef) => Child.IsNullRejecting(colRef);

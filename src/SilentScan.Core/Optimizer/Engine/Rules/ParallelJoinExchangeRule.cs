@@ -2,6 +2,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -18,18 +19,26 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 13;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
-        expr.Op is RelJoin join
+        JoinOf(expr.Op) is { } join
         && expr.ChildGroupIds.Count == 2
         && !join.IsApply
+        && join.Allows(JoinHint.Hash)
         && !context.ForceLoop
         && !context.ForceMerge
         && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal)
         && context.RequiredProperties.Parallel
         && context.CostContext.EffectiveDop > 1;
 
+    private static RelJoin? JoinOf(RelOp op) => op switch
+    {
+        RelJoin join => join,
+        RelBitmapJoin bitmap => bitmap.Join,
+        _ => null,
+    };
+
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
-        var join = (RelJoin)expr.Op;
+        var join = JoinOf(expr.Op)!;
         var leftId = expr.ChildGroupIds[0];
         var rightId = expr.ChildGroupIds[1];
         var leftGroup = context.Memo.GetGroup(leftId);
@@ -131,26 +140,8 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             : null;
         if (serialBuild is not null)
         {
-            var carried = leftGroup.Properties.OutputCols.Intersect(context.Memo.NeededColumns(leftGroup.GroupId));
-            var broadcastBytes = carried.Count < leftGroup.Properties.OutputCols.Count
-                ? CascadesEngine.OutputRowBytes(carried, context.Memo.ColRefs) ?? leftGroup.AverageRowBytes
-                : leftGroup.AverageRowBytes;
-            var broadcastColumns = Math.Max(1, carried.Count);
-            var broadcastCost = OperatorCostModel.CostExchange(
-                serialBuild.Node.Cost, buildRows * ctx.EffectiveDop, broadcastBytes,
-                broadcastColumns, ctx.EffectiveDop,
-                new ExchangeOptions(CompatibilityLevel: ctx.CompatibilityLevel));
-            var broadcastNode = new PhysicalPlanNode(
-                PhysicalOperatorKind.ParallelExchange,
-                "Parallelism (Broadcast Streams)",
-                buildRows,
-                broadcastBytes,
-                broadcastCost,
-                [serialBuild.Node],
-                new PhysicalPlanMetadata { ExchangeOutputColumns = broadcastColumns })
-            {
-                IsParallel = true,
-            };
+            var broadcastNode = Broadcast(serialBuild.Node, leftGroup, buildRows, context);
+            var broadcastCost = broadcastNode.Cost;
 
             var broadcastProbe = AsRowModeHeapScan(probePlan.Node, ctx.EffectiveDop);
             var bHashCost = OperatorCostModel.CostHashJoin(
@@ -158,7 +149,7 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
                 new JoinChildInput(broadcastProbe.Cost, probeRows, rightGroup.AverageRowBytes),
                 outputRows,
                 ctx,
-                HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode, buildDistributionCount: 1));
+                HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode));
             var bHashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
@@ -175,6 +166,31 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(bHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: batchMode));
         }
+    }
+
+    internal static PhysicalPlanNode Broadcast(PhysicalPlanNode input, EngineGroup group, double rows, EngineRuleContext context)
+    {
+        var ctx = context.CostContext;
+        var carried = group.Properties.OutputCols.Intersect(context.Memo.NeededColumns(group.GroupId));
+        var rowBytes = carried.Count < group.Properties.OutputCols.Count
+            ? CascadesEngine.OutputRowBytes(carried, context.Memo.ColRefs) ?? group.AverageRowBytes
+            : group.AverageRowBytes;
+        var outputColumns = Math.Max(1, carried.Count);
+        var cost = OperatorCostModel.CostExchange(
+            input.Cost, rows * ctx.EffectiveDop, rowBytes,
+            outputColumns, ctx.EffectiveDop,
+            new ExchangeOptions(CompatibilityLevel: ctx.CompatibilityLevel));
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.ParallelExchange,
+            "Parallelism (Broadcast Streams)",
+            rows,
+            rowBytes,
+            cost,
+            [input],
+            new PhysicalPlanMetadata { ExchangeOutputColumns = outputColumns })
+        {
+            IsParallel = true,
+        };
     }
 
     internal static PhysicalPlanNode Repartition(PhysicalPlanNode input, EngineGroup group, int keyColumns, double keyBytes, EngineRuleContext context)

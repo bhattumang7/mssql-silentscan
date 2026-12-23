@@ -2,6 +2,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -20,7 +21,7 @@ public sealed class JoinToHashJoinRule : IEngineRule
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (expr.Op is not RelJoin join || expr.ChildGroupIds.Count != 2 || join.IsApply)
+        if (expr.Op is not RelJoin join || expr.ChildGroupIds.Count != 2 || join.IsApply || !join.Allows(JoinHint.Hash))
         {
             return false;
         }
@@ -90,6 +91,8 @@ public sealed class JoinToHashJoinRule : IEngineRule
             bitmapExponent);
         probeRequired = probeRequired with { RowGoal = probeRowGoal };
 
+        buildRequired = context.ForHashBuildInput(buildRequired, leftGroup);
+        probeRequired = context.ForJoinInput(probeRequired, rightGroup);
         var buildPlan = context.OptimizeChild(leftId, buildRequired);
         var probePlan = context.OptimizeChild(rightId, probeRequired);
         if (buildPlan is null || probePlan is null)
@@ -117,6 +120,7 @@ public sealed class JoinToHashJoinRule : IEngineRule
             new PhysicalPlanMetadata(JoinKind: join.Kind)
             {
                 JoinPredicates = joinPreds,
+                IsCorrelatedJoin = !group.Properties.OuterRefs.IsEmpty,
                 HasResidual = hasResidual,
                 JoinWithoutResidual = withoutResidual,
                 OutputBitmapExponent = bitmapExponent,

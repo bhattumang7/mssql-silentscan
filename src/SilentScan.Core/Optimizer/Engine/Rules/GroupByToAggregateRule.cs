@@ -199,7 +199,8 @@ public sealed class GroupByToAggregateRule : IEngineRule
             context.Memo.ColRefs,
             context.CostContext,
             childGroup.Properties.OutputCols.Count,
-            !childGroup.Properties.OuterRefs.IsEmpty);
+            !childGroup.Properties.OuterRefs.IsEmpty,
+            childGroup.Properties.MaxCardinality);
     }
 
     private static double StreamAggregateChildRowGoal(double parentGoal, double childRows, double outputRows)

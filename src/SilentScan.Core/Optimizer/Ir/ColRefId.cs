@@ -35,6 +35,8 @@ public sealed class ColRefTable
 
     public int Count => _entries.Count;
 
+    public bool JoinOrderForced { get; set; }
+
     public IReadOnlyList<ColRefMetadata> All => _entries;
 
     public IReadOnlyDictionary<string, SqlType?> VariableTypes { get; set; } = EmptyVariableTypes;
@@ -72,6 +74,8 @@ public sealed class ColRefTable
     private readonly HashSet<ColRefId> _loadedStatistics = [];
 
     public void LoadStatistics(IEnumerable<ColRefId> ids) => _loadedStatistics.UnionWith(ids);
+
+    public bool HasLoadedStatistics(ColRefId id) => _loadedStatistics.Contains(id);
 
     public (SqlType? Type, int? AverageLength) RowColumn(ColRefId id)
     {

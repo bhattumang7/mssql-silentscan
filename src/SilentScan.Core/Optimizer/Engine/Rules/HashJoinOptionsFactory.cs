@@ -13,8 +13,7 @@ internal static class HashJoinOptionsFactory
         EngineGroup leftGroup,
         EngineGroup rightGroup,
         EngineRuleContext context,
-        bool batchMode,
-        int? buildDistributionCount = null)
+        bool batchMode)
     {
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var leftKeys = eqPreds.Select(p => p.LeftCol).ToList();
@@ -29,7 +28,6 @@ internal static class HashJoinOptionsFactory
             FastHash: HashKeyTypes.IsFastHash(ToKeyColumns(leftKeys, context.Memo.ColRefs), ToKeyColumns(rightKeys, context.Memo.ColRefs)),
             BuildKeysDistinct: leftGroup.Properties.HasUniqueKey(ColRefSet.From(leftKeys)),
             BuildDistinct: buildDistinct,
-            BuildDistributionCount: buildDistributionCount,
             BuildRecordWidth: RecordWidth(leftGroup, carried, context.Memo.ColRefs),
             ProbeRecordWidth: RecordWidth(rightGroup, carried, context.Memo.ColRefs),
             FrequentValues: context.CeOptions.Estimator == CardinalityEstimator.Legacy ? ExtractFrequentValues(eqPreds, leftGroup, rightGroup) : null);

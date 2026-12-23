@@ -165,13 +165,17 @@ public sealed class EngineMemo
             return existingId;
         }
 
-        var left = _groups[leftId];
-        var right = _groups[rightId];
+        var estimate = EstimateJoinGroup(_groups[leftId], _groups[rightId], join, ceOptions);
+        return Register(expr, estimate, estimate.EstimatedRows);
+    }
+
+    internal EngineGroup EstimateJoinGroup(EngineGroup left, EngineGroup right, RelJoin join, CardinalityModelOptions ceOptions)
+    {
         var props = LogicalPropertyDeriver.DeriveJoin(
             left.Properties, right.Properties, join.Kind, join.Predicates, join.ResidualPredicate, join.IsApply);
 
-        var (leftStats, rightStats) = ApplyImpliedRanges(left, right, join, ceOptions);
-        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(leftStats, rightStats, join, ColRefs, ceOptions, left.Properties, right.Properties);
+        var (leftStats, rightStats, estimated) = ApplyImpliedRanges(left, right, join, ceOptions);
+        var (estRows, outStats) = JoinCeCalculator.EstimateJoin(leftStats, rightStats, estimated, ColRefs, ceOptions, left.Properties, right.Properties);
         var avgBytes = join.Kind switch
         {
             JoinKind.LeftSemi or JoinKind.LeftAntiSemi => left.AverageRowBytes,
@@ -179,14 +183,45 @@ public sealed class EngineMemo
             _ => left.AverageRowBytes + right.AverageRowBytes,
         };
 
-        var group = CreateGroup(
-            left.TableCount + right.TableCount,
-            Math.Max(1.0, estRows),
-            estRows,
-            avgBytes,
-            singleTable: null,
+        return new EngineGroup(
+            -1,
             props,
-            outStats);
+            outStats,
+            new GroupSize(left.TableCount + right.TableCount, Math.Max(1.0, estRows), estRows, avgBytes),
+            singleTable: null);
+    }
+
+    internal int InsertStarJoin(RelOp op, int leftId, int rightId, EngineGroup estimate, double rows)
+    {
+        var expr = new EngineGroupExpr(op, EquatableList.Of(leftId, rightId));
+        return _exprToGroup.TryGetValue(expr, out var existingId) ? existingId : Register(expr, estimate, rows);
+    }
+
+    internal int InsertProbeFilter(RelProbeFilter filter, int childId, double rows)
+    {
+        var expr = new EngineGroupExpr(filter, EquatableList.Of(childId));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var child = _groups[childId];
+        var group = CreateGroup(child.TableCount, child.BaseRows, rows, child.AverageRowBytes, child.SingleTable, child.Properties, child.Stats.ScaleRows(rows));
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    private int Register(EngineGroupExpr expr, EngineGroup estimate, double rows)
+    {
+        var group = CreateGroup(
+            estimate.TableCount,
+            Math.Max(1.0, rows),
+            rows,
+            estimate.AverageRowBytes,
+            singleTable: null,
+            estimate.Properties,
+            rows == estimate.EstimatedRows ? estimate.Stats : estimate.Stats.ScaleRows(rows));
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -199,11 +234,11 @@ public sealed class EngineMemo
 
         var probe = _groups[probeId];
         var build = _groups[buildId];
-        var (probeStats, buildStats) = ApplyImpliedRanges(probe, build, semiJoin, ceOptions);
-        return JoinCeCalculator.EstimateJoin(probeStats, buildStats, semiJoin, ColRefs, ceOptions, probe.Properties, build.Properties).EstimatedRows;
+        var (probeStats, buildStats, estimated) = ApplyImpliedRanges(probe, build, semiJoin, ceOptions);
+        return JoinCeCalculator.EstimateJoin(probeStats, buildStats, estimated, ColRefs, ceOptions, probe.Properties, build.Properties).EstimatedRows;
     }
 
-    private (EngineStatsState Left, EngineStatsState Right) ApplyImpliedRanges(
+    private (EngineStatsState Left, EngineStatsState Right, RelJoin Join) ApplyImpliedRanges(
         EngineGroup left,
         EngineGroup right,
         RelJoin join,
@@ -211,7 +246,7 @@ public sealed class EngineMemo
     {
         if (join.IsApply || join.Kind == JoinKind.FullOuter)
         {
-            return (left.Stats, right.Stats);
+            return (left.Stats, right.Stats, join);
         }
 
         var pushRight = join.Kind is JoinKind.Inner or JoinKind.LeftOuter or JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi;
@@ -221,6 +256,7 @@ public sealed class EngineMemo
         var rightStats = right.Stats;
         var intoLeft = new List<ScalarOp>();
         var intoRight = new List<ScalarOp>();
+        var decided = new List<JoinColPredicate>();
         foreach (var pred in join.Predicates)
         {
             if (pred.Operator != ComparisonOperator.Equal || pred.IsNullSafeEqual)
@@ -234,6 +270,10 @@ public sealed class EngineMemo
             {
                 intoRight.AddRange(leftImplied);
                 rightStats = TryFilterSelectGroup(right, right.Stats, intoRight, ceOptions) ?? rightStats;
+                if (leftImplied is [ScaComp { Operator: ComparisonOperator.Equal }])
+                {
+                    decided.Add(pred);
+                }
             }
 
             var rightImplied = pushLeft ? ImpliedRangeConjuncts(rightStats, pred.RightCol, leftStats, pred.LeftCol, ceOptions.Estimator) : [];
@@ -241,10 +281,16 @@ public sealed class EngineMemo
             {
                 intoLeft.AddRange(rightImplied);
                 leftStats = TryFilterSelectGroup(left, left.Stats, intoLeft, ceOptions) ?? leftStats;
+                if (rightImplied is [ScaComp { Operator: ComparisonOperator.Equal }])
+                {
+                    decided.Add(pred);
+                }
             }
         }
 
-        return (leftStats, rightStats);
+        return decided.Count == 0
+            ? (leftStats, rightStats, join)
+            : (leftStats, rightStats, join with { Predicates = EquatableList.From(join.Predicates.Where(p => !decided.Contains(p))) });
     }
 
     private List<ScalarOp> ImpliedRangeConjuncts(
@@ -276,6 +322,12 @@ public sealed class EngineMemo
 
         var targetType = ColRefs.Get(targetCol).Type;
         var sourceType = ColRefs.Get(sourceCol).Type;
+        if (ImpliedPointComparison(domain, sourceType, targetType, targetCol) is { } point)
+        {
+            result.Add(point);
+            return result;
+        }
+
         if (!TryImpliedConstantFactory(sourceType, targetType, estimator, out var makeConstant))
         {
             if (estimator == CardinalityEstimator.Legacy)
@@ -305,6 +357,94 @@ public sealed class EngineMemo
         }
 
         return result;
+    }
+
+    private static ScaComp? ImpliedPointComparison(ConstraintDomain domain, SqlType? sourceType, SqlType? targetType, ColRefId targetCol)
+    {
+        if (domain.Intervals.Count != 1 || sourceType is null || targetType is null)
+        {
+            return null;
+        }
+
+        var low = domain.Intervals[0].Low;
+        var high = domain.Intervals[0].High;
+        if (low.IsNegativeInfinity || high.IsPositiveInfinity || !low.IsInclusive || !high.IsInclusive || low.CompareTo(high) != 0)
+        {
+            return null;
+        }
+
+        var column = new ScaColRef(targetCol);
+        if (ImplicitJoinConversion.IsCharacter(targetType.Category))
+        {
+            if (ImplicitJoinConversion.IsCharacter(sourceType.Category))
+            {
+                if (sourceType.Category == targetType.Category || low.StringValue is not { } text)
+                {
+                    return null;
+                }
+
+                if (sourceType.IsUnicodeString && !targetType.IsUnicodeString)
+                {
+                    return ConvertedColumnEquals(column, new ScaConst(text, sourceType, false), sourceType);
+                }
+
+                return !sourceType.IsUnicodeString
+                    && !targetType.IsUnicodeString
+                    && Equals(sourceType.Collation, targetType.Collation)
+                    && EngineSqlSortOrder.SortKeyIdOf(targetType.Collation) is not null
+                        ? new ScaComp(ComparisonOperator.Equal, column, new ScaConst(text, targetType, false))
+                        : null;
+            }
+
+            return ImpliedValue(low, sourceType, sourceType) is { } value
+                ? ConvertedColumnEquals(column, value, sourceType)
+                : null;
+        }
+
+        if (!ImplicitJoinConversion.ConvertedKeysShareHistogramOrder(sourceType, targetType)
+            || sourceType == targetType
+            || (IsIntegerCategory(sourceType.Category) && IsIntegerCategory(targetType.Category)))
+        {
+            return null;
+        }
+
+        return ImpliedValue(low, sourceType, targetType) is { } constant
+            ? new ScaComp(ComparisonOperator.Equal, column, constant)
+            : null;
+    }
+
+    private static ScaComp ConvertedColumnEquals(ScaColRef column, ScaConst constant, SqlType type) =>
+        new(ComparisonOperator.Equal, new ScaConvert(column, type, IsImplicit: true) { MeasuredDensity = true }, constant);
+
+    private static ScaConst? ImpliedValue(ConstraintBound bound, SqlType sourceType, SqlType targetType)
+    {
+        if (ImplicitJoinConversion.IsDateValued(targetType.Category))
+        {
+            var sourceTicks = bound.TemporalTicks ?? (bound.StringValue is { } sourceText ? TemporalConstant.TryCreate(sourceType, sourceText)?.Ticks : null);
+            return bound.StringValue is { } text
+                && TemporalConstant.TryCreate(targetType, text) is { } moment
+                && moment.Ticks == sourceTicks
+                    ? new ScaConst(moment, targetType, false)
+                    : null;
+        }
+
+        if (bound.NumericValue is not { } number)
+        {
+            return null;
+        }
+
+        if (IsIntegerCategory(targetType.Category))
+        {
+            return TryIntegerConstant(bound, out var integer) ? integer : null;
+        }
+
+        return targetType.Category switch
+        {
+            SqlTypeCategory.Float or SqlTypeCategory.Real => new ScaConst((double)number, targetType, false),
+            SqlTypeCategory.Decimal when decimal.Round(number, targetType.Scale ?? 0) == number => new ScaConst(number, targetType, false),
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney when decimal.Round(number, 4) == number => new ScaConst(number, targetType, false),
+            _ => null,
+        };
     }
 
     private static bool TryImpliedConstantFactory(
@@ -795,6 +935,10 @@ public sealed class EngineMemo
                     ColRefSet.From(groupBy.GroupByCols),
                     static (columns, aggregate) => aggregate.Argument is { } argument ? columns.Union(argument.UsedColRefs()) : columns),
                 RelSelect select => NeededColumns(owner, parents, known).Union(select.Predicate.UsedColRefs()),
+                RelBitmapJoin bitmap => expression.ChildGroupIds.Aggregate(
+                    WithJoinColumns(NeededColumns(owner, parents, known), bitmap.Join),
+                    (columns, child) => columns.Union(_groups[child].Properties.OuterRefs)),
+                RelProbeFilter probe => NeededColumns(owner, parents, known).Union(probe.Condition().UsedColRefs()),
                 _ => output,
             };
             needed = needed.Union(used.Intersect(output));

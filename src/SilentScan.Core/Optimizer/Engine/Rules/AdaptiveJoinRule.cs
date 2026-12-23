@@ -3,6 +3,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -19,7 +20,7 @@ public sealed class AdaptiveJoinRule : IEngineRule
     public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 11;
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
-        expr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false } join
+        expr.Op is RelJoin { Kind: JoinKind.Inner or JoinKind.LeftOuter, IsApply: false, Hint: JoinHint.None } join
         && expr.ChildGroupIds.Count == 2
         && JoinEquiKeyAvailability.HasKeys(join, context.Memo.GetGroup(expr.ChildGroupIds[0]), context.Memo.GetGroup(expr.ChildGroupIds[1]))
         && context.CeOptions.EffectiveCompatibilityLevel >= 140

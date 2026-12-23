@@ -38,12 +38,12 @@ public sealed class FojToLojUnionLasjRule : IEngineRule
         var leftSpoolId = context.Memo.InsertRelOpWithChild(leftSpool, leftId, context.CeOptions);
         var rightSpoolId = context.Memo.InsertRelOpWithChild(rightSpool, rightId, context.CeOptions);
 
-        var loj = new RelJoin(leftSpool, rightSpool, JoinKind.LeftOuter, join.Predicates, join.ResidualPredicate);
+        var loj = new RelJoin(leftSpool, rightSpool, JoinKind.LeftOuter, join.Predicates, join.ResidualPredicate, Hint: join.Hint);
         var lojGroupId = context.Memo.CreateOrGetJoinGroup(leftSpoolId, rightSpoolId, loj, context.CeOptions);
 
         var swappedPreds = EquatableList.From(
             join.Predicates.Select(Swapped));
-        var lasj = new RelJoin(rightSpool, leftSpool, JoinKind.LeftAntiSemi, swappedPreds, join.ResidualPredicate);
+        var lasj = new RelJoin(rightSpool, leftSpool, JoinKind.LeftAntiSemi, swappedPreds, join.ResidualPredicate, Hint: join.Hint);
         var lasjGroupId = context.Memo.CreateOrGetJoinGroup(rightSpoolId, leftSpoolId, lasj, context.CeOptions);
 
         var projOutCols = new List<ColRefId>(rightCols.Count + leftCols.Count);

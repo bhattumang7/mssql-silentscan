@@ -33,13 +33,17 @@ public sealed class GetToScanRule : IEngineRule
         var rowGoal = context.RequiredProperties.RowGoal;
         var hasRowGoal = rowGoal > 0.0 && rowGoal < rows;
         var effectiveRows = hasRowGoal ? Math.Max(1.0, rowGoal) : rows;
+        var goalFollowsCostLines = hasRowGoal && !parallel && table.PartitionSchemeName is null;
+        OperatorCost BTreeScanCost(double pages) => goalFollowsCostLines
+            ? HeapScanCostModel.Cost(HeapScanShape.Range, totalRows, pages, ctx.EstimatedPagesCached, rows, rowGoal)
+            : OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, pages, isSeek: hasRowGoal, ctx);
 
         var clustered = table.Indexes.FirstOrDefault(i => i.IsClustered && EngineAccessHelper.IsBTreeIndex(i));
         var clusteredColumnstore = table.Indexes.FirstOrDefault(i => i.IsClustered && i.IsColumnstore && !i.IsDisabled);
         if (clustered is not null && EngineAccessHelper.IsIndexAllowedByHints(clustered, get.TableHints))
         {
             var cPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, clustered, totalPages));
-            var cost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, cPages, isSeek: hasRowGoal, ctx);
+            var cost = BTreeScanCost(cPages);
             var order = EngineAccessHelper.GetIndexOrder(clustered, get.ColumnBindings);
             var node = new PhysicalPlanNode(
                 PhysicalOperatorKind.ClusteredIndexScan,
@@ -149,7 +153,7 @@ public sealed class GetToScanRule : IEngineRule
             }
 
             var nciPages = Math.Max(1.0, EngineAccessHelper.EstimateIndexPages(table, nci, totalPages));
-            var cost = OperatorCostModel.CostRangeScanOrSeek(effectiveRows, totalRows, nciPages, isSeek: hasRowGoal, ctx);
+            var cost = BTreeScanCost(nciPages);
             var order = EngineAccessHelper.GetIndexOrder(nci, get.ColumnBindings);
             var covers = EngineAccessHelper.IndexCovers(table, nci, get.OutputCols, context.Memo.ColRefs);
             if (!covers)

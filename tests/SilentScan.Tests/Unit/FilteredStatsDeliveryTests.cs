@@ -25,22 +25,33 @@ public sealed class FilteredStatsDeliveryTests
         Assert.Equal(2, run.Delivery.FilterColumns.Count);
     }
 
-    [Theory]
-    [InlineData(100, 100, 1000, 200, 200, 2000)]
-    [InlineData(100, 50, 1000, 100, 100, 1000)]
-    public void Equal_filter_selectivity_on_one_column_is_declined(
-        long firstRows, long firstSampled, long firstUnfiltered, long secondRows, long secondSampled, long secondUnfiltered) =>
-        Assert.Throws<UnmodeledEstimateException>(() => Deliver(
-            [
-                Stat("First", "A", "([B]=(1))", firstRows, firstSampled, firstUnfiltered),
-                Stat("Second", "A", "([B]=(1))", secondRows, secondSampled, secondUnfiltered),
-            ],
-            ("A", 1), ("B", 1)));
+    [Fact]
+    public void Equal_filtered_fraction_goes_to_the_larger_sample()
+    {
+        var run = Deliver(
+            [Stat("First", "A", "([B]=(1))", 100, sampled: 50), Stat("Second", "A", "([B]=(1))", 100)],
+            ("A", 1), ("B", 1));
+
+        Assert.Equal("Second", run.Delivery.Columns[run.Columns["A"]].Statistic.Name);
+    }
 
     [Fact]
-    public void A_full_tie_on_one_column_is_declined() =>
+    public void A_full_tie_goes_to_the_lowest_statistics_id_whatever_the_update_times()
+    {
+        var run = Deliver(
+            [
+                Stat("First", "A", "([B]=(1))", 100, updated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+                Stat("Second", "A", "([C]=(1))", 100, updated: new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc)),
+            ],
+            ("A", 1), ("B", 1), ("C", 1));
+
+        Assert.Equal("First", run.Delivery.Columns[run.Columns["A"]].Statistic.Name);
+    }
+
+    [Fact]
+    public void A_tie_without_modification_counters_is_declined() =>
         Assert.Throws<UnmodeledEstimateException>(() => Deliver(
-            [Stat("First", "A", "([B]=(1))", 100), Stat("Second", "A", "([B]=(1))", 100)],
+            [Stat("First", "A", "([B]=(1))", 100, modifications: null), Stat("Second", "A", "([B]=(1))", 100, modifications: null)],
             ("A", 1), ("B", 1)));
 
     [Fact]
@@ -97,14 +108,14 @@ public sealed class FilteredStatsDeliveryTests
     }
 
     [Theory]
-    [InlineData(1, 2, "Second")]
-    [InlineData(2, 1, "First")]
-    public void Equal_filter_selectivity_is_won_by_the_later_update(int firstDay, int secondDay, string expected)
+    [InlineData(500, 0, "Second")]
+    [InlineData(0, 500, "First")]
+    public void Equal_filtered_fraction_is_won_by_the_statistic_with_fewer_later_modifications(long first, long second, string expected)
     {
         var run = Deliver(
             [
-                Stat("First", "A", "([B]=(1))", 100, updated: new DateTime(2026, 1, firstDay, 0, 0, 0, DateTimeKind.Utc)),
-                Stat("Second", "A", "([B]=(1))", 100, updated: new DateTime(2026, 1, secondDay, 0, 0, 0, DateTimeKind.Utc)),
+                Stat("First", "A", "([B]=(1))", 100, modifications: first),
+                Stat("Second", "A", "([B]=(1))", 100, modifications: second),
             ],
             ("A", 1), ("B", 1));
 
@@ -147,10 +158,10 @@ public sealed class FilteredStatsDeliveryTests
     public void A_statistic_filtered_on_its_own_column_depends_on_the_compatibility_level(int level, bool inUse) =>
         Assert.Equal(inUse, Deliver(level, [Stat("Own", "A", "([A]=(1))", 100)], [("A", 1)]).Delivery.InUse);
 
-    private static CatalogStatisticsInfo Stat(string name, string column, string filter, long rows, long? sampled = null, long unfiltered = 1000, DateTime? updated = null) =>
+    private static CatalogStatisticsInfo Stat(string name, string column, string filter, long rows, long? sampled = null, long unfiltered = 1000, DateTime? updated = null, long? modifications = 0) =>
         new(
             name, false, false, [column], FilterDefinition: filter,
-            Properties: new CatalogStatisticsProperties(rows, sampled ?? rows, 1, unfiltered, 0, updated),
+            Properties: new CatalogStatisticsProperties(rows, sampled ?? rows, 1, unfiltered, modifications, updated),
             HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, rows, 0.0, 1.0)]);
 
     private static (FilteredStatsDelivery Delivery, Dictionary<string, ColRefId> Columns) Deliver(

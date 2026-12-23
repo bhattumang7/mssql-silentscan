@@ -248,6 +248,9 @@ public readonly record struct ConstraintBound(
             case byte b:
                 result = b;
                 return true;
+            case bool flag:
+                result = flag ? 1m : 0m;
+                return true;
             case double dbl when !double.IsNaN(dbl) && !double.IsInfinity(dbl) && dbl >= (double)decimal.MinValue && dbl <= (double)decimal.MaxValue:
                 result = (decimal)dbl;
                 return true;

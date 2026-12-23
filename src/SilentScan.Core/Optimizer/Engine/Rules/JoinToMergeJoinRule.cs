@@ -4,6 +4,7 @@ using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -22,7 +23,7 @@ public sealed class JoinToMergeJoinRule : IEngineRule
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
     {
-        if (!context.AllowMergeJoin || expr.Op is not RelJoin join || expr.ChildGroupIds.Count != 2 || join.IsApply)
+        if (!context.AllowMergeJoin || expr.Op is not RelJoin join || expr.ChildGroupIds.Count != 2 || join.IsApply || !join.Allows(JoinHint.Merge))
         {
             return false;
         }
@@ -63,7 +64,8 @@ public sealed class JoinToMergeJoinRule : IEngineRule
             context.Memo.ColRefs,
             context.CostContext,
             group.Properties.OutputCols.Count,
-            !group.Properties.OuterRefs.IsEmpty);
+            !group.Properties.OuterRefs.IsEmpty,
+            group.Properties.MaxCardinality);
     }
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
@@ -108,6 +110,12 @@ public sealed class JoinToMergeJoinRule : IEngineRule
         {
             var leftRequired = context.JoinBitmaps(new RequiredProperties(leftKeys, parallel, RowGoal: leftRowGoal), join.Kind, 0, leftId, rightId);
             var rightRequired = context.JoinBitmaps(new RequiredProperties(rightKeys, parallel, RowGoal: rightRowGoal), join.Kind, 1, rightId, leftId);
+            if (!parallel)
+            {
+                leftRequired = context.ForJoinInput(leftRequired, leftGroup);
+                rightRequired = context.ForJoinInput(rightRequired, rightGroup);
+            }
+
             var leftPlan = parallel
                 ? RepartitionedInput(context, leftId, leftGroup, eqPreds.Select(p => p.LeftCol), leftRequired)
                 : context.OptimizeChild(leftId, leftRequired);

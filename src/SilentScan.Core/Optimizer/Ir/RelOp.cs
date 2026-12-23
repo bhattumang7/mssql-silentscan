@@ -1,6 +1,7 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
+using JoinHint = Microsoft.SqlServer.TransactSql.ScriptDom.JoinHint;
 
 namespace SilentScan.Core.Optimizer.Ir;
 
@@ -49,7 +50,11 @@ public sealed record RelJoin(
     EquatableList<JoinColPredicate> Predicates,
     ScalarOp? ResidualPredicate = null,
     bool IsApply = false,
-    bool IsNullAware = false) : RelOp;
+    bool IsNullAware = false,
+    JoinHint Hint = JoinHint.None) : RelOp
+{
+    public bool Allows(JoinHint algorithm) => Hint is JoinHint.None or JoinHint.Remote || Hint == algorithm;
+}
 
 public sealed record RelGroupBy(
     RelOp Child,

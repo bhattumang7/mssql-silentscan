@@ -237,7 +237,8 @@ public sealed class SelectToIndexSeekRule : IEngineRule
 
             if (EngineAccessHelper.TryBuildIndexSeekDeliveredPlan(index, seekCtx, get.OutputCols, context) is { } delivered)
             {
-                yield return EngineSubstitute.FromPhysical(delivered);
+                yield return EngineSubstitute.FromPhysical(
+                    delivered with { Node = UnderRowGoal(delivered.Node, context.RequiredProperties.RowGoal) });
             }
         }
     }
@@ -253,7 +254,7 @@ public sealed class SelectToIndexSeekRule : IEngineRule
         var equalityBound = EngineAccessHelper.ExtractEqualityBoundColumns(select.Predicate, childGroup.Properties.OutputCols);
         foreach (var solution in driver.Solutions.Select(static solution => solution.Plan).OfType<PhysicalPlanNode>())
         {
-            var plan = WithTableScanShape(solution, context.CostContext.EstimatedPagesCached);
+            var plan = UnderRowGoal(WithTableScanShape(solution, context.CostContext.EstimatedPagesCached), context.RequiredProperties.RowGoal);
             var index = AccessIndex(plan);
             var order = index is null
                 ? EquatableList<ColRefSortKey>.Empty
@@ -261,6 +262,21 @@ public sealed class SelectToIndexSeekRule : IEngineRule
             yield return EngineSubstitute.FromPhysical(
                 new DeliveredPlan(plan, order, equalityBound, parallel, IsBatchMode: false));
         }
+    }
+
+    internal static PhysicalPlanNode UnderRowGoal(PhysicalPlanNode plan, double rowGoal)
+    {
+        if (rowGoal <= 0.0 || rowGoal >= plan.EstimatedRows || plan.Cost.Lines is not { } lines)
+        {
+            return plan;
+        }
+
+        var saved = lines.InitialAtGoal(0.0) - lines.InitialAtGoal(rowGoal);
+        return plan with
+        {
+            Cost = plan.Cost with { SubtreeCost = plan.Cost.SubtreeCost - saved },
+            ActiveRowGoal = rowGoal,
+        };
     }
 
     private static OperatorCost FilterCost(

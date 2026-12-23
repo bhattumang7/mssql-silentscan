@@ -77,13 +77,15 @@ public static class CascadesEngine
         ArgumentNullException.ThrowIfNull(ceOptions);
         ArgumentNullException.ThrowIfNull(costContext);
 
+        rootOp = ComparisonConstantConversion.Apply(rootOp, colRefs);
         if (FindUnmodeledReason(rootOp) is { } unmodeledReason)
         {
             return new OptimizationResult(null, OptimizationStage.Unmodeled, true, unmodeledReason);
         }
 
         var activeRegistry = registry ?? EngineRuleRegistry.CreateDefault();
-        var memo = new EngineMemo(colRefs, catalog) { ExpandNAryJoins = !HasJoinHint(hints ?? [], OptimizerHintKind.ForceOrder) && Environment.GetEnvironmentVariable("SS_NARY") is not null };
+        var localJoinHints = LocalJoinHints(rootOp).ToList();
+        var memo = new EngineMemo(colRefs, catalog) { ExpandNAryJoins = localJoinHints.Count == 0 && !HasJoinHint(hints ?? [], OptimizerHintKind.ForceOrder) && Environment.GetEnvironmentVariable("SS_NARY") is not null };
         var rootGroupId = memo.InsertRelOp(rootOp, ceOptions);
         var rootGroup = memo.GetGroup(rootGroupId);
 
@@ -97,7 +99,12 @@ public static class CascadesEngine
         var forceHash = HasJoinHint(effectiveHints, OptimizerHintKind.HashJoin);
         var forceMerge = HasJoinHint(effectiveHints, OptimizerHintKind.MergeJoin);
         var forceLoop = HasJoinHint(effectiveHints, OptimizerHintKind.LoopJoin);
-        var forceOrder = HasJoinHint(effectiveHints, OptimizerHintKind.ForceOrder);
+        var forceOrder = localJoinHints.Count > 0 || HasJoinHint(effectiveHints, OptimizerHintKind.ForceOrder);
+        if (ConflictingJoinHint(localJoinHints, forceHash, forceMerge, forceLoop) is { } conflict)
+        {
+            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, conflict);
+        }
+
         var forceOrderGroup = HasJoinHint(effectiveHints, OptimizerHintKind.OrderGroup);
         var forceHashGroup = HasJoinHint(effectiveHints, OptimizerHintKind.HashGroup);
         var noPerformanceSpool = HasJoinHint(effectiveHints, OptimizerHintKind.NoPerformanceSpool);
@@ -178,8 +185,26 @@ public static class CascadesEngine
             activeRegistry,
             switches);
 
+        var starPending = !forceOrder && !forceLoop && !forceMerge;
+
+        void ExpandStarJoins(EngineStages stage, SearchSwitches switches)
+        {
+            if (!starPending || stage == EngineStages.Search0)
+            {
+                return;
+            }
+
+            starPending = false;
+            var starFlags = StarTraceFlags.From(traceFlags, catalog?.EnabledGlobalTraceFlags);
+            if (NAryJoinStarExpansion.Expand(memo, rootOp, ceOptions, starFlags))
+            {
+                RunExploreTasks(memo, rootGroupId, stage, new SearchSettings(ceOptions, costContext), activeRegistry, switches.AllowJoinCommute, switches.AllowBushy);
+            }
+        }
+
         DeliveredPlan? ParallelSearch(EngineStages stage, SearchSwitches switches)
         {
+            ExpandStarJoins(stage, switches);
             var parallelPlan = RunOptimizeTasks(
                 memo,
                 rootGroupId,
@@ -484,7 +509,7 @@ public static class CascadesEngine
                             }
 
                             var enforced = EnginePropertyEnforcer.Enforce(
-                                candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty);
+                                candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty, group.Properties.MaxCardinality);
                             var sortChildContext = LoopJoinChildContext.Rebind(required.Context, !group.Properties.OuterRefs.IsEmpty);
                             if (enforced.Node.Kind == PhysicalOperatorKind.Sort
                                 && ((required.RowGoal > 0.0 && candidate.Node.ActiveRowGoal > 0.0)
@@ -500,7 +525,7 @@ public static class CascadesEngine
                                 }
 
                                 enforced = EnginePropertyEnforcer.Enforce(
-                                    fullCandidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty);
+                                    fullCandidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty, group.Properties.MaxCardinality);
                             }
                             var candidateCost = enforced.Node.Cost.SubtreeCost;
                             if (best is null ? candidateCost < bestCost || Repeats(required) : Replaces(best, enforced, required))
@@ -604,6 +629,43 @@ public static class CascadesEngine
         RelUnionAll ua => FindUnmodeledReason(ua.Left) ?? FindUnmodeledReason(ua.Right),
         _ => null,
     };
+
+    private static IEnumerable<JoinHint> LocalJoinHints(RelOp op) => op switch
+    {
+        RelJoin j => LocalJoinHints(j.Left).Concat(LocalJoinHints(j.Right)).Concat(j.Hint == JoinHint.None ? [] : [j.Hint]),
+        RelSelect s => LocalJoinHints(s.Child),
+        RelProject p => LocalJoinHints(p.Child),
+        RelSort so => LocalJoinHints(so.Child),
+        RelTop t => LocalJoinHints(t.Child),
+        RelGroupBy g => LocalJoinHints(g.Child),
+        RelSequenceProject sq => LocalJoinHints(sq.Child),
+        RelSpool sp => LocalJoinHints(sp.Child),
+        RelUnionAll ua => LocalJoinHints(ua.Left).Concat(LocalJoinHints(ua.Right)),
+        _ => [],
+    };
+
+    private static string? ConflictingJoinHint(List<JoinHint> localHints, bool hash, bool merge, bool loop)
+    {
+        if (!hash && !merge && !loop)
+        {
+            return null;
+        }
+
+        foreach (var hint in localHints)
+        {
+            if (hint == JoinHint.Remote)
+            {
+                return "Msg 1071: Cannot specify a JOIN algorithm with a remote JOIN.";
+            }
+
+            if (!(hint switch { JoinHint.Hash => hash, JoinHint.Merge => merge, JoinHint.Loop => loop, _ => true }))
+            {
+                return "Msg 1042: Conflicting JOIN optimizer hints specified.";
+            }
+        }
+
+        return null;
+    }
 
     private static bool HasJoinHint(IReadOnlyList<OptimizerHint> hints, OptimizerHintKind kind)
     {

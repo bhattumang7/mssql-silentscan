@@ -34,10 +34,12 @@ public sealed class NestedAggregateSkewDatabase : IAsyncLifetime
             CREATE TABLE dbo.Names (Id INT NOT NULL, Name VARCHAR(50) NOT NULL, Code NVARCHAR(40) NOT NULL);
             CREATE TABLE dbo.Tags (Id INT NOT NULL, Name VARCHAR(50) NOT NULL);
             CREATE TABLE dbo.Pairs (Name VARCHAR(50) NOT NULL, Code VARCHAR(40) NOT NULL);
+            CREATE TABLE dbo.Codes (Id INT NOT NULL, Code VARCHAR(40) NOT NULL);
             GO
             WITH N AS (SELECT TOP (200000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.Names(Id, Name, Code) SELECT n, CONCAT('name-', n % 500), CONCAT(N'code-', n % 50) FROM N;
             WITH N AS (SELECT TOP (500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.Tags(Id, Name) SELECT n, CONCAT('name-', n % 500) FROM N;
             WITH N AS (SELECT TOP (200000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) INSERT dbo.Pairs(Name, Code) SELECT CONCAT('name-', n % 500), CONCAT('code-', n % 50) FROM N;
+            WITH N AS (SELECT TOP (50) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.Codes(Id, Code) SELECT n, CONCAT('code-', n % 50) FROM N;
             WITH N AS (SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.A(Id, K) SELECT n, n FROM N;
             WITH N AS (SELECT TOP (40) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.B(Id, K) SELECT n, n % 20 FROM N;
             WITH N AS (SELECT TOP (60) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n FROM sys.all_objects) INSERT dbo.C(Id, K) SELECT n, n % 20 FROM N;
@@ -69,6 +71,8 @@ public sealed class NestedAggregateSkewDatabase : IAsyncLifetime
             CREATE STATISTICS st_S2_Id ON dbo.S2 (Id) WITH FULLSCAN;
             CREATE STATISTICS st_Names_Id ON dbo.Names (Id) WITH FULLSCAN;
             CREATE STATISTICS st_Tags_Id ON dbo.Tags (Id) WITH FULLSCAN;
+            CREATE STATISTICS st_Codes_Code ON dbo.Codes (Code) WITH FULLSCAN;
+            CREATE STATISTICS st_Codes_Id ON dbo.Codes (Id) WITH FULLSCAN;
             """,
             Name);
     }
@@ -145,6 +149,7 @@ public sealed class NestedAggregateSkewOracleTests(NestedAggregateSkewDatabase d
         { "bitmap H20s", "SELECT t.Id, b.V FROM dbo.Tags t INNER JOIN dbo.Names n ON t.Name = n.Name INNER JOIN dbo.Big b ON b.Id = n.Id WHERE t.Id <= 20 OPTION (HASH JOIN, FORCE ORDER, MAXDOP 1)" },
         { "bitmap H20b", "SELECT t.Id, b.V FROM dbo.Tags t INNER JOIN dbo.Names n ON t.Name = n.Name INNER JOIN dbo.Big b ON b.Id = n.Id WHERE t.Id <= 20 OPTION (HASH JOIN, MAXDOP 1)" },
         { "bitmap Ms", "SELECT a.Id, b.V FROM dbo.S1 a INNER JOIN dbo.Big b ON a.K = b.Id OPTION (MERGE JOIN, MAXDOP 1)" },
+        { "bitmap star serial X1", "SELECT t.Id, b.V FROM dbo.Tags t INNER JOIN dbo.Names n ON t.Name = n.Name INNER JOIN dbo.Big b ON b.Id = n.Id WHERE t.Id <= 20 OPTION (MAXDOP 1, USE HINT('DISALLOW_BATCH_MODE'))" },
     };
 
     [Theory]
@@ -155,6 +160,8 @@ public sealed class NestedAggregateSkewOracleTests(NestedAggregateSkewDatabase d
     {
         { "parallel merge join", "SELECT a.Id, b.V FROM dbo.S1 a INNER JOIN dbo.Big b ON a.K = b.Id OPTION (MERGE JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'))" },
         { "bitmap H20r", "SELECT t.Id, b.V FROM dbo.Tags t INNER JOIN dbo.Names n ON t.Name = n.Name INNER JOIN dbo.Big b ON b.Id = n.Id WHERE t.Id <= 20 OPTION (MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE', 'DISALLOW_BATCH_MODE'))" },
+        { "bitmap star two dimensions X3", "SELECT t.Id, c.Id FROM dbo.Tags t INNER JOIN dbo.Pairs p ON t.Name = p.Name INNER JOIN dbo.Codes c ON c.Code = p.Code WHERE t.Id <= 20 AND c.Id <= 5 OPTION (MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE', 'DISALLOW_BATCH_MODE'))" },
+        { "bitmap star filtered fact P9", "SELECT t.Id, b.V FROM dbo.Tags t INNER JOIN dbo.Names n ON t.Name = n.Name INNER JOIN dbo.Big b ON b.Id = n.Id WHERE t.Id <= 20 AND n.Id <= 190000 OPTION (MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE', 'DISALLOW_BATCH_MODE'))" },
         { "bitmap Mw", "SELECT a.Id, b.V FROM dbo.S1 a INNER JOIN dbo.Big b ON a.K = b.Id WHERE a.Id <= 100 OPTION (MERGE JOIN, MAXDOP 4, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'))" },
     };
 

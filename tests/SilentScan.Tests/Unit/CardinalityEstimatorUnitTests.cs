@@ -30,6 +30,223 @@ public sealed class CardinalityEstimatorUnitTests
             RowCount: rows);
 
     [Fact]
+    public void RowsBeyondTheJoinAreTheUnmatchedRowsOfAPreservedSide()
+    {
+        var modern = CardinalityModelOptions.New(170);
+
+        Assert.Equal(90_000.0, JoinCeCalculator.RowsBeyondTheJoin(100_000.0, 10_000.0, modern), 6);
+        Assert.Equal(40_000.0, JoinCeCalculator.RowsBeyondTheJoin(50_000.0, 10_000.0, modern), 6);
+        Assert.Equal(140_000.0, 10_000.0 + JoinCeCalculator.RowsBeyondTheJoin(100_000.0, 10_000.0, modern) + JoinCeCalculator.RowsBeyondTheJoin(50_000.0, 10_000.0, modern), 6);
+        Assert.Equal(0.0, JoinCeCalculator.RowsBeyondTheJoin(5_000.0, 10_000.0, modern), 6);
+        Assert.Equal(100.0, JoinCeCalculator.RowsBeyondTheJoin(100.0, 0.0, modern), 6);
+        Assert.Equal(0.0, JoinCeCalculator.RowsBeyondTheJoin(100.0, 0.0, CardinalityModelOptions.New(150)), 6);
+        Assert.Equal(0.0, JoinCeCalculator.RowsBeyondTheJoin(100.0, double.NaN, modern), 6);
+    }
+
+    [Theory]
+    [InlineData(100_000.0, 2_500.0, 0.25, 99_375.0)]
+    [InlineData(10_000.0, 2_500.0, 1.0, 7_500.0)]
+    [InlineData(10_000.0, 2_000.0, 0.2, 9_600.0)]
+    [InlineData(100_000.0, 2_000.0, 1.0, 98_000.0)]
+    [InlineData(0.0, 2_000.0, 0.5, 0.0)]
+    public void UnmatchedRowsCombineTheOneSidedConditionWithTheJoinRatio(double side, double joined, double selectivity, double expected)
+    {
+        Assert.Equal(expected, JoinCeCalculator.UnmatchedRows(side, joined, selectivity, CardinalityModelOptions.New(170)), 6);
+    }
+
+    [Theory]
+    [InlineData(JoinKind.LeftOuter, ComparisonOperator.Equal, 108_900.08)]
+    [InlineData(JoinKind.FullOuter, ComparisonOperator.Equal, 108_900.08)]
+    [InlineData(JoinKind.RightOuter, ComparisonOperator.Equal, 10_000.0)]
+    public void OuterJoinOnTwoEqualitiesCountsTheUnmatchedPairs(JoinKind kind, ComparisonOperator comparison, double expected)
+    {
+        var rows = OuterHashShapeRows(kind, comparison);
+
+        Assert.InRange(rows, expected * 0.999, expected * 1.001);
+    }
+
+    [Theory]
+    [InlineData(JoinKind.LeftOuter, ComparisonOperator.LessThan, 100_000.0)]
+    [InlineData(JoinKind.LeftOuter, ComparisonOperator.NotEqual, 100_000.0)]
+    [InlineData(JoinKind.RightOuter, ComparisonOperator.LessThan, 10_000.0)]
+    [InlineData(JoinKind.RightOuter, ComparisonOperator.NotEqual, 10_000.0)]
+    [InlineData(JoinKind.FullOuter, ComparisonOperator.LessThan, 100_000.0)]
+    [InlineData(JoinKind.FullOuter, ComparisonOperator.NotEqual, 100_000.0)]
+    public void OuterJoinWithANonEqualityConjunctKeepsThePreservedRows(JoinKind kind, ComparisonOperator comparison, double expected)
+    {
+        Assert.Equal(expected, OuterHashShapeRows(kind, comparison), 4);
+    }
+
+    [Theory]
+    [InlineData(JoinKind.LeftOuter, 100_809.14)]
+    [InlineData(JoinKind.RightOuter, 10_000.0)]
+    [InlineData(JoinKind.FullOuter, 104_445.14)]
+    public void LegacyOuterJoinOnTwoEqualitiesMatchesEachColumnInTheContextOfTheOthers(JoinKind kind, double expected)
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        static CatalogStatisticsInfo Histogram(string column, IEnumerable<CatalogHistogramStep> steps) =>
+            new("ST_" + column, false, false, [column], HistogramStepsRaw: [.. steps]);
+        static CatalogStatisticsInfo Frequencies(string column, int values, Func<int, double> rows) =>
+            Histogram(column, Enumerable.Range(0, values).Select(v => new CatalogHistogramStep(v, null, 0.0, rows(v), 0.0, 1.0)));
+        CatalogTable Table(string name, long rows, CatalogStatisticsInfo key, CatalogStatisticsInfo other) => new(
+            "dbo", name, CatalogTableKind.Table,
+            [new CatalogColumn("k", intType, false, false, false, false), new CatalogColumn("v", intType, false, false, false, false)],
+            [], "t.sql", 1, Statistics: [key, other], RowCount: rows);
+        var unique = Histogram("k", [new CatalogHistogramStep(0, null, 0.0, 1.0, 0.0, 1.0), new CatalogHistogramStep(99_999, null, 99_998.0, 1.0, 99_998.0, 1.0)]);
+        var tableA = Table("HjA", 100_000, unique, Frequencies("v", 7, v => v is > 0 and < 6 ? 14_286.0 : 14_285.0));
+        var tableB = Table("HjB", 10_000, Frequencies("k", 100, _ => 100.0), Frequencies("v", 11, v => v == 0 ? 910.0 : 909.0));
+        var colRefs = new ColRefTable();
+        var ak = colRefs.AllocateBaseColumn(tableA, tableA.Columns[0], "a");
+        var ax = colRefs.AllocateBaseColumn(tableA, tableA.Columns[1], "a");
+        var bk = colRefs.AllocateBaseColumn(tableB, tableB.Columns[0], "b");
+        var by = colRefs.AllocateBaseColumn(tableB, tableB.Columns[1], "b");
+        var bindingsA = EquatableList.Of(new ColumnBinding("k", ak), new ColumnBinding("v", ax));
+        var bindingsB = EquatableList.Of(new ColumnBinding("k", bk), new ColumnBinding("v", by));
+        var join = new RelJoin(
+            new RelGet(tableA, "a", EquatableList.Of(ak, ax), bindingsA),
+            new RelGet(tableB, "b", EquatableList.Of(bk, by), bindingsB),
+            kind,
+            EquatableList.Of(
+                new JoinColPredicate(ak, bk, ComparisonOperator.Equal),
+                new JoinColPredicate(ax, by, ComparisonOperator.Equal)));
+        var options = CardinalityModelOptions.Legacy(170);
+
+        var (rows, _) = JoinCeCalculator.EstimateJoin(
+            EngineStatsState.FromTable(tableA, bindingsA, colRefs, null, options),
+            EngineStatsState.FromTable(tableB, bindingsB, colRefs, null, options),
+            join,
+            colRefs,
+            options);
+
+        Assert.InRange(rows, expected * 0.995, expected * 1.005);
+    }
+
+    [Theory]
+    [InlineData(1, null, 109_975.0)]
+    [InlineData(null, 1, 109_980.0)]
+    [InlineData(1, 1, 109_995.0)]
+    public void LegacyFullOuterJoinMatchesEachSideAgainstBothOneSidedConditions(int? leftValue, int? rightValue, double expected)
+    {
+        var (left, right, colRefs, a, b) = SkewedKeyInputs(CardinalityModelOptions.Legacy(170), 4, 5);
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var conditions = new List<ScalarOp>();
+        if (leftValue is { } l)
+        {
+            conditions.Add(new ScaComp(ComparisonOperator.Equal, new ScaColRef(a.OutputCols[1]), new ScaConst(l, intType, false)));
+        }
+
+        if (rightValue is { } r)
+        {
+            conditions.Add(new ScaComp(ComparisonOperator.Equal, new ScaColRef(b.OutputCols[1]), new ScaConst(r, intType, false)));
+        }
+
+        var residual = conditions.Count == 1 ? conditions[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.Of<ScalarOp>([.. conditions]));
+        var join = new RelJoin(a, b, JoinKind.FullOuter, EquatableList.Of(new JoinColPredicate(a.OutputCols[0], b.OutputCols[0], ComparisonOperator.Equal)), residual);
+
+        var (rows, _) = JoinCeCalculator.EstimateJoin(left, right, join, colRefs, CardinalityModelOptions.Legacy(170));
+
+        Assert.InRange(rows, expected * 0.999, expected * 1.001);
+    }
+
+    [Theory]
+    [InlineData(25_000.0, 10_000.0, 2_500.0)]
+    [InlineData(100_000.0, 2_000.0, 2_000.0)]
+    public void JoinOnAKeyAndAnInequalityKeepsTheShareOfEachFilteredInput(double leftRows, double rightRows, double expected)
+    {
+        var options = CardinalityModelOptions.New(170);
+        var (left, right, colRefs, a, b) = SkewedKeyInputs(options, 4, 5);
+        if (leftRows < left.RowCount)
+        {
+            left = left.ScaleRowsForFilter(leftRows, null, ColRefSet.From([a.OutputCols[1]]), options);
+        }
+
+        if (rightRows < right.RowCount)
+        {
+            right = right.ScaleRowsForFilter(rightRows, null, ColRefSet.From([b.OutputCols[1]]), options);
+        }
+
+        var join = new RelJoin(a, b, JoinKind.Inner, EquatableList.Of(
+            new JoinColPredicate(a.OutputCols[0], b.OutputCols[0], ComparisonOperator.Equal),
+            new JoinColPredicate(a.OutputCols[1], b.OutputCols[1], ComparisonOperator.LessThan)));
+
+        var (rows, _) = JoinCeCalculator.EstimateJoin(left, right, join, colRefs, options);
+
+        Assert.InRange(rows, expected * 0.995, expected * 1.005);
+    }
+
+    private static (EngineStatsState Left, EngineStatsState Right, ColRefTable ColRefs, RelGet A, RelGet B) SkewedKeyInputs(
+        CardinalityModelOptions options,
+        int leftValues,
+        int rightValues)
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        static CatalogStatisticsInfo Histogram(string column, IEnumerable<CatalogHistogramStep> steps) =>
+            new("ST_" + column, false, false, [column], HistogramStepsRaw: [.. steps]);
+        static CatalogStatisticsInfo Frequencies(string column, int values, double rows) =>
+            Histogram(column, Enumerable.Range(0, values).Select(v => new CatalogHistogramStep(v, null, 0.0, rows / values, 0.0, 1.0)));
+        CatalogTable Table(string name, long rows, CatalogStatisticsInfo key, CatalogStatisticsInfo other) => new(
+            "dbo", name, CatalogTableKind.Table,
+            [new CatalogColumn("k", intType, false, false, false, false), new CatalogColumn("v", intType, false, false, false, false)],
+            [], "t.sql", 1, Statistics: [key, other], RowCount: rows);
+        var unique = Histogram("k", [new CatalogHistogramStep(0, null, 0.0, 1.0, 0.0, 1.0), new CatalogHistogramStep(99_999, null, 99_998.0, 1.0, 99_998.0, 1.0)]);
+        var tableA = Table("OsA", 100_000, unique, Frequencies("v", leftValues, 100_000.0));
+        var tableB = Table("OsB", 10_000, Frequencies("k", 100, 10_000.0), Frequencies("v", rightValues, 10_000.0));
+        var colRefs = new ColRefTable();
+        var ak = colRefs.AllocateBaseColumn(tableA, tableA.Columns[0], "a");
+        var av = colRefs.AllocateBaseColumn(tableA, tableA.Columns[1], "a");
+        var bk = colRefs.AllocateBaseColumn(tableB, tableB.Columns[0], "b");
+        var bv = colRefs.AllocateBaseColumn(tableB, tableB.Columns[1], "b");
+        var bindingsA = EquatableList.Of(new ColumnBinding("k", ak), new ColumnBinding("v", av));
+        var bindingsB = EquatableList.Of(new ColumnBinding("k", bk), new ColumnBinding("v", bv));
+        return (
+            EngineStatsState.FromTable(tableA, bindingsA, colRefs, null, options),
+            EngineStatsState.FromTable(tableB, bindingsB, colRefs, null, options),
+            colRefs,
+            new RelGet(tableA, "a", EquatableList.Of(ak, av), bindingsA),
+            new RelGet(tableB, "b", EquatableList.Of(bk, bv), bindingsB));
+    }
+
+    private static double OuterHashShapeRows(JoinKind kind, ComparisonOperator comparison)
+    {
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var table = new CatalogTable(
+            "dbo", "Hj", CatalogTableKind.Table,
+            [new CatalogColumn("k", intType, false, false, false, false), new CatalogColumn("v", intType, false, false, false, false)],
+            [], "t.sql", 1);
+        var colRefs = new ColRefTable();
+        var ak = colRefs.AllocateBaseColumn(table, table.Columns[0], "a");
+        var ax = colRefs.AllocateBaseColumn(table, table.Columns[1], "a");
+        var bk = colRefs.AllocateBaseColumn(table, table.Columns[0], "b");
+        var by = colRefs.AllocateBaseColumn(table, table.Columns[1], "b");
+        EngineStatsState Stats(double rows, ColRefId key, double keys, ColRefId other, double others) => new(
+            rows, rows,
+            new Dictionary<ColRefId, ColRefStatInfo>
+            {
+                [key] = new(key, null, "k", null, keys, 0.0, 4.0, false, false),
+                [other] = new(other, null, "v", null, others, 0.0, 4.0, false, false),
+            },
+            [],
+            [],
+            ConstraintProperty.Empty);
+        var join = new RelJoin(
+            new RelGet(table, "a", EquatableList.Of(ak, ax), EquatableList.Of(new ColumnBinding("k", ak), new ColumnBinding("v", ax))),
+            new RelGet(table, "b", EquatableList.Of(bk, by), EquatableList.Of(new ColumnBinding("k", bk), new ColumnBinding("v", by))),
+            kind,
+            EquatableList.Of(
+                new JoinColPredicate(ak, bk, ComparisonOperator.Equal),
+                new JoinColPredicate(ax, by, comparison)));
+
+        var (rows, _) = JoinCeCalculator.EstimateJoin(
+            Stats(100_000.0, ak, 100_000.0, ax, 7.0),
+            Stats(10_000.0, bk, 100.0, by, 11.0),
+            join,
+            colRefs,
+            CardinalityModelOptions.New(170));
+
+        return rows;
+    }
+
+    [Fact]
     public void NoStatsGuesses_MatchLegacyAndNewFormulas()
     {
         var table = MakeNoStatsTable(10000);
