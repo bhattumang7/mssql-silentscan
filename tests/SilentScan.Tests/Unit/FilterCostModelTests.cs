@@ -188,14 +188,17 @@ public sealed class FilterCostModelTests
     }
 
     [Theory]
-    [InlineData(0.5, 200.0, -1, 0.5)]
-    [InlineData(null, 0.0, null, 1.0)]
-    [InlineData(null, 50.0, null, 50.0)]
-    [InlineData(null, 200.0, -1, 20.0)]
-    [InlineData(null, 200.0, -3, 1.0)]
-    public void EstimatedCard(double? overrideCard, double statisticsCard, int? exponent, double expected)
+    [InlineData(0.5, null, 200.0, -1, 0.5)]
+    [InlineData(0.5, 40.0, 10.0, null, 0.5)]
+    [InlineData(null, 0.5, 10.0, null, 1.0)]
+    [InlineData(null, 40.0, 10.0, -1, 4.0)]
+    [InlineData(null, null, 0.0, null, 1.0)]
+    [InlineData(null, null, 50.0, null, 50.0)]
+    [InlineData(null, null, 200.0, -1, 20.0)]
+    [InlineData(null, null, 200.0, -3, 1.0)]
+    public void EstimatedCard(double? storedCard, double? callerCard, double statisticsCard, int? exponent, double expected)
     {
-        Assert.Equal(expected, FilterCostModel.EstimatedCard(overrideCard, statisticsCard, exponent), 12);
+        Assert.Equal(expected, FilterCostModel.EstimatedCard(storedCard, callerCard, statisticsCard, exponent), 12);
     }
 
     [Fact]

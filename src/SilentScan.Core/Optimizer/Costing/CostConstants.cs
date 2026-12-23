@@ -111,4 +111,10 @@ public static class CostConstants
     public const double BatchModeSerialCpuSpeedup = 2.0;
 
     public const double BatchModeRowstoreThreshold = 131_072.0;
+
+    public const double BroadcastBuildRowLimit = 100.0;
+
+    public const double BatchToRowCpuPerValue = 1e-9;
+
+    public const double BatchScanUnderBitmapCpuSavingPerRow = 1e-9;
 }

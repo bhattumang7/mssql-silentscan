@@ -67,7 +67,7 @@ public sealed class ProjectToComputeScalarRule : IEngineRule
             aliasToSource,
             overwrittenNonIdentity);
 
-        var computes = !proj.Assignments.All(a => a.Expression is ScaColRef);
+        var computes = !proj.Assignments.All(a => a.Expression is ScaColRef or ScaAggFunc);
         var childReq = context.RequiredProperties with { RequiredOrder = mappedReqOrder };
         var unbound = !context.Memo.GetGroup(expr.ChildGroupIds[0]).Properties.OuterRefs.IsEmpty;
         if (computes)

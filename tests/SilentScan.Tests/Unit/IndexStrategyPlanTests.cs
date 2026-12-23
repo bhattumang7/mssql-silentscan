@@ -2,6 +2,7 @@ using SilentScan.Core.Catalog;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Optimizer.Engine.Rules;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.TypeInference;
@@ -66,14 +67,29 @@ public sealed class IndexStrategyPlanTests
             colRefs,
             new IndexStrategyPlanEstimates(100000.0, 1000.0, 20, set => set.Count == 1 ? 100.0 : 7.0),
             new CostModelContext(1, 5, 8589934592.0));
-        return new Fixture(input, a, b, c);
+        var catalog = new DatabaseCatalog { CompatibilityLevel = 160 };
+        catalog.AddOrReplace(table);
+        var memo = new EngineMemo(colRefs, catalog);
+        var options = CardinalityModelOptions.New(160);
+        var get = new RelGet(
+            table,
+            "T",
+            EquatableList.Of(a, b, c),
+            EquatableList.Of(new ColumnBinding("A", a), new ColumnBinding("B", b), new ColumnBinding("C", c)));
+        var groupId = memo.InsertRelOp(get, options);
+        var context = JoinIdxSearch.Context(
+            memo,
+            groupId,
+            new SearchSettings(options, input.CostContext),
+            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false));
+        return new Fixture(input with { ImplementJoin = new IndexStrategyJoinSearch(context, groupId).Implement }, a, b, c);
     }
 
     private static IndexStrategyCoveringCandidate?[] SeekOnB(ColRefId a, ColRefId b, ColRefId c) =>
         [null, Candidate(ColRefSet.From([a, b]), seek: [0]), Candidate(ColRefSet.From([a, c]), seek: [1])];
 
     private static PhysicalPlanNode Assemble(Fixture fixture, params int[] ordinals) =>
-        new IndexStrategyPlanAssembler(fixture.Input).Assemble(ordinals).Plan;
+        new IndexStrategyPlanAssembler(fixture.Input).Assemble(ordinals).Plan!;
 
     [Fact]
     public void AMissingColumnIsFetchedAndTheRemainingPredicateFiltersAboveTheLookup()
@@ -150,7 +166,7 @@ public sealed class IndexStrategyPlanTests
         Assert.IsType<IndexStrategyAccess>(join.Right);
         Assert.Equal(new JoinColPredicate(fixture.A, fixture.A, ComparisonOperator.Equal, nullSafe), Assert.Single(join.Predicates));
         Assert.Equal(7.0, join.Rows);
-        Assert.Contains(result.Plan.Kind, new[] { PhysicalOperatorKind.HashJoin, PhysicalOperatorKind.MergeJoin });
+        Assert.Contains(result.Plan!.Kind, new[] { PhysicalOperatorKind.HashJoin, PhysicalOperatorKind.MergeJoin });
         Assert.All(result.Plan.Children, static child => Assert.Equal(
             PhysicalOperatorKind.IndexSeek,
             child.Kind == PhysicalOperatorKind.Sort ? child.Children[0].Kind : child.Kind));
@@ -183,7 +199,7 @@ public sealed class IndexStrategyPlanTests
 
         var result = new IndexStrategyPlanAssembler(input).Assemble([1], defersResidual: true, defersLookup: true);
 
-        Assert.Equal(PhysicalOperatorKind.IndexSeek, result.Plan.Kind);
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, result.Plan!.Kind);
         Assert.True(result.NeedsLookup);
         Assert.Equal(input.Conjuncts[1].Predicate, result.DeferredResidual);
         Assert.Equal(42.0, result.OuterJoinRows);

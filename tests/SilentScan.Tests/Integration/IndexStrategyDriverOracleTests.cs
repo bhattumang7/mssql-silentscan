@@ -12,6 +12,7 @@ using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Engine.Rules;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Parsing;
+using SilentScan.Tests.Unit;
 using SilentScan.Verify;
 using SilentScan.Verify.Catalog;
 using SilentScan.Verify.Deployment;
@@ -51,6 +52,14 @@ public sealed class IndexStrategyDriverDatabase : IAsyncLifetime
                 N INT NULL,
                 Pad CHAR(200) NOT NULL
             );
+            CREATE TABLE dbo.G (
+                A INT NOT NULL PRIMARY KEY CLUSTERED,
+                S INT NOT NULL,
+                K INT NULL,
+                V INT NOT NULL,
+                E INT NOT NULL,
+                Pad CHAR(200) NOT NULL
+            );
             GO
             WITH N AS (
                 SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
@@ -63,6 +72,12 @@ public sealed class IndexStrategyDriverDatabase : IAsyncLifetime
             INSERT INTO dbo.H (B, C, N, Pad)
             SELECT F % 1000, C, CASE WHEN F % 10 = 0 THEN NULL ELSE F % 1000 END, 'x' FROM dbo.T;
             GO
+            INSERT INTO dbo.G (A, S, K, V, E, Pad)
+            SELECT A, A % 10, CASE WHEN A % 4 = 0 THEN NULL ELSE A % 1000 END, A % 500, E, 'x' FROM dbo.T;
+            GO
+            CREATE NONCLUSTERED INDEX IX_GS ON dbo.G (V) WHERE S = 1;
+            CREATE NONCLUSTERED INDEX IX_GK ON dbo.G (K) INCLUDE (V) WHERE K IS NOT NULL;
+            CREATE NONCLUSTERED INDEX IX_GE ON dbo.G (E);
             CREATE NONCLUSTERED INDEX IX_B ON dbo.T (B);
             CREATE NONCLUSTERED INDEX IX_CD ON dbo.T (C, D);
             CREATE NONCLUSTERED INDEX IX_E ON dbo.T (E) INCLUDE (F);
@@ -71,8 +86,16 @@ public sealed class IndexStrategyDriverDatabase : IAsyncLifetime
             CREATE NONCLUSTERED INDEX IX_HB ON dbo.H (B);
             GO
             UPDATE STATISTICS dbo.T WITH FULLSCAN;
+            CREATE STATISTICS ST_TD ON dbo.T (D) WITH FULLSCAN;
+            CREATE STATISTICS ST_TPAD ON dbo.T (Pad) WITH FULLSCAN;
             CREATE STATISTICS ST_HN ON dbo.H (N) WITH FULLSCAN;
             UPDATE STATISTICS dbo.H WITH FULLSCAN;
+            CREATE STATISTICS ST_GS ON dbo.G (S) WITH FULLSCAN;
+            CREATE STATISTICS ST_GPAD ON dbo.G (Pad) WITH FULLSCAN;
+            CREATE STATISTICS ST_GV ON dbo.G (V) WITH FULLSCAN;
+            CREATE STATISTICS ST_GK ON dbo.G (K) WITH FULLSCAN;
+            CREATE STATISTICS ST_GE ON dbo.G (E) WITH FULLSCAN;
+            UPDATE STATISTICS dbo.G WITH FULLSCAN;
             """,
             _databaseName);
         _catalog = await new LiveCatalogReader(ConnectionString).ReadAsync();
@@ -88,7 +111,7 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
 
     private static readonly XNamespace Plan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
-    private sealed record Shape(string Operator, string Seek, string Residual, double Rows, double Cost);
+    private sealed record Shape(string Operator, string Below, string Seek, string Residual, double Rows, double Cost);
 
     public static TheoryData<string> DriverQueries =>
     [
@@ -135,9 +158,45 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
     [MemberData(nameof(DriverQueries))]
     public Task DriverPlan_MatchesSqlServer2025Showplan(string query) => AssertSamePlanAsync(query);
 
-    [Fact(Skip = "The engine's index union, which plans each OR arm through the index strategy and groups the locators, is not ported: the server costs 0.0122905 with a Stream Aggregate, the tool 0.018188 with a Sort")]
-    public Task OptimizerPlanForAnIndexUnion_MatchesSqlServer2025Showplan() =>
-        AssertOptimizerPlanAsync("SELECT A FROM dbo.T WHERE B = 5 OR E = 7");
+    [Theory]
+    [InlineData("SELECT A FROM dbo.T WHERE B = 5 OR E = 7")]
+    [InlineData("SELECT A FROM dbo.T WHERE B = 5 OR B = 6 OR E = 7")]
+    [InlineData("SELECT A FROM dbo.T WHERE B = 5 OR E = 7 OR F = 100")]
+    [InlineData("SELECT A FROM dbo.T WHERE B = 5 OR D = 4")]
+    [InlineData("SELECT A FROM dbo.T WHERE (B > 900 OR E = 7) AND D >= 0")]
+    [InlineData("SELECT Pad FROM dbo.T WHERE B = 5 OR E = 7")]
+    public Task OptimizerPlanForAnIndexUnion_MatchesSqlServer2025Showplan(string query) => AssertOptimizerPlanAsync(query);
+
+    [Theory]
+    [InlineData("SELECT A FROM dbo.T WHERE (B = 5 OR D = 4) AND C >= 0")]
+    [InlineData("SELECT A FROM dbo.T WHERE B > 900 OR D = 4")]
+    [InlineData("SELECT A FROM dbo.T WHERE D = 4 OR B IS NULL")]
+    [InlineData("SELECT A FROM dbo.T WHERE D + 0 = 4 OR B = 5")]
+    [InlineData("SELECT A FROM dbo.T WHERE B = 5 OR E = 7 OR D = 4")]
+    [InlineData("SELECT A FROM dbo.T WHERE B = 5 OR Pad = 'x'")]
+    [InlineData("SELECT A FROM dbo.T WHERE (B = 5 OR D = 4) AND A > 0")]
+    [InlineData("SELECT A FROM dbo.T WHERE D = 4 OR C = 7")]
+    [InlineData("SELECT A FROM dbo.T WHERE D = 4 OR D = 7")]
+    [InlineData("SELECT A FROM dbo.T WHERE D = 4")]
+    [InlineData("SELECT A FROM dbo.T WHERE D = 4 AND E >= 0")]
+    [InlineData("SELECT A FROM dbo.T WHERE B > 900 OR E = 7")]
+    public Task OptimizerPlanForAResidualDisjunction_MatchesSqlServer2025Showplan(string query) => AssertOptimizerPlanAsync(query);
+
+    [Theory]
+    [InlineData("SELECT A FROM dbo.G WHERE S = 1")]
+    [InlineData("SELECT A FROM dbo.G WHERE S = 1 AND V = 7")]
+    [InlineData("SELECT S, V FROM dbo.G WHERE S = 1 AND V = 7")]
+    [InlineData("SELECT Pad FROM dbo.G WHERE S = 1 AND V = 7")]
+    [InlineData("SELECT A FROM dbo.G WHERE K = 5")]
+    [InlineData("SELECT A FROM dbo.G WHERE K > 990")]
+    [InlineData("SELECT V FROM dbo.G WHERE K IS NOT NULL")]
+    [InlineData("SELECT A FROM dbo.G WHERE K = 5 AND V = 5")]
+    [InlineData("SELECT A FROM dbo.G WHERE V = 7")]
+    [InlineData("SELECT A FROM dbo.G WHERE S = 2 AND V = 7")]
+    [InlineData("SELECT A FROM dbo.G WHERE K = 5 OR E = 7")]
+    [InlineData("SELECT A FROM dbo.G WHERE (S = 1 AND V = 7) OR E = 7")]
+    [InlineData("DECLARE @s int = 1; SELECT A FROM dbo.G WHERE S = @s AND V = 7")]
+    public Task OptimizerPlanForAFilteredIndex_MatchesSqlServer2025Showplan(string query) => AssertOptimizerPlanAsync(query);
 
     [Theory]
     [MemberData(nameof(OptimizerQueries))]
@@ -156,7 +215,7 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
     private static Shape? OptimizerShape(string sql, DatabaseCatalog catalog)
     {
         var script = (TSqlScript)SqlScriptParser.ParseText("query", sql).Fragment!;
-        var bound = SqlAlgebrizer.Bind((SelectStatement)script.Batches[0].Statements[0], catalog);
+        var bound = SqlAlgebrizer.Bind(script.Batches[0].Statements.OfType<SelectStatement>().Last(), catalog);
         var root = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
         var result = CascadesEngine.OptimizeRelOp(
             root,
@@ -184,6 +243,7 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
 
     private static bool Matches(Shape ours, Shape server) =>
         ours.Operator == server.Operator
+        && ours.Below == server.Below
         && ours.Seek == server.Seek
         && ours.Residual == server.Residual
         && Close(ours.Rows, server.Rows)
@@ -212,14 +272,11 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
         var options = CardinalityModelOptions.New(catalog.CompatibilityLevel ?? 170);
         var memo = new EngineMemo(bound.ColRefs, catalog);
         var groupId = memo.InsertRelOp(FindSelect(root), options);
-        var context = new EngineRuleContext(
+        var context = JoinIdxSearch.Context(
             memo,
             groupId,
-            EngineStages.Search1,
             new SearchSettings(options, CostModelContext.From(catalog, statementMaxDop: 1)),
-            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false),
-            new SearchSwitches(true, true, false, true, true, true),
-            (_, _) => null);
+            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false));
         var result = SelectToIndexSeekRule.BuildPlans(memo.GetGroup(groupId).Expressions[0], context);
         if (result is null)
         {
@@ -230,7 +287,7 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
             .Select(static solution => solution.Plan!)
             .OrderBy(static plan => plan.Cost.SubtreeCost)
             .FirstOrDefault();
-        return (cheapest is null ? null : Describe(cheapest), result.Unsupported);
+        return (cheapest is null ? null : Describe(cheapest.AsShown()), result.Unsupported);
     }
 
     private static RelSelect FindSelect(RelOp op) =>
@@ -249,24 +306,29 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
         var residual = Columns(nodes
             .SelectMany(static node => new[] { node.Details.Predicate, node.Details.ResidualPredicate })
             .OfType<IFilterPredicate>());
-        return new Shape(Name(plan.Kind), seek, residual, plan.EstimatedRows, plan.Cost.SubtreeCost);
+        return new Shape(Name(plan), string.Join(',', nodes.Skip(1).Select(Name)), seek, residual, plan.EstimatedRows, plan.Cost.SubtreeCost);
     }
 
     private static IEnumerable<PhysicalPlanNode> Flatten(PhysicalPlanNode node) =>
         new[] { node }.Concat(node.Children.SelectMany(Flatten));
 
-    private static string Name(PhysicalOperatorKind kind) =>
-        kind switch
+    private static string Name(PhysicalPlanNode node) =>
+        node.Kind switch
         {
             PhysicalOperatorKind.IndexSeek => "Index Seek",
             PhysicalOperatorKind.ClusteredIndexSeek => "Clustered Index Seek",
+            PhysicalOperatorKind.KeyLookup => node.Details.Table?.Indexes.Any(static index => index.IsClustered) == true
+                ? "Clustered Index Seek"
+                : "RID Lookup",
             PhysicalOperatorKind.IndexScan => "Index Scan",
             PhysicalOperatorKind.ClusteredIndexScan => "Clustered Index Scan",
             PhysicalOperatorKind.TableScan => "Table Scan",
             PhysicalOperatorKind.NestedLoopsJoin => "Nested Loops",
-            PhysicalOperatorKind.HashJoin => "Hash Match",
+            PhysicalOperatorKind.HashJoin or PhysicalOperatorKind.HashAggregate => "Hash Match",
             PhysicalOperatorKind.MergeJoin => "Merge Join",
-            _ => kind.ToString(),
+            PhysicalOperatorKind.Concatenation when node.Description == "Concatenation (Merge)" => "Merge Join",
+            PhysicalOperatorKind.StreamAggregate => "Stream Aggregate",
+            _ => node.Kind.ToString(),
         };
 
     private static string Columns(IFilterPredicate? predicate) =>
@@ -289,6 +351,7 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
             ColumnToColumnPredicate pair => [pair.LeftColumn, pair.RightColumn],
             AndFilterPredicate and => and.Children.SelectMany(Names),
             OrFilterPredicate or => or.Children.SelectMany(Names),
+            ColumnExpressionPredicate expression => expression.ColumnNames,
             _ => ["?"],
         };
 
@@ -321,9 +384,13 @@ public sealed class IndexStrategyDriverOracleTests(IndexStrategyDriverDatabase d
 
         var residual = Join(root.DescendantsAndSelf(Plan + "Predicate")
             .Descendants(Plan + "ColumnReference")
-            .Select(static column => column.Attribute("Column")!.Value));
+            .Select(static column => column.Attribute("Column")!.Value)
+            .Where(static column => !column.StartsWith('@')));
         return new Shape(
             root.Attribute("PhysicalOp")!.Value,
+            string.Join(',', root.Descendants(Plan + "RelOp")
+                .Select(static node => node.Attribute("PhysicalOp")!.Value)
+                .Where(static name => name != "Compute Scalar")),
             seek,
             residual,
             double.Parse(root.Attribute("EstimateRows")!.Value, CultureInfo.InvariantCulture),

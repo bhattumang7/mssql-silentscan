@@ -291,7 +291,13 @@ public static class EngineCostingPipeline
                 var build = node.Children[0];
                 var probe = node.Children[1];
                 var joinKind = node.Details.JoinKind ?? JoinKind.Inner;
-                var probeGoal = Rules.EngineAccessHelper.ResolveHashJoinProbeRowGoal(joinKind, probe.EstimatedRows, node.EstimatedRows, activeGoal);
+                var probeGoal = Rules.EngineAccessHelper.ResolveHashJoinProbeRowGoal(
+                    joinKind,
+                    probe.EstimatedRows,
+                    node.EstimatedRows,
+                    activeGoal,
+                    node.Details.JoinWithoutResidual,
+                    node.Details.OutputBitmapExponent);
                 var newProbe = probeGoal > 0.0 ? ApplyRowGoalCore(probe, probeGoal, ctx) : probe;
                 var outRows = Math.Min(node.EstimatedRows, activeGoal);
                 var newCost = OperatorCostModel.CostHashJoin(
@@ -333,7 +339,7 @@ public static class EngineCostingPipeline
                         RightDistinct: node.Details.MergeRightDistinct ?? newRight.EstimatedRows,
                         KeyColumnCount: node.Details.KeyColumnCount,
                         HasResidual: node.Details.HasResidual,
-                        WithoutResidual: node.Details.MergeWithoutResidual));
+                        WithoutResidual: node.Details.JoinWithoutResidual));
                 return node with
                 {
                     EstimatedRows = outRows,

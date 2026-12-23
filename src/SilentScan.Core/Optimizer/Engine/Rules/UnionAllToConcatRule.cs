@@ -29,13 +29,13 @@ public sealed class UnionAllToConcatRule : IEngineRule
             && group.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
             && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs);
 
-        var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, rowGoal, batchMode);
+        var childReq = context.PassBitmaps(new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, rowGoal, batchMode));
         var leftPlan = context.OptimizeChild(expr.ChildGroupIds[0], childReq);
         var rightPlan = context.OptimizeChild(expr.ChildGroupIds[1], childReq);
         if (leftPlan is not null && rightPlan is not null)
         {
             var isBatch = batchMode && (leftPlan.IsBatchMode || rightPlan.IsBatchMode);
-            var combinedCost = EngineAccessHelper.CombineConcatCosts([leftPlan.Node, rightPlan.Node], isMergeConcat: false, group.EstimatedRows);
+            var combinedCost = EngineAccessHelper.CombineConcatCosts([leftPlan.Node, rightPlan.Node], isMergeConcat: false, group.EstimatedRows, parallel ? context.CostContext.EffectiveDop : 1);
             var node = new PhysicalPlanNode(
                 PhysicalOperatorKind.Concatenation,
                 "Concatenation",
@@ -60,7 +60,7 @@ public sealed class UnionAllToConcatRule : IEngineRule
             var rightOrderedPlan = context.OptimizeChild(expr.ChildGroupIds[1], new RequiredProperties(rightOrder, parallel, rowGoal));
             if (leftOrderedPlan is not null && rightOrderedPlan is not null)
             {
-                var mergeCost = EngineAccessHelper.CombineConcatCosts([leftOrderedPlan.Node, rightOrderedPlan.Node], isMergeConcat: true, group.EstimatedRows);
+                var mergeCost = EngineAccessHelper.CombineConcatCosts([leftOrderedPlan.Node, rightOrderedPlan.Node], isMergeConcat: true, group.EstimatedRows, parallel ? context.CostContext.EffectiveDop : 1);
                 var mergeNode = new PhysicalPlanNode(
                     PhysicalOperatorKind.Concatenation,
                     "Concatenation (Merge)",

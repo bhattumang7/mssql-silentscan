@@ -268,6 +268,49 @@ public static partial class CatalogBuilder
             node.AcceptChildren(this);
         }
 
+        public override void ExplicitVisit(CreatePartitionFunctionStatement node)
+        {
+            if (phase == BuildPhase.CollectTypeAliases)
+            {
+                var parameter = SqlTypeReferenceResolver.Resolve(node.ParameterType.DataType, node.ParameterType.Collation, catalog.TypeAliases);
+                catalog.DataSpaces.AddFunction(new CatalogPartitionFunction(node.Name.Value, [parameter]));
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(CreatePartitionSchemeStatement node)
+        {
+            if (phase == BuildPhase.CollectTypeAliases)
+            {
+                catalog.DataSpaces.AddScheme(new CatalogPartitionScheme(node.Name.Value, node.PartitionFunction.Value));
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(AlterPartitionFunctionStatement node) => node.AcceptChildren(this);
+
+        public override void ExplicitVisit(AlterPartitionSchemeStatement node)
+        {
+            if (phase == BuildPhase.CollectTypeAliases && node.FileGroup is { } filegroup)
+            {
+                catalog.DataSpaces.AddFilegroup(filegroup.Value);
+            }
+
+            node.AcceptChildren(this);
+        }
+
+        public override void ExplicitVisit(AlterDatabaseAddFileGroupStatement node)
+        {
+            if (phase == BuildPhase.CollectTypeAliases)
+            {
+                catalog.DataSpaces.AddFilegroup(node.FileGroup.Value);
+            }
+
+            node.AcceptChildren(this);
+        }
+
         public override void ExplicitVisit(CreateColumnMasterKeyStatement node)
         {
             if (phase == BuildPhase.CollectTypeAliases)

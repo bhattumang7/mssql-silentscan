@@ -11,6 +11,12 @@ public sealed record IndexStrategyDriverInput(
     int AverageRowBytes)
 {
     public bool Parallel { get; init; }
+
+    public Func<IndexStrategyJoinIdx, PhysicalPlanNode?>? ImplementJoin { get; init; }
+
+    public ColRefSet? OutputColumns { get; init; }
+
+    public IndexStrategyUnionSearch? Union { get; init; }
 }
 
 public sealed record IndexStrategyDriverResult(
@@ -20,7 +26,7 @@ public sealed record IndexStrategyDriverResult(
 
 public static class IndexStrategyDriver
 {
-    private const int DoneState = 4;
+    internal const int DoneState = 4;
     private const int LogicalOperator = 0x59;
     private const int OrKind = 2;
     private const int MultipleSeekPredicateKind = 5;
@@ -28,7 +34,7 @@ public static class IndexStrategyDriver
     private const int NoUnionTraceFlag = 8727;
     private const int DominatedIndexTraceFlag = 10217;
     private const int FixesCompatibilityLevel = 160;
-    private const ulong UnionHintBit = 1UL << 26;
+    internal const ulong UnionHintBit = 1UL << 26;
     private const byte MemoryOptimizedFlag = 2;
     private const uint DisjunctRowWeight = 10;
     private const uint ModernDisjunctLimit = 100;
@@ -58,7 +64,7 @@ public static class IndexStrategyDriver
         return new IndexStrategyDriverResult(state, solutions, unsupported);
     }
 
-    public static bool AttemptsIndexUnion(
+    public static IReadOnlyList<int> UnionConjuncts(
         IndexStrategyContext context,
         IndexStrategyTableFacts table,
         IndexStrategyTableHints? hints,
@@ -71,7 +77,7 @@ public static class IndexStrategyDriver
 
         if (context.TraceFlag(NoUnionTraceFlag) || requiresOrder || state.CoveringAlignedOnly)
         {
-            return false;
+            return [];
         }
 
         var hinted = hints is not null && (hints.Flags & UnionHintBit) != 0;
@@ -79,6 +85,7 @@ public static class IndexStrategyDriver
             ? ModernDisjunctLimit
             : LegacyDisjunctLimit;
         var rows = table.CardinalityObjectRows ?? 0.0;
+        var found = new List<int>();
         for (var i = 0; i < state.Conjuncts.Count; i++)
         {
             var conjunct = state.Conjuncts[i];
@@ -100,10 +107,10 @@ public static class IndexStrategyDriver
                 continue;
             }
 
-            return true;
+            found.Add(i);
         }
 
-        return false;
+        return found;
     }
 
     private static string? GenerateAndCollect(
@@ -134,7 +141,7 @@ public static class IndexStrategyDriver
         }
 
         var planInput = PlanInput(input, state, paths);
-        string? unsupported = null;
+        IReadOnlyList<int> unions = [];
         var selection = paths.Forced
             ? new IndexStrategySelection(
                 paths.RecordedPositions,
@@ -142,7 +149,7 @@ public static class IndexStrategyDriver
                 0,
                 state.ClusteredBaseIndexPosition,
                 false)
-            : Select(strategy, state, paths, planInput.Estimates, out unsupported);
+            : Select(strategy, state, paths, planInput.Estimates, out unions);
         var source = new IndexStrategyPlanSource(
             new IndexStrategyPlanAssembler(planInput),
             selection,
@@ -153,7 +160,25 @@ public static class IndexStrategyDriver
             solutions.Add(new IndexStrategySolution<PhysicalPlanNode>(plan, ordinal));
         }
 
-        return unsupported;
+        if (unions.Count == 0)
+        {
+            return null;
+        }
+
+        if (input.Union is not { } search)
+        {
+            return "The index union solution is not available.";
+        }
+
+        foreach (var conjunct in unions)
+        {
+            if (IndexStrategyIndexUnion.Generate(input, search, state, paths, conjunct) is { } union)
+            {
+                solutions.Add(new IndexStrategySolution<PhysicalPlanNode>(union, solutions.Count));
+            }
+        }
+
+        return null;
     }
 
     private static IndexStrategySelection Select(
@@ -161,12 +186,30 @@ public static class IndexStrategyDriver
         IndexStrategyState state,
         IndexStrategyAccessPathResult paths,
         IndexStrategyPlanEstimates estimates,
-        out string? unsupported)
+        out IReadOnlyList<int> unions)
     {
-        unsupported = null;
+        unions = [];
+        var selectionInput = SelectionInput(strategy, state, paths, estimates);
+        var optimal = IndexStrategyPlanOptimal.Find(OptimalInput(strategy, state, selectionInput));
+        if (optimal is not null)
+        {
+            return optimal;
+        }
+
+        var chosen = IndexStrategyPlanSelection.Intersection(selectionInput);
+        unions = UnionConjuncts(strategy.Context, strategy.Table, strategy.Get.Hints, state, selectionInput.RequiresOrder);
+        return chosen;
+    }
+
+    internal static IndexStrategySelectionInput SelectionInput(
+        IndexStrategyConstructorInput strategy,
+        IndexStrategyState state,
+        IndexStrategyAccessPathResult paths,
+        IndexStrategyPlanEstimates estimates)
+    {
         var context = strategy.Context;
         var table = strategy.Table;
-        var selectionInput = new IndexStrategySelectionInput(
+        return new IndexStrategySelectionInput(
             table.Indexes,
             paths.Candidates,
             state.ReferencedColumns,
@@ -184,7 +227,16 @@ public static class IndexStrategyDriver
             SingleIndexOnly = (context.Flags48 & 1) != 0,
             AlignedCoveringOnly = state.CoveringAlignedOnly,
         };
-        var optimal = IndexStrategyPlanOptimal.Find(new IndexStrategyOptimalInput(
+    }
+
+    internal static IndexStrategyOptimalInput OptimalInput(
+        IndexStrategyConstructorInput strategy,
+        IndexStrategyState state,
+        IndexStrategySelectionInput selectionInput)
+    {
+        var context = strategy.Context;
+        var table = strategy.Table;
+        return new IndexStrategyOptimalInput(
             selectionInput,
             state.Conjuncts.Select(IsDisjunction).ToList(),
             table.Indexes.Select(static index => index.IndexId != 0 && index.StorageAnswersVirtual8).ToList(),
@@ -192,19 +244,7 @@ public static class IndexStrategyDriver
             false,
             false,
             context.TraceFlag(DominatedIndexTraceFlag),
-            IndexStrategyAccessPaths.PermitsMemoryOptimizedHeap(context.CompatibilityLevel, table.FlagsD9)));
-        if (optimal is not null)
-        {
-            return optimal;
-        }
-
-        var chosen = IndexStrategyPlanSelection.Intersection(selectionInput);
-        if (AttemptsIndexUnion(context, table, strategy.Get.Hints, state, selectionInput.RequiresOrder))
-        {
-            unsupported = "The index union solution is not available.";
-        }
-
-        return chosen;
+            IndexStrategyAccessPaths.PermitsMemoryOptimizedHeap(context.CompatibilityLevel, table.FlagsD9));
     }
 
     private static List<SortKey> SortOrder(IndexStrategyConstructorInput strategy) =>
@@ -216,7 +256,7 @@ public static class IndexStrategyDriver
                 .ToList()
             : [];
 
-    private static IndexStrategyPlanInput PlanInput(
+    internal static IndexStrategyPlanInput PlanInput(
         IndexStrategyDriverInput input,
         IndexStrategyState state,
         IndexStrategyAccessPathResult paths)
@@ -231,7 +271,10 @@ public static class IndexStrategyDriver
         var indexes = table.Indexes
             .Select((facts, position) => new IndexStrategyPlanIndex(
                 sources.IndexesByPosition.GetValueOrDefault(position),
-                facts.CoveredColumns))
+                facts.CoveredColumns)
+            {
+                FilteredRows = facts.HasFilter ? facts.FilteredRows : null,
+            })
             .ToList();
         var bindings = get.ColumnBindings.ToDictionary(
             static binding => binding.ColumnName,
@@ -261,6 +304,8 @@ public static class IndexStrategyDriver
             input.CostContext)
         {
             Parallel = input.Parallel,
+            ImplementJoin = input.ImplementJoin,
+            OutputColumns = input.OutputColumns,
             ComputedColumns = computed,
             NonNullJoinColumns = ColRefSet.From(get.Table.Columns
                 .Where(column => !column.IsNullable && bindings.ContainsKey(column.Name))
@@ -272,7 +317,7 @@ public static class IndexStrategyDriver
         };
     }
 
-    private static bool IsImplied(IndexStrategyPredicateInfo predicate) =>
+    internal static bool IsImplied(IndexStrategyPredicateInfo predicate) =>
         (predicate.Marks & IndexStrategyPredicateInfo.Implied) != 0;
 
     private static bool IsDisjunction(IndexStrategyConjunct conjunct) =>

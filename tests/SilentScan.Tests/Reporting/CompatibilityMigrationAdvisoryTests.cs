@@ -515,12 +515,12 @@ public sealed class CompatibilityMigrationAdvisoryTests
             Statistics:
             [
                 new CatalogStatisticsInfo("ST_A", false, false, ["ColA"],
-                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
-                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0), new CatalogHistogramStep(2, "2", 0.0, 9_500.0, 0.0, 0.0)],
                     DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.05, 4.0)]),
                 new CatalogStatisticsInfo("ST_B", false, false, ["ColB"],
-                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 1, 10_000, 0),
-                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0)],
+                    Properties: new CatalogStatisticsProperties(10_000, 10_000, 2, 10_000, 0),
+                    HistogramStepsRaw: [new CatalogHistogramStep(1, "1", 0.0, 500.0, 0.0, 0.0), new CatalogHistogramStep(2, "2", 0.0, 9_500.0, 0.0, 0.0)],
                     DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.05, 4.0)]),
             ],
             RowCount: 10_000,

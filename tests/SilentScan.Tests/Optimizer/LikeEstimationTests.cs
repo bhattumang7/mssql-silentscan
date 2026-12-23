@@ -80,10 +80,8 @@ public sealed class LikeEstimationTests
         LikeEstimation.Estimate(
             new LikeEstimation.Predicate(pattern, isNot, escape is null ? null : new ScaConst(escape, null, false)),
             statistics,
-            type,
-            NullFraction,
+            new LikeEstimation.Column(type, NullFraction, 100.0, uniqueKeyRows),
             Options(estimator, level),
-            uniqueKeyRows,
             _ => Equality);
 
     [Fact]
@@ -93,10 +91,8 @@ public sealed class LikeEstimationTests
         var result = LikeEstimation.Estimate(
             new LikeEstimation.Predicate("a!%b", false, new ScaConst("!", null, false)),
             Statistics(SummaryStream()),
-            Insensitive,
-            NullFraction,
+            new LikeEstimation.Column(Insensitive, NullFraction, 100.0, null),
             CardinalityModelOptions.New(),
-            null,
             literal =>
             {
                 literals.Add(literal);
@@ -151,11 +147,8 @@ public sealed class LikeEstimationTests
         Assert.Equal(Guess, Estimate("%abc", Insensitive, Statistics(SummaryStream(keptLength: 2))), 12);
 
     [Fact]
-    public void PatternTheSummaryCannotAnswerAndWithPrefixIsDeclined() =>
-        Assert.Contains(
-            "LikeRangeStart and LikeRangeEnd bounds",
-            Assert.Throws<UnmodeledEstimateException>(() => Estimate("abc%", Insensitive, Statistics(SummaryStream(keptLength: 2)))).Message,
-            StringComparison.Ordinal);
+    public void PatternTheSummaryCannotAnswerAndWithPrefixNeedsAHistogram() =>
+        Assert.Throws<UnmodeledEstimateException>(() => Estimate("abc%", Insensitive, Statistics(SummaryStream(keptLength: 2))));
 
     [Fact]
     public void EscapeClauseLeavesTheSummaryUnused()
@@ -221,7 +214,8 @@ public sealed class LikeEstimationTests
     [InlineData("%abc", (double)0.09f / 3 * 1.6094379124341003)]
     [InlineData("%abc%de%", (double)0.09f / 5 * 3 * 1.6094379124341003)]
     [InlineData("a_c", (double)0.09f / 2 * 1.6094379124341003)]
-    [InlineData("[ab]cd%", (double)0.09f / 2 * 1.6094379124341003)]
+    [InlineData("[ab]cd%", (double)0.09f / 5 * 1.6094379124341003)]
+    [InlineData("a[b-d]%x", (double)0.09f / 6 * 1.6094379124341003)]
     [InlineData("_", 1.0 * (double)0.09f)]
     [InlineData("%_%", 1.0)]
     [InlineData("%abcdefghijklmnopqrstu", 0.0)]
@@ -254,15 +248,6 @@ public sealed class LikeEstimationTests
         Assert.Throws<UnmodeledEstimateException>(() => Estimate("%abc", Insensitive, Statistics(SummaryStream(mask: 1)), estimator: CardinalityEstimator.Legacy));
 
     [Theory]
-    [InlineData("ab%", 110)]
-    [InlineData("ab%c", 130)]
-    public void LegacyPatternThatNeedsTheRangeBoundsIsDeclined(string pattern, int level) =>
-        Assert.Contains(
-            "LikeRangeStart and LikeRangeEnd bounds",
-            Assert.Throws<UnmodeledEstimateException>(() => Estimate(pattern, Insensitive, Statistics(SummaryStream(mask: 1)), estimator: CardinalityEstimator.Legacy, level: level)).Message,
-            StringComparison.Ordinal);
-
-    [Theory]
     [InlineData("Latin1_General_100_BIN2", "a", "a  ", 0)]
     [InlineData("Latin1_General_100_BIN2", "a", "a\t", 1)]
     [InlineData("Latin1_General_100_BIN2", "B", "a", -1)]
@@ -283,6 +268,122 @@ public sealed class LikeEstimationTests
     {
         Assert.False(EngineSqlSortOrder.EqualityOnStringLiteralIsModelled(WideBinary, "\ud83d\ude00"));
         Assert.Throws<UnmodeledEstimateException>(() => EngineSqlSortOrder.CompareStrings(WideBinary, "\ud83d\ude00", "a"));
+    }
+
+    [Theory]
+    [InlineData("Latin1_General_CI_AS", "a!%%")]
+    [InlineData("Japanese_CI_AS", "a[bc]!%%")]
+    public void PrefixWithoutComputableBoundsIsDeclined(string collation, string pattern) =>
+        Assert.Contains(
+            "LikeRangeStart and LikeRangeEnd bounds",
+            Assert.Throws<UnmodeledEstimateException>(() => Estimate(pattern, Varchar(collation), Statistics(SummaryStream()), escape: "!")).Message,
+            StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("ab%", null, new byte[] { 0x61, 0x61, 0xff }, new byte[] { 0x61, 0x63, 0 })]
+    [InlineData("a!%%", '!', new byte[] { 0x61, 0x24, 0xff, 0xff }, new byte[] { 0x61, 0x26, 0, 0 })]
+    public void BinaryBoundsStepTheLastPrefixByte(string pattern, char? escape, byte[] low, byte[] high)
+    {
+        Assert.True(LikeRangeBounds.TryCompute(pattern, escape, EngineSqlSortOrder.BinarySortId, out var bounds));
+        Assert.Equal(low, bounds.Low);
+        Assert.Equal(high, bounds.High);
+    }
+
+    [Fact]
+    public void SortOrderBoundsUseTheNeighbouringWeights()
+    {
+        Assert.True(LikeRangeBounds.TryCompute("ab%c", null, 52, out var bounds));
+        Assert.True(EngineSqlSortOrder.TryGet(52, out var order));
+        Assert.Equal(4, bounds.Low!.Length);
+        Assert.Equal(new byte[] { 0xfe, 0xfe }, bounds.Low[2..]);
+        Assert.True(order.CompareStrings(bounds.Low[..2], "ab"u8.ToArray()) < 0);
+        Assert.Equal(0, order.CompareStrings(bounds.High!, "ac"u8.ToArray()));
+    }
+
+    [Fact]
+    public void PatternWithoutLiteralPrefixHasNoBounds()
+    {
+        Assert.True(LikeRangeBounds.TryCompute("%a", null, 52, out var bounds));
+        Assert.Null(bounds.Low);
+        Assert.Null(bounds.High);
+    }
+
+    [Theory]
+    [InlineData("\u00e9%", 52)]
+    [InlineData("a%", 99)]
+    public void UnsupportedBoundsAreReported(string pattern, int sortId) =>
+        Assert.False(LikeRangeBounds.TryCompute(pattern, null, sortId, out _));
+
+    [Theory]
+    [InlineData("a[b]%", new byte[] { 0x61, 0x61, 0xff, 0xff, 0xff }, new byte[] { 0x61, 0x63, 0, 0, 0 })]
+    [InlineData("[b-d]%", new byte[] { 0x61, 0xff, 0xff, 0xff, 0xff, 0xff }, new byte[] { 0x65, 0, 0, 0, 0, 0 })]
+    [InlineData("a[db]%", new byte[] { 0x61, 0x61, 0xff, 0xff, 0xff, 0xff }, new byte[] { 0x61, 0x65, 0, 0, 0, 0 })]
+    [InlineData("a[^b]%", new byte[] { 0x60, 0xff, 0xff, 0xff, 0xff, 0xff }, new byte[] { 0x62, 0, 0, 0, 0, 0 })]
+    public void SetsInThePrefixWidenTheBounds(string pattern, byte[] low, byte[] high)
+    {
+        Assert.True(LikeRangeBounds.TryCompute(pattern, null, EngineSqlSortOrder.BinarySortId, out var bounds));
+        Assert.Equal(low, bounds.Low);
+        Assert.Equal(high, bounds.High);
+    }
+
+    [Theory]
+    [InlineData("ab%", EngineSqlSortOrder.WideBinary2SortId, "aa\uffff", "ac")]
+    [InlineData("ab%", EngineSqlSortOrder.WideBinarySortId, "ab", "a\u0162")]
+    [InlineData("a[cb]%", EngineSqlSortOrder.WideBinarySortId, "ab", "a\u0163")]
+    [InlineData("a[b]%", EngineSqlSortOrder.WideBinarySortId, "ab", "a\u0162")]
+    [InlineData("[b-d]%", EngineSqlSortOrder.WideBinarySortId, "b", "e")]
+    public void UnicodeBinaryBoundsFollowTheCollationKind(string pattern, int sortId, string low, string high)
+    {
+        var bounds = LikeRangeBounds.ComputeWide(pattern, null, sortId);
+        Assert.Equal(low, bounds.Low);
+        Assert.Equal(high, bounds.High);
+    }
+
+    [Theory]
+    [InlineData("ab", "a", "ac", 0.5)]
+    [InlineData("b", "a", "c", 0.5)]
+    [InlineData("d", "b", "c", 1.0)]
+    [InlineData("a", "b", "c", 0.0)]
+    public void LegacyInterpolationComparesTheKeyBytes(string value, string low, string high, double expected)
+    {
+        Assert.True(EngineSqlSortOrder.TryInterpolateLegacy(
+            EngineSqlSortOrder.BinarySortId,
+            Encoding.ASCII.GetBytes(low),
+            Encoding.ASCII.GetBytes(value),
+            Encoding.ASCII.GetBytes(high),
+            out var fraction));
+        Assert.Equal(expected, fraction, 12);
+    }
+
+    [Fact]
+    public void LegacyRangeFiltersTheStepsTheBoundsCross()
+    {
+        var statistics = Statistics(null) with
+        {
+            HistogramStepsRaw =
+            [
+                new CatalogHistogramStep("a", "a", 0, 10, 0, 1),
+                new CatalogHistogramStep("c", "c", 40, 10, 4, 10),
+                new CatalogHistogramStep("e", "e", 30, 10, 3, 10),
+            ],
+        };
+        var bounds = new LikeRangeBounds.Bounds("a"u8.ToArray(), "c"u8.ToArray());
+        Assert.Equal(50.0 / 100.0, LikeLegacyRangeFilter.Selectivity(statistics, bounds, EngineSqlSortOrder.BinarySortId, 20, 100.0), 12);
+    }
+
+    [Fact]
+    public void PrefixThatMatchesNoRowsHasNoSelectivity()
+    {
+        var statistics = Statistics(SummaryStream()) with
+        {
+            HistogramStepsRaw =
+            [
+                new CatalogHistogramStep("a", "a", 0, 10, 0, 1),
+                new CatalogHistogramStep("c", "c", 40, 10, 4, 10),
+                new CatalogHistogramStep("e", "e", 30, 10, 3, 10),
+            ],
+        };
+        Assert.Equal(0.0, Estimate("z!%%", Insensitive, statistics, escape: "!"), 12);
     }
 
     [Fact]

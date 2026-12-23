@@ -952,7 +952,7 @@ public static class JoinCardinalityEstimator
 
         var scaled = sel * (dimBaseDistinct / otherDistinct);
         var cap = Math.Min(1.0, 1.0 / Math.Max(1.0, dimSide.FilteredRows));
-        return CardinalityConstants.ClampSelectivity(Math.Min(scaled, cap));
+        return CardinalityConstants.ClampSelectivity(Math.Max(sel, Math.Min(scaled, cap)));
     }
 
     internal static bool IsAssumeUniqueStat(double totalRows, double distinctCount) =>

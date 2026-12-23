@@ -120,8 +120,8 @@ public sealed class IndexStrategyIndexBuilderTests
         Assert.Equal(0, candidate.Kind);
         Assert.Equal(1, candidate.PrefixLength);
         Assert.Equal([0], Numbers(candidate.SeekConjuncts));
-        Assert.Null(candidate.CoveredConjuncts);
         Assert.Null(candidate.ResidualConjuncts);
+        Assert.Null(candidate.CoveredConjuncts);
         Assert.Equal(Columns(1, 2), candidate.Provides);
         Assert.Equal(50, candidate.SeekCardinality);
         Assert.Equal(1000, candidate.TableRows);
@@ -140,7 +140,7 @@ public sealed class IndexStrategyIndexBuilderTests
         var candidate = Candidate(Input(Index(), On(2, 2)))!;
 
         Assert.Null(candidate.SeekConjuncts);
-        Assert.Equal([0], Numbers(candidate.CoveredConjuncts));
+        Assert.Equal([0], Numbers(candidate.ResidualConjuncts));
         Assert.Equal(500, candidate.SeekCardinality);
         Assert.Equal(700, candidate.TableRows);
         Assert.Equal(1.0, candidate.SelectivityFraction);
@@ -248,7 +248,7 @@ public sealed class IndexStrategyIndexBuilderTests
         var missing = Candidate(Input(Index() with { CoveredColumns = Columns(1) }, On(1, 2)) with { Get = get });
 
         Assert.Null(covered.SeekConjuncts);
-        Assert.Equal([0], Numbers(covered.CoveredConjuncts));
+        Assert.Equal([0], Numbers(covered.ResidualConjuncts));
         Assert.Null(missing);
     }
 
@@ -307,7 +307,7 @@ public sealed class IndexStrategyIndexBuilderTests
         var candidate = Candidate(matched)!;
 
         Assert.True(candidate.HasFilter);
-        Assert.Equal([0], Numbers(candidate.ResidualConjuncts));
+        Assert.Equal([0], Numbers(candidate.CoveredConjuncts));
         Assert.Equal(0.25, candidate.SelectivityFraction, 12);
         Assert.Null(Candidate(matched with
         {
@@ -505,7 +505,7 @@ public sealed class IndexStrategyIndexBuilderTests
     {
         var input = Input(Index(), On(2, 1)) with { OrderPreservingImplied = _ => [On(2, 1)] };
 
-        Assert.Equal([0], Numbers(Candidate(input)!.CoveredConjuncts));
+        Assert.Equal([0], Numbers(Candidate(input)!.ResidualConjuncts));
     }
 
     [Theory]

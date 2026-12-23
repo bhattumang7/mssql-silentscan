@@ -64,7 +64,8 @@ public static class CatalogStatisticsScaler
                 RowsSampled: ScaleNullableCount(stat.Properties.RowsSampled, scaleFactor),
                 Steps: stat.Properties.Steps,
                 UnfilteredRows: ScaleNullableCount(stat.Properties.UnfilteredRows, scaleFactor),
-                ModificationCounter: ScaleNullableCount(stat.Properties.ModificationCounter, scaleFactor));
+                ModificationCounter: ScaleNullableCount(stat.Properties.ModificationCounter, scaleFactor),
+                LastUpdated: stat.Properties.LastUpdated);
 
         var scaledSteps = stat.HistogramStepsRaw is not { Count: > 0 }
             ? stat.HistogramStepsRaw

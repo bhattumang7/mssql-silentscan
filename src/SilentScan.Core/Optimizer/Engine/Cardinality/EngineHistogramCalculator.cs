@@ -1,6 +1,7 @@
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
@@ -23,6 +24,14 @@ public static class EngineHistogramCalculator
         CardinalityModelOptions options,
         TypeInference.SqlType? columnType = null)
     {
+        if (columnType is { Category: TypeInference.SqlTypeCategory.Date or TypeInference.SqlTypeCategory.DateTime
+                or TypeInference.SqlTypeCategory.DateTime2 or TypeInference.SqlTypeCategory.SmallDateTime
+                or TypeInference.SqlTypeCategory.DateTimeOffset or TypeInference.SqlTypeCategory.Time })
+        {
+            low = low is string lowValue ? TemporalConstant.TryCreate(columnType, lowValue) ?? low : low;
+            high = high is string highValue ? TemporalConstant.TryCreate(columnType, highValue) ?? high : high;
+        }
+
         if (low is string || high is string)
         {
             return EvaluateStringInterval(stat, low, lowInclusive, high, highInclusive, tableRows, options, columnType);
@@ -69,6 +78,31 @@ public static class EngineHistogramCalculator
         return CardinalityConstants.ClampSelectivity(EngineHistogramJoinWalk.Clamp(filtered.TotalRows / histogram.TotalRows));
     }
 
+    private static double? LegacyStringInterval(
+        CatalogStatisticsInfo stat,
+        (string? Value, bool Inclusive) low,
+        (string? Value, bool Inclusive) high,
+        TypeInference.SqlType? columnType)
+    {
+        var total = stat.HistogramSteps.Sum(static step => step.RangeRows + step.EqualRows);
+        if (columnType is not { Category: TypeInference.SqlTypeCategory.Char or TypeInference.SqlTypeCategory.VarChar }
+            || EngineSqlSortOrder.SortKeyIdOf(columnType.Collation) is not { } sortId
+            || LegacyHistogramWalk.LoadText(stat, total, sortId) is not { } loaded)
+        {
+            return null;
+        }
+
+        try
+        {
+            var restricted = loaded.Histogram.RestrictText(low.Value, low.Inclusive, high.Value, high.Inclusive, sortId);
+            return CardinalityConstants.ClampSelectivity(restricted.KeyedRows / total);
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return null;
+        }
+    }
+
     private static double EvaluateStringInterval(
         CatalogStatisticsInfo stat,
         object? low,
@@ -76,6 +110,119 @@ public static class EngineHistogramCalculator
         object? high,
         bool highInclusive,
         double tableRows,
+        CardinalityModelOptions options,
+        TypeInference.SqlType? columnType)
+    {
+        if (options.Estimator == CardinalityEstimator.Legacy)
+        {
+            return LegacyStringInterval(stat, (low as string, lowInclusive), (high as string, highInclusive), columnType)
+                ?? HistogramEvaluator.RangeGuess(low, lowInclusive, high, highInclusive);
+        }
+
+        var (histogram, id, declaredLength) = StringHistogram(stat, options, columnType);
+
+        if (low is string lowLiteral)
+        {
+            (low, lowInclusive) = ConvertBoundToColumnLength(lowLiteral, declaredLength, id, isLowerBound: true, lowInclusive);
+        }
+
+        if (high is string highLiteral)
+        {
+            (high, highInclusive) = ConvertBoundToColumnLength(highLiteral, declaredLength, id, isLowerBound: false, highInclusive);
+        }
+
+        return FilterStringKeys(
+            histogram,
+            low is string lowText ? new SqlSortString(lowText, id) : null,
+            lowInclusive,
+            high is string highText ? new SqlSortString(highText, id) : null,
+            highInclusive,
+            tableRows,
+            options);
+    }
+
+    internal static double EvaluateByteInterval(
+        CatalogStatisticsInfo stat,
+        LikeRangeBounds.Bounds bounds,
+        double tableRows,
+        CardinalityModelOptions options,
+        TypeInference.SqlType columnType)
+    {
+        var (histogram, id, declaredLength) = StringHistogram(stat, options, columnType);
+        var lowInclusive = true;
+        var highInclusive = false;
+        SqlSortString? low = null;
+        if (bounds.Low is { } lowBytes)
+        {
+            low = ConvertBytesToColumnLength(lowBytes, declaredLength, id, isLowerBound: true, ref lowInclusive);
+        }
+
+        SqlSortString? high = null;
+        if (bounds.High is { } highBytes)
+        {
+            high = ConvertBytesToColumnLength(highBytes, declaredLength, id, isLowerBound: false, ref highInclusive);
+        }
+
+        return FilterStringKeys(histogram, low, lowInclusive, high, highInclusive, tableRows, options);
+    }
+
+    internal static double EvaluateWideInterval(
+        CatalogStatisticsInfo stat,
+        LikeRangeBounds.WideBounds bounds,
+        int sortId,
+        double tableRows,
+        CardinalityModelOptions options,
+        TypeInference.SqlType columnType)
+    {
+        if (options.Estimator == CardinalityEstimator.Legacy || options.StringSummaryRangeEstimation)
+        {
+            throw new UnmodeledEstimateException("A prefix predicate on a Unicode string column is not modelled in the histogram estimate under this estimator or trace flag.");
+        }
+
+        if (WalkHistogram.Build(stat, columnType, wideBinaryKeys: true) is not { Kind: WalkKeyKind.SortOrderString } histogram
+            || columnType.IsMax
+            || columnType.Length is not { } declaredLength)
+        {
+            throw new UnmodeledEstimateException("A prefix predicate on this Unicode string column is not modelled in the histogram estimate.");
+        }
+
+        var lowInclusive = true;
+        var highInclusive = false;
+        SqlSortString? low = null;
+        if (bounds.Low is { } lowText)
+        {
+            low = ConvertWideToColumnLength(lowText, declaredLength, sortId, isLowerBound: true, ref lowInclusive);
+        }
+
+        SqlSortString? high = null;
+        if (bounds.High is { } highText)
+        {
+            high = ConvertWideToColumnLength(highText, declaredLength, sortId, isLowerBound: false, ref highInclusive);
+        }
+
+        return FilterStringKeys(histogram, low, lowInclusive, high, highInclusive, tableRows, options);
+    }
+
+    private static SqlSortString ConvertWideToColumnLength(string text, int columnLength, int sortId, bool isLowerBound, ref bool inclusive)
+    {
+        var whole = new SqlSortString(text, sortId);
+        if (text.Length <= columnLength)
+        {
+            return whole;
+        }
+
+        var cut = new SqlSortString(text[..columnLength], sortId);
+        var comparison = cut.CompareTo(whole);
+        if (comparison != 0)
+        {
+            inclusive = isLowerBound ? comparison > 0 : comparison < 0;
+        }
+
+        return cut;
+    }
+
+    private static (WalkHistogram Histogram, int SortId, int DeclaredLength) StringHistogram(
+        CatalogStatisticsInfo stat,
         CardinalityModelOptions options,
         TypeInference.SqlType? columnType)
     {
@@ -101,31 +248,33 @@ public static class EngineHistogramCalculator
             throw new UnmodeledEstimateException("A range predicate on a length-unbounded string column is not modelled in the histogram estimate.");
         }
 
-        if (low is string lowLiteral)
-        {
-            (low, lowInclusive) = ConvertBoundToColumnLength(lowLiteral, declaredLength, id, isLowerBound: true, lowInclusive);
-        }
+        return (histogram, id, declaredLength);
+    }
 
-        if (high is string highLiteral)
-        {
-            (high, highInclusive) = ConvertBoundToColumnLength(highLiteral, declaredLength, id, isLowerBound: false, highInclusive);
-        }
-
+    private static double FilterStringKeys(
+        WalkHistogram histogram,
+        SqlSortString? low,
+        bool lowInclusive,
+        SqlSortString? high,
+        bool highInclusive,
+        double tableRows,
+        CardinalityModelOptions options)
+    {
         var elements = new List<IntervalElement>();
-        if (low is string lowText)
+        if (low is { } lowKey)
         {
-            elements.Add(new IntervalElement(new SqlSortString(lowText, id), lowInclusive ? EngineHistogramIntervalFilter.GreaterThanOrEqual : EngineHistogramIntervalFilter.GreaterThan));
+            elements.Add(new IntervalElement(lowKey, lowInclusive ? EngineHistogramIntervalFilter.GreaterThanOrEqual : EngineHistogramIntervalFilter.GreaterThan));
         }
 
-        if (high is string highText)
+        if (high is { } highKey)
         {
-            elements.Add(new IntervalElement(new SqlSortString(highText, id), highInclusive ? EngineHistogramIntervalFilter.LessThanOrEqual : EngineHistogramIntervalFilter.LessThan));
+            elements.Add(new IntervalElement(highKey, highInclusive ? EngineHistogramIntervalFilter.LessThanOrEqual : EngineHistogramIntervalFilter.LessThan));
         }
 
         if (elements.Count == 0
             || !EngineHistogramIntervalFilter.TryFilter(histogram, elements, false, options.IntervalTranslationLevel, out var filtered)
             || filtered is null
-            || filtered.TotalRows <= 0.0
+            || filtered.TotalRows < 0.0
             || tableRows <= 0.0
             || Math.Abs(histogram.TotalRows - tableRows) > 0.5)
         {
@@ -140,6 +289,24 @@ public static class EngineHistogramCalculator
         }
 
         return CardinalityConstants.ClampSelectivity(EngineHistogramJoinWalk.Clamp(filteredRows / histogramRows) * (histogramRows / tableRows));
+    }
+
+    private static SqlSortString ConvertBytesToColumnLength(byte[] bytes, int columnLength, int sortId, bool isLowerBound, ref bool inclusive)
+    {
+        var whole = SqlSortString.FromBytes(bytes, sortId);
+        if (bytes.Length <= columnLength)
+        {
+            return whole;
+        }
+
+        var cut = SqlSortString.FromBytes(bytes[..columnLength], sortId);
+        var comparison = cut.CompareTo(whole);
+        if (comparison != 0)
+        {
+            inclusive = isLowerBound ? comparison > 0 : comparison < 0;
+        }
+
+        return cut;
     }
 
     private static (string Text, bool Inclusive) ConvertBoundToColumnLength(string literal, int columnLength, int sortId, bool isLowerBound, bool inclusive)

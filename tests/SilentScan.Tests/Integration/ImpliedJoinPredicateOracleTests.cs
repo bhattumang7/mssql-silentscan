@@ -81,13 +81,21 @@ public sealed class ImpliedJoinPredicateOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K > 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K AND b.K > 100)")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a WHERE NOT EXISTS (SELECT 1 FROM dbo.IjB b WHERE a.K = b.K) AND a.K > 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K = 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.Z = 7")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K > 100")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.Z < 7")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K BETWEEN 100 AND 105")]
+    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K > 100 AND a.Z < 7")]
     public async Task ImpliedPredicateOnTheOtherSideMatchesServer(string sql)
     {
         var connStr = Options.BuildConnectionString(_databaseName);
         var catalog = await new LiveCatalogReader(connStr).ReadAsync();
         var server = await JoinEstimateParityOracleTests.ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_170'));");
         var ours = JoinEstimateParityOracleTests.OurJoinRows(sql, catalog, CardinalityModelOptions.New(170));
-        Assert.InRange(ours, server * (1.0 - ShowplanRelativePrecision) - 1e-6, server * (1.0 + ShowplanRelativePrecision) + 1e-6);
+        Assert.True(
+            ours >= (server * (1.0 - ShowplanRelativePrecision)) - 1e-6 && ours <= (server * (1.0 + ShowplanRelativePrecision)) + 1e-6,
+            $"{sql} server={server} ours={ours}");
     }
 
     [Theory]
@@ -96,12 +104,6 @@ public sealed class ImpliedJoinPredicateOracleTests : IAsyncLifetime
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.D0 = b.D0 WHERE b.D0 BETWEEN 100 AND 200")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.T = b.T WHERE a.T = '2020-04-10'")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.T = b.T WHERE a.T > '2020-04-10'")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K = 100")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K > 100")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.Z < 7")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.Z = 7")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K BETWEEN 100 AND 105")]
-    [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K AND a.Z = b.Z WHERE a.K > 100 AND a.Z < 7")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a LEFT JOIN dbo.IjB b ON a.K = b.K AND a.K = 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a RIGHT JOIN dbo.IjB b ON a.K = b.K AND b.K = 100")]
     [InlineData("SELECT 1 AS c FROM dbo.IjA a JOIN dbo.IjB b ON a.K = b.K WHERE a.K IS NULL")]

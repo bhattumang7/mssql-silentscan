@@ -14,7 +14,7 @@ internal sealed partial class WalkHistogram
         }
 
         var scale = EngineHistogramJoinWalk.Clamp(inputCard / TotalRows);
-        var candidates = new PriorityQueue<int, double>();
+        var candidates = new TrimCandidateHeap();
         var excess = 0.0;
 
         var nulls = NullDistinct > 0.0
@@ -44,7 +44,7 @@ internal sealed partial class WalkHistogram
 
         var total = EngineHistogramJoinWalk.Clamp(groupCard - EngineHistogramJoinWalk.Clamp(inputCard - excess));
         var factor = ScalingFactor(total, excess);
-        while (factor < 1.0 && candidates.TryDequeue(out var position, out _))
+        while (factor < 1.0 && candidates.TryRemove(out var position))
         {
             var (rows, distinct) = position switch
             {
@@ -97,7 +97,7 @@ internal sealed partial class WalkHistogram
         {
             if (density > 1.0)
             {
-                candidates.Enqueue(position, density);
+                candidates.Insert(position, density);
                 excess = EngineHistogramJoinWalk.Clamp(excess + rows);
             }
         }

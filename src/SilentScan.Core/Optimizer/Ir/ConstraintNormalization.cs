@@ -42,13 +42,13 @@ public sealed class ConstraintNormalization(DdlStatementBinder binder, StringCom
 
     private ColumnDefinitionNode? column;
 
-    private bool primaryKeySeen;
+    private ConstraintDefinitionNode? primaryKey;
 
-    private bool clusteredSeen;
+    private ConstraintDefinitionNode? writtenClustered;
 
     private bool rowGuidSeen;
 
-    public void Normalize(IReadOnlyList<TableDefinitionNode> definition)
+    public IReadOnlyList<ConstraintDefinitionNode> Normalize(IReadOnlyList<TableDefinitionNode> definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
         var remaining = MergeNullability(definition);
@@ -65,6 +65,20 @@ public sealed class ConstraintNormalization(DdlStatementBinder binder, StringCom
 
             Apply((ConstraintDefinitionNode)node);
         }
+
+        return ClusteredFirst(remaining.OfType<ConstraintDefinitionNode>().ToList());
+    }
+
+    private List<ConstraintDefinitionNode> ClusteredFirst(List<ConstraintDefinitionNode> constraints)
+    {
+        var clustered = writtenClustered ?? (primaryKey is { Nonclustered: false } ? primaryKey : null);
+        if (clustered is not null)
+        {
+            constraints.Remove(clustered);
+            constraints.Insert(0, clustered);
+        }
+
+        return constraints;
     }
 
     private List<TableDefinitionNode> MergeNullability(IReadOnlyList<TableDefinitionNode> definition)
@@ -118,12 +132,12 @@ public sealed class ConstraintNormalization(DdlStatementBinder binder, StringCom
         switch (constraint.Kind)
         {
             case ConstraintKind.PrimaryKey:
-                if (primaryKeySeen)
+                if (primaryKey is not null)
                 {
                     throw binder.Raise(SecondPrimaryKey, 0, tableName);
                 }
 
-                primaryKeySeen = true;
+                primaryKey = constraint;
                 ApplyIndexed(constraint);
                 break;
             case ConstraintKind.Unique:
@@ -207,12 +221,12 @@ public sealed class ConstraintNormalization(DdlStatementBinder binder, StringCom
             return;
         }
 
-        if (clusteredSeen)
+        if (writtenClustered is not null)
         {
             throw binder.Raise(SecondClusteredConstraint, 0, tableName);
         }
 
-        clusteredSeen = true;
+        writtenClustered = constraint;
     }
 
     private void ApplyForeignKey(ConstraintDefinitionNode constraint)

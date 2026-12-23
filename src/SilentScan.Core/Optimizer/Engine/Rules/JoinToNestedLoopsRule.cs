@@ -1,3 +1,4 @@
+using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
@@ -73,7 +74,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var outerContext = childInfo is not null && (outerUnbound || BuildsOnItsInput(context.Memo, leftGroup))
             ? Scoped(LoopJoinChildContext.Outer(parentContext, childInfo))
             : null;
-        var outerReq = new RequiredProperties(outerOrderReq, parallel && !useBroadcast, rowGoal, Context: outerContext);
+        var outerReq = context.JoinBitmaps(new RequiredProperties(outerOrderReq, parallel && !useBroadcast, rowGoal, Context: outerContext), join.Kind, 0, leftId, rightId, false);
         var outerPlan = context.OptimizeChild(leftId, outerReq);
         if (outerPlan is null)
         {
@@ -181,6 +182,8 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             spoolInnerReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false, Context: Scoped(LoopJoinChildContext.Spool(innerContext)));
         }
 
+        innerReq = context.JoinBitmaps(innerReq, join.Kind, 1, rightId, leftId, false);
+        spoolInnerReq = context.JoinBitmaps(spoolInnerReq, join.Kind, 1, rightId, leftId, false);
         var innerPlan = context.OptimizeChild(rightId, innerReq);
         if (innerPlan is not null)
         {
@@ -240,10 +243,11 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
                     new DeliveredPlan(spoolNode, spooled.OuterDelivered, outerPlan.EqualityBound, parallel, IsBatchMode: false));
             }
 
+            var joinsAboveTheInner = parallel && !join.IsApply && join.Kind is JoinKind.Inner or JoinKind.LeftOuter;
             var nlOpts = new NestedLoopsOptions(
                 IsCorrelated: join.IsApply || join.Predicates.Count > 0,
                 DistinctOuterKeys: distinctOuter,
-                InnerRowsPerExecution: innerRowsPerExec,
+                InnerRowsPerExecution: joinsAboveTheInner ? innerPlan.Node.EstimatedRows : innerRowsPerExec,
                 ResidualPredicateCost: residualCostUnits);
 
             var cost = OperatorCostModel.CostNestedLoopsJoin(
@@ -595,7 +599,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
 
         var outerKey = new ColRefSortKey(join.Predicates[0].LeftCol);
         var outerRequirement = new RequiredProperties(EquatableList.Of(outerKey), false, 0.0);
-        var sortedOuter = lazyOnTop ? context.OptimizeChild(leftId, outerRequirement) : unsortedOuter;
+        var sortedOuter = lazyOnTop ? context.OptimizeChild(leftId, context.JoinBitmaps(outerRequirement, join.Kind, 0, leftId, rightGroup.GroupId, false)) : unsortedOuter;
         if (sortedOuter is null)
         {
             return null;
@@ -701,7 +705,10 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             || alternate.Cost.Lines is null
             || rightGroup.Stats.RowCount != rightGroup.Stats.BaseRowCount
             || !rightGroup.Stats.ColumnStats.TryGetValue(join.Predicates[0].RightCol, out var rightColumn)
-            || HistogramDistinctCount(rightColumn) is not { } histogramDistinct)
+            || HistogramDistinctCount(rightColumn) is not { } histogramDistinct
+            || CollateUnequalColumns.IsConvertedUnequally(
+                context.Memo.ColRefs.Get(join.Predicates[0].RightCol).Type,
+                context.Memo.ColRefs.Get(join.Predicates[0].LeftCol).Type))
         {
             return null;
         }
@@ -747,6 +754,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         {
             EstimatedRows = 1.0,
             Cost = scan.Cost with { SubtreeCost = scanLines.Displayed().TotalToGoal(1.0, shownRewinds, 0.0) },
+            Metadata = scan.Details with { PushedFilterCost = 0.0 },
             EstimatedRewinds = shownRewinds,
             EstimatedRebinds = 0.0,
         };
@@ -822,7 +830,10 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             && inner.Cost.Lines is not null
             && HeapScanCostModel.AlternateWins(alternate.Cost, inner.Cost, rowGoal, rewinds, rebinds))
         {
-            return alternate with { Metadata = new PhysicalPlanMetadata(alternate.Details.Table) { HeapScanAlternate = inner } };
+            return alternate with
+            {
+                Metadata = new PhysicalPlanMetadata(alternate.Details.Table) { HeapScanAlternate = inner, PushedFilterCost = alternate.Details.PushedFilterCost },
+            };
         }
 
         return inner;
@@ -875,6 +886,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         var shown = inner with
         {
             Cost = inner.Cost with { SubtreeCost = displayedSubtree },
+            Metadata = inner.Details with { PushedFilterCost = 0.0 },
             EstimatedRewinds = innerRewinds,
             EstimatedRebinds = innerRebinds,
         };
@@ -887,6 +899,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
             shownOuter = shownOuter with
             {
                 Cost = shownOuter.Cost with { SubtreeCost = shownOuter.Cost.Lines!.Displayed().TotalToGoal(info.OuterRowGoal, outerRewinds, outerRebinds) },
+                Metadata = shownOuter.Details with { PushedFilterCost = 0.0 },
                 EstimatedRewinds = outerRewinds,
                 EstimatedRebinds = outerRebinds,
             };
@@ -949,6 +962,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         return node with
         {
             Cost = node.Cost with { SubtreeCost = lines.Displayed().TotalToGoal(0.0, shownRewinds, shownRebinds) },
+            Metadata = node.Details with { PushedFilterCost = 0.0 },
             EstimatedRewinds = shownRewinds,
             EstimatedRebinds = shownRebinds,
             Children = node.Kind is PhysicalOperatorKind.Sort or PhysicalOperatorKind.StreamAggregate or PhysicalOperatorKind.HashAggregate
@@ -996,6 +1010,7 @@ public sealed class JoinToNestedLoopsRule : IEngineRule
         node with
         {
             Cost = node.Cost with { SubtreeCost = node.Cost.Lines!.Displayed().TotalToGoal(0.0, 0.0, 0.0) },
+            Metadata = node.Details with { PushedFilterCost = 0.0 },
             EstimatedRewinds = 0.0,
             EstimatedRebinds = 0.0,
             Children = node.Kind == PhysicalOperatorKind.IndexSpool ? node.Children.Select(ShownAtInitial).ToList() : node.Children,

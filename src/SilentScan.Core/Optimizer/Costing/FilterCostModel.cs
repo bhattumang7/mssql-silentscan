@@ -146,8 +146,8 @@ public static class FilterCostModel
             lines.InitialLastRow);
     }
 
-    public static double EstimatedCard(double? overrideCard, double statisticsCard, int? bitmapLog10Selectivity) =>
-        overrideCard ?? JoinSelectivityModel.CardForCosting(NoCard, statisticsCard, bitmapLog10Selectivity);
+    public static double EstimatedCard(double? storedCard, double? callerCard, double statisticsCard, int? bitmapLog10Selectivity) =>
+        storedCard ?? JoinSelectivityModel.CardForCosting(NoCard, callerCard ?? statisticsCard, bitmapLog10Selectivity);
 
     public static double BitmapSelectivityFromLog10(int exponent) => CorrelatedExecutionModel.PowHandled(10.0, exponent);
 

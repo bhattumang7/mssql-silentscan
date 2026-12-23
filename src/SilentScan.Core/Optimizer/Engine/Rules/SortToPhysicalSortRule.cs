@@ -27,11 +27,11 @@ public sealed class SortToPhysicalSortRule : IEngineRule
         {
             var streamingPlan = context.OptimizeChild(
                 childId,
-                new RequiredProperties(
+                context.PassBitmaps(context.ForInput(new RequiredProperties(
                     sort.OrderBy,
                     context.RequiredProperties.Parallel,
                     context.RequiredProperties.RowGoal,
-                    Context: context.RequiredProperties.Context));
+                    Context: context.RequiredProperties.Context), PhysicalOperatorKind.Filter)));
             if (streamingPlan is not null && streamingPlan.Node.Kind != PhysicalOperatorKind.Sort)
             {
                 yield return EngineSubstitute.FromPhysical(streamingPlan);
@@ -41,11 +41,11 @@ public sealed class SortToPhysicalSortRule : IEngineRule
 
         var childPlan = context.OptimizeChild(
             childId,
-            new RequiredProperties(
+            context.PassBitmaps(context.ForInput(new RequiredProperties(
                 sort.OrderBy,
                 context.RequiredProperties.Parallel,
                 RowGoal: 0.0,
-                Context: context.RequiredProperties.Context));
+                Context: context.RequiredProperties.Context), PhysicalOperatorKind.Filter)));
         if (childPlan is not null)
         {
             yield return EngineSubstitute.FromPhysical(childPlan);

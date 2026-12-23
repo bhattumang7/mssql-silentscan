@@ -49,6 +49,8 @@ public sealed record OrFilterPredicate(IReadOnlyList<IFilterPredicate> Children)
 
 public sealed record OpaqueFilterPredicate(double? FixedSelectivity = null) : IFilterPredicate;
 
+public sealed record ColumnExpressionPredicate(IReadOnlyList<string> ColumnNames) : IFilterPredicate;
+
 public static class FilterCardinalityEstimator
 {
     private const double SmallestNormalDouble = 2.2250738585072014e-308;

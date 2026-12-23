@@ -491,6 +491,12 @@ public static class HistogramEvaluator
                 : EvaluateOutOfBounds(stat, tableRows, RangeGuess(low, lowInclusive, high, highInclusive), options);
         }
 
+        if (options?.Estimator == CardinalityEstimator.Legacy
+            && Engine.Cardinality.LegacyHistogramWalk.RestrictedRows(stat, total, (low, lowInclusive), (high, highInclusive)) is { } legacyRows)
+        {
+            return CardinalityConstants.ClampSelectivity(legacyRows / total);
+        }
+
         var matched = 0.0;
         object? prevKey = null;
         for (var i = 0; i < steps.Count; i++)
@@ -532,7 +538,7 @@ public static class HistogramEvaluator
         return false;
     }
 
-    private static double RangeGuess(object? low, bool lowInclusive, object? high, bool highInclusive)
+    internal static double RangeGuess(object? low, bool lowInclusive, object? high, bool highInclusive)
     {
         var guess = 1.0;
         if (low is not null)

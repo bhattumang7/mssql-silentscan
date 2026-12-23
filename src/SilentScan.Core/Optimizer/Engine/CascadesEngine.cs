@@ -45,15 +45,20 @@ public static class CascadesEngine
         CostModelContext costContext,
         EngineRuleRegistry? registry = null,
         IReadOnlyList<OptimizerHint>? hints = null,
-        DatabaseCatalog? catalog = null)
+        DatabaseCatalog? catalog = null,
+        DmlTarget? target = null)
     {
         try
         {
-            return OptimizeRelOpCore(rootOp, colRefs, ceOptions, costContext, registry, hints, catalog);
+            return OptimizeRelOpCore(rootOp, colRefs, ceOptions, costContext, registry, hints, catalog, target);
         }
         catch (Cardinality.UnmodeledEstimateException ex)
         {
             return new OptimizationResult(null, OptimizationStage.Unmodeled, true, ex.Message);
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is Cardinality.UnmodeledEstimateException declined)
+        {
+            return new OptimizationResult(null, OptimizationStage.Unmodeled, true, declined.Message);
         }
     }
 
@@ -64,7 +69,8 @@ public static class CascadesEngine
         CostModelContext costContext,
         EngineRuleRegistry? registry,
         IReadOnlyList<OptimizerHint>? hints,
-        DatabaseCatalog? catalog)
+        DatabaseCatalog? catalog,
+        DmlTarget? target)
     {
         ArgumentNullException.ThrowIfNull(rootOp);
         ArgumentNullException.ThrowIfNull(colRefs);
@@ -83,6 +89,11 @@ public static class CascadesEngine
 
         var effectiveHints = hints ?? [];
         var hintList = effectiveHints as IList<OptimizerHint> ?? [.. effectiveHints];
+        if (StatementHints.UsesHint(hintList, "DISALLOW_BATCH_MODE"))
+        {
+            costContext = costContext with { BatchModeEnabled = false, ColumnstoreBatchModeEnabled = false };
+        }
+
         var forceHash = HasJoinHint(effectiveHints, OptimizerHintKind.HashJoin);
         var forceMerge = HasJoinHint(effectiveHints, OptimizerHintKind.MergeJoin);
         var forceLoop = HasJoinHint(effectiveHints, OptimizerHintKind.LoopJoin);
@@ -96,9 +107,18 @@ public static class CascadesEngine
             || StatementHints.QueryTraceOnFlags(hintList).Contains(8649);
         var rootRowGoal = disableRowGoal ? 0.0 : ExtractFastRowGoal(effectiveHints);
 
-        var rootSerialReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, Parallel: false, RowGoal: rootRowGoal);
+        var halloween = HalloweenRequirement.ForRoot(
+            rootOp,
+            target,
+            catalog?.IdentifierComparer ?? StringComparer.OrdinalIgnoreCase,
+            catalog?.EnabledGlobalTraceFlags?.Contains(8692) == true || StatementHints.QueryTraceOnFlags(hintList).Contains(8692));
+        var rootSerialReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, Parallel: false, RowGoal: rootRowGoal) { Halloween = halloween.Requirement };
 
-        if (!forceHash && !forceMerge && !forceLoop && rootGroup.TableCount < 2
+        var parallelAllowed = costContext.EffectiveDop > 1
+            && Costing.EngineCostingPipeline.EvaluateParallelEligibility(rootOp, catalog ?? new Catalog.DatabaseCatalog(), costContext, effectiveHints) == Costing.EngineNonParallelReason.None;
+        var parallelForced = parallelAllowed && preferParallel;
+
+        if (!parallelForced && !forceHash && !forceMerge && !forceLoop && rootGroup.TableCount < 2
             && !StatementHints.QueryTraceOnFlags(hintList).Contains(8757)
             && TrivialPlanEligibility.Evaluate(rootOp, colRefs, catalog?.IdentifierComparer ?? StringComparer.OrdinalIgnoreCase) == TrivialPlanVerdict.Eligible)
         {
@@ -113,7 +133,9 @@ public static class CascadesEngine
                 new SearchSwitches(false, false, false, false, false, false, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool));
             if (trivialPlan is not null && trivialPlan.Node.Cost.SubtreeCost <= costContext.CostThresholdForParallelism)
             {
-                return new OptimizationResult(trivialPlan.Node, OptimizationStage.TrivialPlan, false);
+                return halloween.Annotate(
+                    new OptimizationResult(trivialPlan.Node.AsShown().WithBatchToRowCost(costContext.EffectiveDop), OptimizationStage.TrivialPlan, false),
+                    trivialPlan.Node);
             }
         }
 
@@ -123,40 +145,99 @@ public static class CascadesEngine
         var control = new StageSearchControl(traceFlags);
         var commute = !forceOrder;
 
-        var parallelAllowed = costContext.EffectiveDop > 1
-            && Costing.EngineCostingPipeline.EvaluateParallelEligibility(rootOp, catalog ?? new Catalog.DatabaseCatalog(), costContext, effectiveHints) == Costing.EngineNonParallelReason.None;
+        var bestIsParallel = false;
+        var rootOrderColumns = OrderColumns(rootOp);
 
         bool ParallelWorthwhile() => parallelAllowed
             && (preferParallel || (bestPlan is not null && bestPlan.Node.Cost.SubtreeCost > costContext.CostThresholdForParallelism));
 
-        void Consider(DeliveredPlan? candidate, OptimizationStage stage)
+        void Consider(DeliveredPlan? candidate, OptimizationStage stage, bool parallel)
         {
-            if (candidate is not null && (bestPlan is null || Replaces(bestPlan, candidate, rootSerialReq)))
+            if (candidate is null)
+            {
+                return;
+            }
+
+            var preferred = parallelForced && parallel != bestIsParallel
+                ? parallel
+                : bestPlan is null || Replaces(bestPlan, candidate, rootSerialReq);
+            if (bestPlan is null || preferred)
             {
                 bestPlan = candidate;
+                bestIsParallel = parallel;
                 completedStage = stage;
             }
         }
 
-        OptimizationResult Finish() => new(
-            bestPlan?.Node,
-            completedStage,
-            bestPlan is null,
-            bestPlan is null ? "No valid physical plan found." : null);
+        DeliveredPlan? SerialSearch(EngineStages stage, SearchSwitches switches) => RunOptimizeTasks(
+            memo,
+            rootGroupId,
+            rootSerialReq,
+            stage,
+            new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
+            activeRegistry,
+            switches);
+
+        DeliveredPlan? ParallelSearch(EngineStages stage, SearchSwitches switches)
+        {
+            var parallelPlan = RunOptimizeTasks(
+                memo,
+                rootGroupId,
+                rootSerialReq with { Parallel = true },
+                stage,
+                new SearchSettings(ceOptions, costContext),
+                activeRegistry,
+                switches);
+            if (parallelPlan is not { IsParallel: true } || parallelPlan.Node is { Kind: PhysicalOperatorKind.ParallelExchange, Children: [{ IsParallel: false }] })
+            {
+                return null;
+            }
+
+            var gathered = EnginePropertyEnforcer.Gather(
+                parallelPlan,
+                rootOrderColumns,
+                rootRowGoal,
+                costContext,
+                parallelPlan.Node.Metadata?.StateColumns ?? rootGroup.Properties.OutputCols.Count,
+                parallelPlan.Node.Metadata?.StateColumns is null ? OutputRowBytes(rootGroup.Properties.OutputCols, colRefs) : null);
+            return halloween.Requirement is not { } wanted || wanted.Satisfies(gathered.Node) ? gathered : null;
+        }
+
+        void Search(EngineStages stage, OptimizationStage serialStage, OptimizationStage parallelStage, SearchSwitches switches, bool parallelByCost)
+        {
+            if (!parallelForced)
+            {
+                Consider(SerialSearch(stage, switches), serialStage, parallel: false);
+            }
+
+            if (parallelForced || (parallelByCost && ParallelWorthwhile()))
+            {
+                Consider(ParallelSearch(stage, switches), parallelStage, parallel: true);
+            }
+
+            if (parallelForced && bestPlan is null)
+            {
+                Consider(SerialSearch(stage, switches), serialStage, parallel: false);
+            }
+        }
+
+        OptimizationResult Finish() => halloween.Annotate(
+            new OptimizationResult(
+                bestPlan?.Node.AsShown().WithBatchToRowCost(costContext.EffectiveDop),
+                completedStage,
+                bestPlan is null,
+                bestPlan is null ? "No valid physical plan found." : null),
+            bestPlan?.Node);
 
         if (StageSearchControl.IsSearch0Applicable(rootGroup.TableCount, traceFlags))
         {
             RunExploreTasks(memo, rootGroupId, EngineStages.Search0, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: false, allowBushy: false);
-            Consider(
-                RunOptimizeTasks(
-                    memo,
-                    rootGroupId,
-                    rootSerialReq,
-                    EngineStages.Search0,
-                    new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
-                    activeRegistry,
-                    new SearchSwitches(false, false, false, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
-                OptimizationStage.Search0);
+            Search(
+                EngineStages.Search0,
+                OptimizationStage.Search0,
+                OptimizationStage.Search0,
+                new SearchSwitches(false, false, false, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
+                parallelByCost: false);
             control.CompleteStage(bestPlan?.Node.Cost.SubtreeCost);
             if (control.StopSearch(EngineStages.Search0))
             {
@@ -168,30 +249,12 @@ public static class CascadesEngine
         {
             RunExploreTasks(memo, rootGroupId, EngineStages.Search1, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: commute, allowBushy: false);
 
-            Consider(
-                RunOptimizeTasks(
-                    memo,
-                    rootGroupId,
-                    rootSerialReq,
-                    EngineStages.Search1,
-                    new SearchSettings(ceOptions, costContext with { EffectiveDop = 1 }),
-                    activeRegistry,
-                    new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
-                OptimizationStage.Search1Serial);
-
-            if (ParallelWorthwhile())
-            {
-                Consider(
-                    RunOptimizeTasks(
-                        memo,
-                        rootGroupId,
-                        rootSerialReq with { Parallel = true },
-                        EngineStages.Search1,
-                        new SearchSettings(ceOptions, costContext),
-                        activeRegistry,
-                        new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
-                    OptimizationStage.Search1Parallel);
-            }
+            Search(
+                EngineStages.Search1,
+                OptimizationStage.Search1Serial,
+                OptimizationStage.Search1Parallel,
+                new SearchSwitches(commute, false, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
+                parallelByCost: true);
 
             control.CompleteStage(bestPlan?.Node.Cost.SubtreeCost);
             if (control.StopSearch(EngineStages.Search1))
@@ -205,21 +268,30 @@ public static class CascadesEngine
             return Finish();
         }
 
-        var search2Parallel = ParallelWorthwhile();
         RunExploreTasks(memo, rootGroupId, EngineStages.Search2, new SearchSettings(ceOptions, costContext), activeRegistry, allowJoinCommute: commute, allowBushy: commute);
-        Consider(
-            RunOptimizeTasks(
-                memo,
-                rootGroupId,
-                search2Parallel ? rootSerialReq with { Parallel = true } : rootSerialReq,
-                EngineStages.Search2,
-                new SearchSettings(ceOptions, search2Parallel ? costContext : costContext with { EffectiveDop = 1 }),
-                activeRegistry,
-                new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool)),
-            OptimizationStage.Search2);
+        Search(
+            EngineStages.Search2,
+            OptimizationStage.Search2,
+            OptimizationStage.Search2,
+            new SearchSwitches(commute, commute, true, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
+            parallelByCost: true);
 
         return Finish();
     }
+
+    internal static int? OutputRowBytes(ColRefSet outputColumns, ColRefTable colRefs)
+    {
+        var columns = outputColumns.ToList().Select(colRefs.RowColumn).ToList();
+        return columns.Count == 0 || columns.Exists(column => column.Type is null) ? null : Optimizer.Costing.OperatorCostModel.RowBytes(columns);
+    }
+
+    private static int OrderColumns(RelOp op) => op switch
+    {
+        RelSort sort => sort.OrderBy.Count,
+        RelProject project => OrderColumns(project.Child),
+        RelTop top => OrderColumns(top.Child),
+        _ => 0,
+    };
 
     private static void RunExploreTasks(
         EngineMemo memo,
@@ -322,17 +394,20 @@ public static class CascadesEngine
 
         var active = new HashSet<(int GroupId, RequiredProperties Required, EngineStages Stage)>();
         var taskBudget = 0;
+        var cutShort = 0;
 
         DeliveredPlan? OptimizeGroup(int groupId, RequiredProperties required, double upperBound)
         {
             if (taskBudget++ >= MaxOptimizationTasks)
             {
+                cutShort++;
                 return null;
             }
 
             var group = memo.GetGroup(groupId);
             var winnerKey = (required, stage);
-            if (group.Winners.TryGetValue(winnerKey, out var cached) && cached.IsComplete)
+            if (group.Winners.TryGetValue(winnerKey, out var cached) && cached.IsComplete
+                && (cached.Plan is not null || upperBound <= cached.CostBound))
             {
                 return cached.Plan is not null
                     ? new DeliveredPlan(
@@ -347,17 +422,21 @@ public static class CascadesEngine
             var cycleKey = (groupId, required, stage);
             if (!active.Add(cycleKey))
             {
+                cutShort++;
                 return null;
             }
+
+            var cutShortBefore = cutShort;
 
             DeliveredPlan? best = null;
             var bestCost = upperBound;
 
             try
             {
-                var exprs = group.Expressions.ToList();
-                foreach (var expr in exprs)
+                var passes = required.Halloween is null ? 1 : 2;
+                for (var pass = 0; pass < passes; pass++)
                 {
+                    var passDown = pass == 1;
                     var ruleCtx = new EngineRuleContext(
                         memo,
                         groupId,
@@ -367,10 +446,10 @@ public static class CascadesEngine
                         new SearchSwitches(allowJoinCommute, allowBushy, allowMergeJoin, forceHash, forceMerge, forceLoop, disableRowGoal, forceOrderGroup, forceHashGroup, noPerformanceSpool),
                         (childId, childReq) => OptimizeGroup(
                             childId,
-                            childReq,
+                            passDown ? childReq : childReq with { Halloween = null },
                             Repeats(required) || Repeats(childReq) ? double.PositiveInfinity : bestCost));
 
-                    foreach (var rule in registry.GetMatchingRules(expr, EngineRuleKind.Implementation, stage, ruleCtx))
+                    foreach (var (expr, rule) in registry.GetImplementationMoves(group.Expressions.ToList(), stage, ruleCtx))
                     {
                         foreach (var sub in rule.Apply(expr, ruleCtx))
                         {
@@ -393,6 +472,17 @@ public static class CascadesEngine
                                 };
                             }
 
+                            candidate = candidate with
+                            {
+                                Node = (candidate.Node with { DeliveredColumns = candidate.Node.DeliveredColumns ?? group.Properties.OutputCols.Count })
+                                    .WithLeafColumns(group.Properties.OutputCols.Count),
+                            };
+
+                            if (!required.Bitmaps.Equals(BitmapContext.Empty))
+                            {
+                                candidate = candidate with { Node = UnderBitmaps(candidate.Node, expr.Op, group, required, costContext.EffectiveDop) };
+                            }
+
                             var enforced = EnginePropertyEnforcer.Enforce(
                                 candidate, required, group.Properties.EquivalenceClasses, memo.ColRefs, costContext, group.Properties.OutputCols.Count, !group.Properties.OuterRefs.IsEmpty);
                             var sortChildContext = LoopJoinChildContext.Rebind(required.Context, !group.Properties.OuterRefs.IsEmpty);
@@ -402,7 +492,7 @@ public static class CascadesEngine
                             {
                                 var fullCandidate = OptimizeGroup(
                                     groupId,
-                                    new RequiredProperties(EquatableList<ColRefSortKey>.Empty, required.Parallel, 0.0, Context: sortChildContext),
+                                    new RequiredProperties(EquatableList<ColRefSortKey>.Empty, required.Parallel, 0.0, Context: sortChildContext) { Bitmaps = required.Bitmaps },
                                     bestCost);
                                 if (fullCandidate is null)
                                 {
@@ -436,12 +526,51 @@ public static class CascadesEngine
                     DeliveredOrder: best.DeliveredOrder,
                     EqualityBound: best.EqualityBound);
             }
+            else if (cutShort == cutShortBefore)
+            {
+                group.Winners[winnerKey] = new EngineWinner(null, upperBound, IsComplete: true);
+            }
 
             return best;
         }
 
         return OptimizeGroup(rootGroupId, rootRequired, double.PositiveInfinity);
     }
+
+    private static PhysicalPlanNode UnderBitmaps(PhysicalPlanNode node, RelOp op, EngineGroup group, RequiredProperties required, int dop)
+    {
+        var bitmaps = required.Bitmaps;
+        var reduced = node with { EstimatedRows = bitmaps.Reduce(group.EstimatedRows) };
+        if (op is RelGet && required.PreferBatchMode && IsRowstoreScan(node, group) && bitmaps.Total < 0)
+        {
+            var saved = group.BaseRows * CostConstants.BatchScanUnderBitmapCpuSavingPerRow / (node.IsParallel ? Math.Max(1, dop) : 1);
+            reduced = reduced with { Cost = reduced.Cost with { CpuCost = reduced.Cost.CpuCost - saved, SubtreeCost = reduced.Cost.SubtreeCost - saved } };
+        }
+
+        if (op is not RelGet { OutputCols.Count: > 0 } get || !bitmaps.ProbeFilterTables.Contains(get.OutputCols[0]))
+        {
+            return reduced;
+        }
+
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.Filter,
+            "Filter (Bitmap Probe)",
+            reduced.EstimatedRows,
+            reduced.AverageRowBytes,
+            reduced.Cost with { IoCost = 0.0, CpuCost = 0.0, SubtreeIoCost = reduced.Cost.EffectiveSubtreeIoCost },
+            [reduced])
+        {
+            IsParallel = reduced.IsParallel,
+            IsBatchMode = reduced.IsBatchMode,
+            DeliveredColumns = reduced.DeliveredColumns,
+            DeliveredOrder = reduced.DeliveredOrder,
+            ActiveRowGoal = reduced.ActiveRowGoal,
+        };
+    }
+
+    private static bool IsRowstoreScan(PhysicalPlanNode node, EngineGroup group) =>
+        node is { Children.Count: 0, Kind: PhysicalOperatorKind.TableScan or PhysicalOperatorKind.ClusteredIndexScan or PhysicalOperatorKind.IndexScan }
+        && !Rules.EngineAccessHelper.HasColumnstoreAccess(group);
 
     private static bool Repeats(RequiredProperties required) =>
         required.Context is { } context && context.GoalRewinds + context.GoalRebinds > 0.0;

@@ -185,7 +185,7 @@ internal sealed partial class WalkHistogram
         or SqlTypeCategory.Bit
         or SqlTypeCategory.Timestamp);
 
-    public static WalkHistogram? Build(CatalogStatisticsInfo stat, SqlType? type)
+    public static WalkHistogram? Build(CatalogStatisticsInfo stat, SqlType? type, bool wideBinaryKeys = false)
     {
         ArgumentNullException.ThrowIfNull(stat);
         if (!IsSupportedKeyType(type))
@@ -211,7 +211,7 @@ internal sealed partial class WalkHistogram
             return null;
         }
 
-        if (!TryClassifyKeys(keyed, type!, out var kind))
+        if (!TryClassifyKeys(keyed, type!, wideBinaryKeys, out var kind))
         {
             return null;
         }
@@ -290,7 +290,11 @@ internal sealed partial class WalkHistogram
     private static bool IsNumericKey(object value) =>
         value is byte or short or int or long or decimal or double or float or DateTime or TimeSpan;
 
-    private static bool TryClassifyKeys(List<(object Key, CatalogHistogramStep Step)> keyed, SqlType type, out WalkKeyKind kind)
+    private static bool TryClassifyKeys(
+        List<(object Key, CatalogHistogramStep Step)> keyed,
+        SqlType type,
+        bool wideBinaryKeys,
+        out WalkKeyKind kind)
     {
         kind = WalkKeyKind.Unsupported;
         if (keyed[0].Key is not string)
@@ -309,6 +313,19 @@ internal sealed partial class WalkHistogram
         }
 
         var texts = keyed.Select(entry => (string)entry.Key).ToList();
+        if (wideBinaryKeys
+            && EngineSqlSortOrder.WideBinarySortIdOf(type) is { } wideId
+            && !texts.Any(static text => text.Any(char.IsSurrogate)))
+        {
+            for (var i = 0; i < keyed.Count; i++)
+            {
+                keyed[i] = (new SqlSortString(texts[i], wideId), keyed[i].Step);
+            }
+
+            kind = WalkKeyKind.SortOrderString;
+            return true;
+        }
+
         var sortId = type.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar ? EngineSqlSortOrder.SortKeyIdOf(type.Collation) : null;
         if (sortId is { } id
             && EngineSqlSortOrder.IsModelledKeyOrder(id)
@@ -1038,16 +1055,16 @@ internal sealed class EngineHistogramJoinWalk
         if (search.Value is not SqlSortString searchText
             || lower.Value is not SqlSortString lowerText
             || upper.Value is not SqlSortString upperText
-            || !EngineSqlSortOrder.TryRawBytes(searchText.Text, true, out var valueBytes)
-            || !EngineSqlSortOrder.TryRawBytes(lowerText.Text, true, out var lowBytes)
-            || !EngineSqlSortOrder.TryRawBytes(upperText.Text, true, out var highBytes))
+            || !searchText.TryKeyBytes(true, out var valueBytes)
+            || !lowerText.TryKeyBytes(true, out var lowBytes)
+            || !upperText.TryKeyBytes(true, out var highBytes))
         {
             return false;
         }
 
         var outcome = EngineSqlSortOrder.InterpolationOutcome.Unsupported;
         double interpolated = 0.0;
-        if (searchText.SortId == EngineSqlSortOrder.BinarySortId)
+        if (searchText.SortId is EngineSqlSortOrder.BinarySortId or EngineSqlSortOrder.WideBinarySortId or EngineSqlSortOrder.WideBinary2SortId)
         {
             outcome = EngineSqlSortOrder.InterpolateBinary(lowBytes, valueBytes, highBytes, out interpolated);
         }

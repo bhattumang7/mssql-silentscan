@@ -28,6 +28,18 @@ public sealed class SelfReferencingDmlScannerTests
         return SelfReferencingDmlScanner.Scan(result, catalog, viewExpansionMap);
     }
 
+    [Theory]
+    [InlineData("CREATE TABLE dbo.P (A INT NOT NULL);")]
+    [InlineData("CREATE TABLE dbo.P (A INT NOT NULL, B VARCHAR(MAX) NULL);")]
+    [InlineData("CREATE TABLE dbo.P (A INT NOT NULL); CREATE CLUSTERED COLUMNSTORE INDEX CS ON dbo.P;")]
+    public void PlanProtectionIsNotStatedWhenTheDecisionIsDeclined(string ddl)
+    {
+        var findings = Scan(ddl + Environment.NewLine + "GO" + Environment.NewLine + "INSERT INTO dbo.P (A) SELECT A FROM dbo.P;");
+
+        var finding = Assert.Single(findings);
+        Assert.Null(finding.PlanProtection);
+    }
+
     [Fact]
     public void InsertHoleFillingWithNotExists_Fires()
     {

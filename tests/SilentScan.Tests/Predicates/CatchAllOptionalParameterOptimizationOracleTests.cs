@@ -38,6 +38,22 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         CREATE PROCEDURE dbo.FindByEither @a INT = NULL, @b INT = NULL AS
             SELECT Id, Pad FROM dbo.Pair WHERE (A = @a OR @a IS NULL) AND (B = @b OR @b IS NULL);
         GO
+        CREATE TABLE dbo.Few (Id INT NOT NULL, A INT NOT NULL);
+        GO
+        INSERT INTO dbo.Few (Id, A) SELECT TOP (9000) Id, A FROM dbo.Wide ORDER BY Id;
+        CREATE INDEX IX_Few_A ON dbo.Few(A);
+        UPDATE STATISTICS dbo.Few WITH FULLSCAN;
+        GO
+        CREATE PROCEDURE dbo.FindInFew @p INT = NULL AS SELECT Id FROM dbo.Few WHERE (A = @p OR @p IS NULL);
+        GO
+        CREATE TABLE dbo.Lopsided (Id INT NOT NULL, A INT NOT NULL);
+        GO
+        INSERT INTO dbo.Lopsided (Id, A) SELECT Id, CASE WHEN Id <= 200000 THEN 1 ELSE Id END FROM dbo.Wide;
+        CREATE INDEX IX_Lopsided_A ON dbo.Lopsided(A);
+        UPDATE STATISTICS dbo.Lopsided WITH FULLSCAN;
+        GO
+        CREATE PROCEDURE dbo.FindInLopsided @p INT = NULL AS SELECT Id FROM dbo.Lopsided WHERE (A = @p OR @p IS NULL);
+        GO
         CREATE TABLE dbo.Sink (Id INT NOT NULL);
         GO
         CREATE PROCEDURE dbo.UpdateByA @p INT = NULL AS UPDATE dbo.Wide SET Id = Id WHERE (A = @p OR @p IS NULL);
@@ -196,7 +212,7 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         var report = await EngineAuthoritativeScan.ScanOnAsync(
             "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;\nGO\n" + Ddl, Options, null);
         var reported = report.FindingsByRuleId.Values.SelectMany(group => group).OfType<CatchAllPredicateFinding>()
-            .Where(f => f.SourcePath.Contains("Find", StringComparison.Ordinal))
+            .Where(f => f.SourcePath.Contains("FindByEither", StringComparison.Ordinal))
             .Select(f => f.ParameterName)
             .Order(StringComparer.Ordinal);
 
@@ -211,6 +227,30 @@ public sealed partial class CatchAllOptionalParameterOptimizationOracleTests : I
         var parameterReads = await LogicalReadsAsync(170, "EXEC dbo.FindByA @p = 7;");
 
         Assert.True(variableReads > parameterReads * 5, $"local variable read {variableReads} pages, parameter read {parameterReads}");
+    }
+
+    [Theory]
+    [InlineData("dbo.FindInFew", "7", false)]
+    [InlineData("dbo.FindInFew", "NULL", false)]
+    [InlineData("dbo.FindInLopsided", "1", false)]
+    [InlineData("dbo.FindInLopsided", "300000", true)]
+    [InlineData("dbo.FindInLopsided", "NULL", true)]
+    public async Task AtCompat170_TheRowCountAndTheFirstValueDecideTheDispatcher(string procedure, string value, bool dispatched)
+    {
+        Assert.Equal(dispatched, await PlanDispatchesOnOptionalParameterAsync(170, $"EXEC {procedure} @p = {value};"));
+    }
+
+    [Fact]
+    public async Task ATableTheEngineBuildsNoVariantsFor_IsStillReportedAtCompat170()
+    {
+        var report = await EngineAuthoritativeScan.ScanOnAsync(
+            "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 170;\nGO\n" + Ddl, Options, null);
+        var findings = report.FindingsByRuleId.Values.SelectMany(group => group).OfType<CatchAllPredicateFinding>().ToList();
+
+        Assert.Contains(findings, finding => finding.TableQualifiedName.EndsWith("Few", StringComparison.Ordinal));
+        Assert.Contains(findings, finding => finding.TableQualifiedName.EndsWith("Lopsided", StringComparison.Ordinal));
+        Assert.DoesNotContain(findings, finding => finding.TableQualifiedName.EndsWith("Wide", StringComparison.Ordinal)
+            && finding.SourcePath.Contains("FindByA", StringComparison.Ordinal));
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"Table '(\w+)'\. Scan count \d+, logical reads (\d+)")]

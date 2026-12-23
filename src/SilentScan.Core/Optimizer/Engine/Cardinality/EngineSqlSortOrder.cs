@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using SilentScan.Core.TypeInference;
 
@@ -9,8 +10,15 @@ internal sealed class EngineSqlSortOrder
     private const int KeyCapacity = 0xff;
     private const int SpaceCode = 0x20;
     private const int MaxVarcharBytes = 0x20;
+    public const int MaxInterpolatedBytes = MaxVarcharBytes;
     public const int MaxComparedBytes = 0x40;
     public const int BinarySortId = -1;
+
+    public const int WideBinarySortId = -2;
+
+    public const int WideBinary2SortId = -3;
+
+    public const int MaxInterpolatedWideBytes = 0x40;
 
     private static readonly Dictionary<int, EngineSqlSortOrder> Orders = LoadEmbedded();
 
@@ -46,6 +54,16 @@ internal sealed class EngineSqlSortOrder
             _ => 0,
         };
         return sortId != 0 && Orders.ContainsKey(sortId) ? sortId : null;
+    }
+
+    public static int? WideBinarySortIdOf(SqlType columnType)
+    {
+        if (!columnType.IsUnicodeString || SortKeyIdOf(columnType.Collation) != BinarySortId)
+        {
+            return null;
+        }
+
+        return columnType.Collation!.Name.Contains("BIN2", StringComparison.OrdinalIgnoreCase) ? WideBinary2SortId : WideBinarySortId;
     }
 
     public static int? SortKeyIdOf(Collation? collation)
@@ -182,6 +200,14 @@ internal sealed class EngineSqlSortOrder
             return new SqlSortString(left, sortId).CompareTo(new SqlSortString(right, sortId));
         }
 
+        if (columnType is { IsUnicodeString: true, Collation: { } collation }
+            && WindowsSortCompare.TryOptions(collation.Name, out var options)
+            && WindowsSortWeights.Source.Find(options.Version) is { } weights
+            && WindowsSortCompare.TryCompare(weights, options, left, right, out var sign))
+        {
+            return sign;
+        }
+
         throw new UnmodeledEstimateException("Ordering string constants on a column whose collation has no modelled sort order is not modelled.");
     }
 
@@ -190,7 +216,7 @@ internal sealed class EngineSqlSortOrder
         && SortKeyIdOf(columnType.Collation) == BinarySortId
         && !text.Any(char.IsSurrogate);
 
-    private static int CompareWideBinary2(string left, string right)
+    internal static int CompareWideBinary2(string left, string right)
     {
         for (var i = 0; i < Math.Max(left.Length, right.Length); i++)
         {
@@ -205,7 +231,7 @@ internal sealed class EngineSqlSortOrder
         return 0;
     }
 
-    private static int CompareWideBinary(string left, string right)
+    internal static int CompareWideBinary(string left, string right)
     {
         var trimmedLeft = left.TrimEnd(' ');
         var trimmedRight = right.TrimEnd(' ');
@@ -398,6 +424,189 @@ internal sealed class EngineSqlSortOrder
             entry => new EngineSqlSortOrder(Convert.FromHexString(entry.Value["direct"]), Convert.FromHexString(entry.Value["smel"])));
     }
 
+    public static bool TryInterpolateLegacy(int sortId, byte[] low, byte[] value, byte[] high, out double fraction)
+    {
+        fraction = 0.5;
+        EngineSqlSortOrder? order = null;
+        if (sortId != BinarySortId && !TryGet(sortId, out order))
+        {
+            return false;
+        }
+
+        var shortest = Math.Min(low.Length, Math.Min(high.Length, value.Length));
+        if (low.AsSpan(0, shortest).SequenceEqual(high.AsSpan(0, shortest)))
+        {
+            return true;
+        }
+
+        if (order is not null)
+        {
+            var padded = Math.Max(low.Length, Math.Max(high.Length, value.Length));
+            low = order.Normalize(low, padded);
+            value = order.Normalize(value, padded);
+            high = order.Normalize(high, padded);
+        }
+
+        fraction = AccumulatedFraction(low, value, high);
+        return true;
+    }
+
+    private static double AccumulatedFraction(byte[] low, byte[] value, byte[] high)
+    {
+        var limit = Math.Min(low.Length, Math.Min(high.Length, value.Length));
+        var index = 0;
+        while (index < limit && low[index] == high[index])
+        {
+            if (value[index] != low[index])
+            {
+                return 0.5;
+            }
+
+            index++;
+        }
+
+        if (index == limit || low[index] >= high[index])
+        {
+            return 0.5;
+        }
+
+        var lowNumber = 0.0;
+        var highNumber = 0.0;
+        var valueNumber = 0.0;
+        for (var taken = 0; index < limit && taken < 8; index++, taken++)
+        {
+            lowNumber = lowNumber * 256.0 + low[index];
+            highNumber = highNumber * 256.0 + high[index];
+            valueNumber = valueNumber * 256.0 + value[index];
+        }
+
+        if (lowNumber > valueNumber)
+        {
+            return 0.0;
+        }
+
+        return valueNumber > highNumber || lowNumber >= highNumber ? 1.0 : (valueNumber - lowNumber) / (highNumber - lowNumber);
+    }
+
+    public bool TryPreviousCharacter(byte character, out byte previous)
+    {
+        var weight = IsDirect(character) ? DirectValue(character) : SmallestContractionWeight(character);
+        var best = -1;
+        var bestWeight = 0u;
+        for (var code = 0; code < 256; code++)
+        {
+            var candidate = DirectValue(code);
+            if (IsDirect(code) && (byte)candidate < (byte)weight && (best < 0 || IsBelow(bestWeight, candidate)))
+            {
+                best = code;
+                bestWeight = candidate;
+            }
+        }
+
+        previous = (byte)Math.Max(best, 0);
+        return best >= 0;
+    }
+
+    public bool TryNextCharacter(byte character, out byte next)
+    {
+        var successor = IsDirect(character)
+            ? (int)(DirectValue(character) >> 24)
+            : GreatestContractionSuccessor(character);
+        next = (byte)successor;
+        return successor != 0;
+    }
+
+    private static bool IsBelow(uint left, uint right) =>
+        (byte)left < (byte)right || ((byte)left == (byte)right && (byte)(left >> 8) < (byte)(right >> 8));
+
+    private IEnumerable<uint> ContractionWeights(byte character)
+    {
+        var index = (int)(DirectValue(character) >> 24);
+        while (index != 0xff)
+        {
+            var offset = index * 12;
+            var kind = _smel[offset + 1];
+            if (kind is not (0 or 1 or 3))
+            {
+                throw new UnmodeledEstimateException("A sort order contraction entry of an unknown kind is not modelled.");
+            }
+
+            yield return BitConverter.ToUInt32(_smel, offset + (kind == 1 ? 8 : 4));
+            index = _smel[offset];
+        }
+    }
+
+    private uint SmallestContractionWeight(byte character)
+    {
+        var smallest = DirectValue(character);
+        var found = false;
+        foreach (var weight in ContractionWeights(character))
+        {
+            if (!found || IsBelow(weight, smallest))
+            {
+                smallest = weight;
+                found = true;
+            }
+        }
+
+        return smallest;
+    }
+
+    private int GreatestContractionSuccessor(byte character)
+    {
+        var successor = 0x100;
+        var greatest = 0u;
+        foreach (var weight in ContractionWeights(character))
+        {
+            if (successor == 0)
+            {
+                continue;
+            }
+
+            var candidate = (int)(weight >> 24);
+            if (candidate == 0)
+            {
+                successor = 0;
+                continue;
+            }
+
+            var candidateWeight = WeightOf(candidate);
+            if (successor == 0x100
+                || ((byte)candidateWeight == (byte)greatest
+                    ? (ushort)candidateWeight > (ushort)greatest
+                    : (byte)candidateWeight > (byte)greatest))
+            {
+                successor = candidate;
+                greatest = candidateWeight;
+            }
+        }
+
+        return successor & 0xff;
+    }
+
+    private uint WeightOf(int code)
+    {
+        if (IsDirect(code))
+        {
+            return DirectValue(code);
+        }
+
+        var index = (int)(DirectValue(code) >> 24);
+        while (index != 0xff)
+        {
+            var offset = index * 12;
+            var kind = _smel[offset + 1];
+            if (kind != 1)
+            {
+                return kind is 0 or 3 ? BitConverter.ToUInt32(_smel, offset + 4) : 0u;
+            }
+
+            index = _smel[offset];
+        }
+
+        return 0u;
+    }
+
     private uint DirectValue(int code) => BitConverter.ToUInt32(_direct, code * 4);
 
     private bool IsDirect(int code) => _direct[code * 4 + 2] != 0;
@@ -486,20 +695,55 @@ internal sealed class EngineSqlSortOrder
     }
 }
 
-internal readonly record struct SqlSortString(string Text, int SortId) : IComparable<SqlSortString>, IComparable
+internal readonly record struct SqlSortString(string Text, int SortId, byte[]? Bytes = null) : IComparable<SqlSortString>, IComparable
 {
+    public static SqlSortString FromBytes(byte[] bytes, int sortId) =>
+        new(Convert.ToHexString(bytes), sortId, bytes);
+
+    public bool TryKeyBytes(bool truncateToInterpolationWidth, out byte[] bytes)
+    {
+        if (SortId is EngineSqlSortOrder.WideBinarySortId or EngineSqlSortOrder.WideBinary2SortId)
+        {
+            var units = MemoryMarshal.AsBytes(Text.AsSpan());
+            bytes = truncateToInterpolationWidth && units.Length > EngineSqlSortOrder.MaxInterpolatedWideBytes
+                ? units[..EngineSqlSortOrder.MaxInterpolatedWideBytes].ToArray()
+                : units.ToArray();
+            return true;
+        }
+
+        if (Bytes is null)
+        {
+            return EngineSqlSortOrder.TryRawBytes(Text, truncateToInterpolationWidth, out bytes);
+        }
+
+        bytes = truncateToInterpolationWidth && Bytes.Length > EngineSqlSortOrder.MaxInterpolatedBytes
+            ? Bytes[..EngineSqlSortOrder.MaxInterpolatedBytes]
+            : Bytes;
+        return true;
+    }
+
     public int CompareTo(SqlSortString other)
     {
+        if (SortId == EngineSqlSortOrder.WideBinarySortId)
+        {
+            return EngineSqlSortOrder.CompareWideBinary(Text, other.Text);
+        }
+
+        if (SortId == EngineSqlSortOrder.WideBinary2SortId)
+        {
+            return EngineSqlSortOrder.CompareWideBinary2(Text, other.Text);
+        }
+
         if (SortId == EngineSqlSortOrder.BinarySortId
-            && EngineSqlSortOrder.TryRawBytes(Text, false, out var binaryLeft)
-            && EngineSqlSortOrder.TryRawBytes(other.Text, false, out var binaryRight))
+            && TryKeyBytes(false, out var binaryLeft)
+            && other.TryKeyBytes(false, out var binaryRight))
         {
             return EngineSqlSortOrder.CompareBinary(binaryLeft, binaryRight);
         }
 
         if (!EngineSqlSortOrder.TryGet(SortId, out var order)
-            || !EngineSqlSortOrder.TryRawBytes(Text, false, out var left)
-            || !EngineSqlSortOrder.TryRawBytes(other.Text, false, out var right))
+            || !TryKeyBytes(false, out var left)
+            || !other.TryKeyBytes(false, out var right))
         {
             return string.Compare(Text, other.Text, StringComparison.OrdinalIgnoreCase);
         }

@@ -40,6 +40,14 @@ public sealed class ConstraintDefinitionNode(ConstraintKind kind) : TableDefinit
 
     public bool IgnoreDuplicateKey { get; init; }
 
+    public bool Columnstore { get; init; }
+
+    public bool Hash { get; init; }
+
+    public string? TargetColumn { get; set; }
+
+    public Microsoft.SqlServer.TransactSql.ScriptDom.ScalarExpression? DefaultExpression { get; init; }
+
     public bool NotNull { get; init; }
 
     public List<string>? KeyColumns { get; set; }

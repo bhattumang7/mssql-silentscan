@@ -62,7 +62,8 @@ public sealed record RelGroupBy(
     bool HasMinMaxOrDistinctAggregate = false,
     bool AllAggregatesInvariantToDuplicates = false,
     EquatableList<EquatableList<ColRefId>>? GroupingSets = null,
-    bool HasMinMaxOverStringOrBinary = false) : RelOp;
+    bool HasMinMaxOverStringOrBinary = false,
+    EquatableList<GroupByAggregate>? Aggregates = null) : RelOp;
 
 public sealed record RelSort(RelOp Child, EquatableList<ColRefSortKey> OrderBy) : RelOp;
 

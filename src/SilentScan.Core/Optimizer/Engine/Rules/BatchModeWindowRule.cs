@@ -37,7 +37,7 @@ public sealed class BatchModeWindowRule : IEngineRule
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
         var sortOrder = WindowSortHelper.BuildRequiredOrder(seq, context.RequiredProperties);
-        var childPlan = context.OptimizeChild(childId, new RequiredProperties(sortOrder, parallel, PreferBatchMode: true));
+        var childPlan = context.OptimizeChild(childId, context.ForInput(new RequiredProperties(sortOrder, parallel, PreferBatchMode: true), PhysicalOperatorKind.WindowAggregate));
         if (childPlan is null)
         {
             yield break;

@@ -311,7 +311,7 @@ internal sealed class EngineStringSummary
         }
     }
 
-    internal static int ElementLength(char[] pattern, int index)
+    private static int ElementLength(char[] pattern, int index)
     {
         if (pattern[index] != '[')
         {

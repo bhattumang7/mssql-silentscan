@@ -34,9 +34,9 @@ public static class QueryNormalizer
         }
 
         current = JoinEliminator.Eliminate(current, colTable, catalog);
-        current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
+        current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
         current = UnusedAggregateRemoval.Apply(current, colTable);
-        current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols);
+        current = PruneUnusedColumns(current, LogicalPropertyDeriver.Derive(current, colTable).OutputCols, colTable);
         current = SimplifyRedundantOps(current, colTable);
         return current;
     }
@@ -572,7 +572,8 @@ public static class QueryNormalizer
                     foreach (var c in conjuncts)
                     {
                         var used = c.UsedColRefs();
-                        if (!used.IsEmpty && used.IsSubsetOf(gbSet) && IsSafeProjectExpressionForPushdown(c))
+                        if (!used.IsEmpty && used.IsSubsetOf(gbSet) && IsSafeProjectExpressionForPushdown(c)
+                            && CanCrossGroupBy(c, gb, gbSet, colTable))
                         {
                             push.Add(c);
                         }
@@ -746,8 +747,14 @@ public static class QueryNormalizer
 
     private static bool IsEmptyJoin(RelOp left, RelOp right, RelJoin join, ColRefTable colTable, DatabaseCatalog? catalog)
     {
-        var combined = ExtractSubtreeConstraints(left, colTable, catalog)
-            .Intersect(ExtractSubtreeConstraints(right, colTable, catalog));
+        var rightSide = join.Kind == JoinKind.LeftSemi ? WithoutExistenceProjections(right) : right;
+        var leftColumns = LogicalPropertyDeriver.Derive(left, colTable).OutputCols;
+        var rightColumns = LogicalPropertyDeriver.Derive(rightSide, colTable).OutputCols;
+        var leftConstraints = ExtractSubtreeConstraints(left, colTable, catalog);
+        var rightConstraints = ExtractSubtreeConstraints(rightSide, colTable, catalog);
+        var combined = join.IsApply
+            ? ConstraintProperty.DeriveApply(leftConstraints, rightConstraints, JoinKind.Inner, leftColumns, rightColumns)
+            : leftConstraints.Intersect(rightConstraints);
         if (combined.IsContradiction)
         {
             return true;
@@ -766,7 +773,7 @@ public static class QueryNormalizer
         {
             combined = combined.Intersect(ConstraintProperty.ExtractFromScalar(
                 residual,
-                LogicalPropertyDeriver.Derive(left, colTable).OutputCols.Union(LogicalPropertyDeriver.Derive(right, colTable).OutputCols),
+                leftColumns.Union(rightColumns),
                 eq,
                 colTable));
         }
@@ -789,6 +796,8 @@ public static class QueryNormalizer
         RelSort sort => ExtractSubtreeConstraints(sort.Child, colTable, catalog),
         RelTop top => ExtractSubtreeConstraints(top.Child, colTable, catalog),
         RelSpool spool => ExtractSubtreeConstraints(spool.Child, colTable, catalog),
+        RelJoin { IsApply: true, Kind: JoinKind.Inner or JoinKind.LeftSemi or JoinKind.LeftOuter or JoinKind.LeftAntiSemi } apply =>
+            ExtractApplyConstraints(apply, colTable, catalog),
         RelJoin { Kind: JoinKind.Inner or JoinKind.LeftSemi or JoinKind.RightSemi } join =>
             ExtractSubtreeConstraints(join.Left, colTable, catalog)
                 .Intersect(ExtractSubtreeConstraints(join.Right, colTable, catalog)),
@@ -802,6 +811,25 @@ public static class QueryNormalizer
             ExtractUnionConstraints(union, colTable, catalog),
         _ => ConstraintProperty.Empty,
     };
+
+    private static RelOp WithoutExistenceProjections(RelOp op) => op switch
+    {
+        RelProject project => WithoutExistenceProjections(project.Child),
+        RelSort sort => WithoutExistenceProjections(sort.Child),
+        RelTop top => WithoutExistenceProjections(top.Child),
+        _ => op,
+    };
+
+    private static ConstraintProperty ExtractApplyConstraints(RelJoin apply, ColRefTable colTable, DatabaseCatalog? catalog)
+    {
+        var inner = apply.Kind is JoinKind.LeftSemi or JoinKind.LeftAntiSemi ? WithoutExistenceProjections(apply.Right) : apply.Right;
+        return ConstraintProperty.DeriveApply(
+            ExtractSubtreeConstraints(apply.Left, colTable, catalog),
+            ExtractSubtreeConstraints(inner, colTable, catalog),
+            apply.Kind,
+            LogicalPropertyDeriver.Derive(apply.Left, colTable).OutputCols,
+            LogicalPropertyDeriver.Derive(inner, colTable).OutputCols);
+    }
 
     private static ConstraintProperty ExtractProjectConstraints(RelProject proj, ColRefTable colTable, DatabaseCatalog? catalog)
     {
@@ -980,7 +1008,7 @@ public static class QueryNormalizer
             : new RelProject(surviving, EquatableList.From(outputCols), EquatableList.From(assignments));
     }
 
-    private static RelOp PruneUnusedColumns(RelOp op, ColRefSet requiredAbove)
+    private static RelOp PruneUnusedColumns(RelOp op, ColRefSet requiredAbove, ColRefTable colTable)
     {
         switch (op)
         {
@@ -1001,7 +1029,7 @@ public static class QueryNormalizer
             }
 
             case RelSelect sel:
-                return sel with { Child = PruneUnusedColumns(sel.Child, requiredAbove.Union(sel.Predicate.UsedColRefs())) };
+                return sel with { Child = PruneUnusedColumns(sel.Child, requiredAbove.Union(sel.Predicate.UsedColRefs()), colTable) };
 
             case RelProject proj:
             {
@@ -1023,7 +1051,7 @@ public static class QueryNormalizer
 
                 return proj with
                 {
-                    Child = PruneUnusedColumns(proj.Child, req),
+                    Child = PruneUnusedColumns(proj.Child, req, colTable),
                     OutputCols = EquatableList.From(keptOutputs),
                     Assignments = EquatableList.From(keptAssignments),
                 };
@@ -1050,13 +1078,14 @@ public static class QueryNormalizer
 
                 return join with
                 {
-                    Left = PruneUnusedColumns(join.Left, leftReq),
-                    Right = PruneUnusedColumns(join.Right, rightReq),
+                    Left = PruneUnusedColumns(join.Left, leftReq, colTable),
+                    Right = PruneUnusedColumns(join.Right, rightReq, colTable),
                 };
             }
 
-            case RelGroupBy gb:
+            case RelGroupBy source:
             {
+                var gb = CountNotNullColumnsAsRows(source, colTable);
                 var keptOutputs = requiredAbove.IsEmpty
                     ? ColRefSet.From(gb.OutputCols)
                     : ColRefSet.From(gb.OutputCols).Intersect(requiredAbove);
@@ -1066,7 +1095,7 @@ public static class QueryNormalizer
                     req = req.Union(ColRefSet.From(aggInputs));
                 }
 
-                return gb with { Child = PruneUnusedColumns(gb.Child, req) };
+                return gb with { Child = PruneUnusedColumns(gb.Child, req, colTable) };
             }
 
             case RelSort sort:
@@ -1077,7 +1106,7 @@ public static class QueryNormalizer
                     req = req.Add(k.ColRef);
                 }
 
-                return sort with { Child = PruneUnusedColumns(sort.Child, req) };
+                return sort with { Child = PruneUnusedColumns(sort.Child, req, colTable) };
             }
 
             case RelSequenceProject seq:
@@ -1093,11 +1122,11 @@ public static class QueryNormalizer
                     req = req.Union(ColRefSet.From(seqInputs));
                 }
 
-                return seq with { Child = PruneUnusedColumns(seq.Child, req) };
+                return seq with { Child = PruneUnusedColumns(seq.Child, req, colTable) };
             }
 
             case RelTop top:
-                return top with { Child = PruneUnusedColumns(top.Child, requiredAbove) };
+                return top with { Child = PruneUnusedColumns(top.Child, requiredAbove, colTable) };
 
             case RelUnionAll union:
             {
@@ -1114,17 +1143,47 @@ public static class QueryNormalizer
 
                 return union with
                 {
-                    Left = PruneUnusedColumns(union.Left, leftReq),
-                    Right = PruneUnusedColumns(union.Right, rightReq),
+                    Left = PruneUnusedColumns(union.Left, leftReq, colTable),
+                    Right = PruneUnusedColumns(union.Right, rightReq, colTable),
                 };
             }
 
             case RelSpool spool:
-                return spool with { Child = PruneUnusedColumns(spool.Child, ColRefSet.From(spool.OutputCols)) };
+                return spool with { Child = PruneUnusedColumns(spool.Child, ColRefSet.From(spool.OutputCols), colTable) };
 
             default:
                 return op;
         }
+    }
+
+    private static RelGroupBy CountNotNullColumnsAsRows(RelGroupBy gb, ColRefTable colTable)
+    {
+        if (gb.Aggregates is not { Count: > 0 } aggregates)
+        {
+            return gb;
+        }
+
+        var notNull = LogicalPropertyDeriver.Derive(gb.Child, colTable).NotNullCols;
+        bool CountsRows(GroupByAggregate aggregate) => aggregate is { IsDistinct: false, Name: "COUNT" or "COUNT_BIG", Argument: ScaColRef column }
+            && notNull.Contains(column.ColRef);
+
+        if (!aggregates.Any(CountsRows))
+        {
+            return gb;
+        }
+
+        var dropped = ColRefSet.From(aggregates.Where(CountsRows).Select(a => ((ScaColRef)a.Argument!).ColRef));
+        var rewritten = EquatableList.From(aggregates.Select(a => CountsRows(a) ? a with { Argument = null } : a).Distinct());
+        foreach (var argument in rewritten.Select(a => a.Argument).OfType<ScalarOp>())
+        {
+            dropped = dropped.Except(argument.UsedColRefs());
+        }
+
+        return gb with
+        {
+            Aggregates = rewritten,
+            AggInputCols = gb.AggInputCols is { } inputs ? EquatableList.From(inputs.Where(c => !dropped.Contains(c))) : null,
+        };
     }
 
     private static RelOp SimplifyRedundantOps(RelOp op, ColRefTable colTable)
@@ -1334,6 +1393,16 @@ public static class QueryNormalizer
 
         return false;
     }
+
+    private static bool CanCrossGroupBy(ScalarOp conjunct, RelGroupBy groupBy, ColRefSet groupingColumns, ColRefTable colTable) =>
+        !groupBy.HasAggregateExpressions
+        || groupBy.Aggregates is { Count: 0 }
+        || HasLikeRange(conjunct)
+        || !CollateUnequalColumns.Derive(conjunct, colTable).Overlaps(groupingColumns);
+
+    private static bool HasLikeRange(ScalarOp conjunct) =>
+        conjunct is ScaLike { IsNot: false, Column: ScaColRef, Pattern: ScaConst { Value: string { Length: > 0 } pattern } }
+        && pattern[0] is not ('%' or '_' or '[');
 
     private static bool CanPushConjunctThroughProject(ScalarOp conjunct, IReadOnlyDictionary<ColRefId, ScalarOp> assignMap)
     {

@@ -75,6 +75,18 @@ public sealed class MergeJoinCostModelTests
         Assert.True(ungated.Last.Io > 0.0);
     }
 
+    [Theory]
+    [InlineData(160, 0.313)]
+    [InlineData(170, 0.0)]
+    public void ManyToMany_WithUniqueRightKeys_MatchesTheServerIoAtEachLevel(int compatibilityLevel, double io)
+    {
+        var local = MergeJoinCostModel.LocalCost(
+            Input(1, true, 10000, 1000, 10000, 1000, 1000) with { RightRowBytes = 15, CompatibilityLevel = compatibilityLevel });
+
+        Close(io, local.Last.Io);
+        Close(0.0765, local.Last.Cpu);
+    }
+
     [Fact]
     public void GroupLargerThanTheCache_AddsSpillIoPerGroup()
     {
@@ -254,7 +266,7 @@ public sealed class MergeJoinCostModelTests
                 MergeLeftDistinct = 300,
                 MergeRightDistinct = 200,
                 HasResidual = true,
-                MergeWithoutResidual = new JoinWithoutResidualEstimate(output, 0.0, rightAnti),
+                JoinWithoutResidual = new JoinWithoutResidualEstimate(output, 0.0, rightAnti),
             });
 
         var recosted = PlanRegressionAnalyzer.RecostPlan(merge, EmpiricalCardinalityContext.Empty, CostModelContext.Serial());

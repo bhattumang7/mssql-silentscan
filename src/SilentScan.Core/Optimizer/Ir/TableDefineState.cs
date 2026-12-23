@@ -75,6 +75,8 @@ public sealed class TableDefineState
 
     public bool ReservesBigintRowSpace { get; set; }
 
+    public bool ClusteredColumnstore { get; set; }
+
     public bool GraphNode { get; set; }
 
     public bool GraphEdge { get; set; }

@@ -56,12 +56,16 @@ public sealed class TableDefineColumnCompilation(
 
     private const int LargestInt32Digits = 9;
 
-    public void Compile(IList<ColumnDefinition> columns, bool hasTextImageClause, bool hasFileStreamClause = false)
+    public void Compile(
+        IList<ColumnDefinition> columns,
+        bool hasTextImageClause,
+        bool hasFileStreamClause = false,
+        DefinedRelation? existing = null)
     {
         ArgumentNullException.ThrowIfNull(columns);
         var declared = new HashSet<string>(names);
         var computed = new List<(ColumnDefinition Column, int ColumnId)>();
-        var regular = 0;
+        var regular = state.ColumnCount;
         foreach (var column in columns)
         {
             regular++;
@@ -90,7 +94,7 @@ public sealed class TableDefineColumnCompilation(
         }
 
         TableDefineColumnChecks.ValidateTemporalGeneratedColumns(
-            state, binder, default, () => throw DdlStatementBinder.NotPorted("AlteredRelation"));
+            state, binder, default, () => existing ?? throw DdlStatementBinder.NotPorted("AlteredRelation"));
 
         new TableDefineComputedColumnCompilation(binder, names, state).Compile(computed, declared);
     }

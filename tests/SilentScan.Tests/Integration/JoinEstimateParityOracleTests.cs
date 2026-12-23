@@ -54,6 +54,45 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         CREATE TABLE dbo.WideB (X INT NOT NULL);
         CREATE TABLE dbo.TinyA (X INT NOT NULL, Z INT NOT NULL);
         CREATE TABLE dbo.TinyB (X INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.SkewA (Id INT NOT NULL, K INT NOT NULL);
+        CREATE TABLE dbo.SkewB (Id INT NOT NULL, K INT NOT NULL);
+        CREATE TABLE dbo.SkewKey (Id INT NOT NULL, K INT NOT NULL CONSTRAINT UQ_SkewKey UNIQUE);
+        CREATE TABLE dbo.NearDim (Id INT NOT NULL, K INT NOT NULL, Z INT NOT NULL);
+        CREATE TABLE dbo.NearFact (Id INT NOT NULL, K INT NOT NULL);
+        CREATE TABLE dbo.TA (Id INT NOT NULL, D DATE NOT NULL, M DECIMAL(9,2) NOT NULL, S VARCHAR(12) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, G BIGINT NOT NULL);
+        CREATE TABLE dbo.TB (Id INT NOT NULL, D DATE NOT NULL, M DECIMAL(9,2) NOT NULL, S VARCHAR(12) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL, G BIGINT NOT NULL);
+        GO
+        WITH N AS (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.SkewA SELECT n, CASE WHEN n <= 3000 THEN 1 ELSE n END FROM N;
+        WITH N AS (SELECT TOP (8000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.SkewB SELECT n, CASE WHEN n <= 500 THEN 1 ELSE n END FROM N;
+        WITH N AS (SELECT TOP (8000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.SkewKey SELECT n, n FROM N;
+        WITH N AS (SELECT TOP (1001) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.NearDim SELECT n, CASE WHEN n = 1001 THEN 1 ELSE n END, n % 10 FROM N;
+        WITH N AS (SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.NearFact SELECT n, n % 500 + 1 FROM N;
+        GO
+        CREATE STATISTICS S_SkewA_K ON dbo.SkewA (K) WITH FULLSCAN;
+        CREATE STATISTICS S_SkewB_K ON dbo.SkewB (K) WITH FULLSCAN;
+        UPDATE STATISTICS dbo.SkewKey WITH FULLSCAN;
+        CREATE STATISTICS S_NearDim_K ON dbo.NearDim (K) WITH FULLSCAN;
+        CREATE STATISTICS S_NearDim_Z ON dbo.NearDim (Z) WITH FULLSCAN;
+        CREATE STATISTICS S_NearFact_K ON dbo.NearFact (K) WITH FULLSCAN;
+        WITH N AS (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.TA SELECT n, DATEADD(DAY, n % 700, '2020-01-01'), (n % 900) * 1.25, 'k' + RIGHT('0000' + CAST(n % 800 AS VARCHAR(5)), 4), n % 600 FROM N;
+        CREATE STATISTICS S_TA_Id ON dbo.TA (Id) WITH FULLSCAN;
+        CREATE STATISTICS S_TA_D ON dbo.TA (D) WITH FULLSCAN;
+        CREATE STATISTICS S_TA_M ON dbo.TA (M) WITH FULLSCAN;
+        CREATE STATISTICS S_TA_S ON dbo.TA (S) WITH FULLSCAN;
+        CREATE STATISTICS S_TA_G ON dbo.TA (G) WITH FULLSCAN;
+        WITH N AS (SELECT TOP (6000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+        INSERT dbo.TB SELECT n, DATEADD(DAY, n % 500, '2020-03-01'), (n % 400) * 2.5, 'k' + RIGHT('0000' + CAST(n % 1000 AS VARCHAR(5)), 4), n % 1500 FROM N;
+        CREATE STATISTICS S_TB_Id ON dbo.TB (Id) WITH FULLSCAN;
+        CREATE STATISTICS S_TB_D ON dbo.TB (D) WITH FULLSCAN;
+        CREATE STATISTICS S_TB_M ON dbo.TB (M) WITH FULLSCAN;
+        CREATE STATISTICS S_TB_S ON dbo.TB (S) WITH FULLSCAN;
+        CREATE STATISTICS S_TB_G ON dbo.TB (G) WITH FULLSCAN;
         GO
         WITH N AS (SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b)
         INSERT dbo.GrowA SELECT n % 100 + 1, n % 10 FROM N;
@@ -542,6 +581,136 @@ public sealed class JoinEstimateParityOracleTests(JoinEstimateDatabase database)
         var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
         var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.New(compatibilityLevel));
         Assert.InRange(ours, server * 0.97 - 0.01, server * 1.03 + 0.01);
+    }
+
+    [Theory]
+    [InlineData(120, false, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K")]
+    [InlineData(170, false, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K")]
+    [InlineData(110, true, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K")]
+    [InlineData(120, false, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewKey b ON a.K = b.K")]
+    [InlineData(170, false, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewKey b ON a.K = b.K")]
+    [InlineData(110, true, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewKey b ON a.K = b.K")]
+    [InlineData(120, false, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K WHERE a.K < 5000")]
+    [InlineData(170, false, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K WHERE a.K < 5000")]
+    [InlineData(110, true, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K WHERE a.K < 5000")]
+    [InlineData(120, false, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K")]
+    [InlineData(170, false, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K")]
+    [InlineData(110, true, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K")]
+    [InlineData(120, false, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3")]
+    [InlineData(170, false, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3")]
+    [InlineData(110, true, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3")]
+    public async Task SkewedAndNearlyUniqueJoinEstimateMatchesServer(int compatibilityLevel, bool legacy, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
+        var options = legacy ? CardinalityModelOptions.Legacy(compatibilityLevel) : CardinalityModelOptions.New(compatibilityLevel);
+        var ours = OurJoinRows(sql, catalog, options);
+        Assert.True(Math.Abs(ours - server) <= (server * 0.03) + 0.01, $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.D = b.D WHERE a.Id < 5000")]
+    public async Task LegacyDateJoinReducedOnAnotherColumnStaysNearTheServerWhileTheWalkIsOpen(int compatibilityLevel, string sql) =>
+        await LegacyFilteredJoinEstimateMatchesServer(compatibilityLevel, sql);
+
+    [Theory]
+    [InlineData(110, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K WHERE a.K < 5000")]
+    [InlineData(170, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K WHERE a.K < 5000")]
+    [InlineData(110, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K WHERE b.K < 5000")]
+    [InlineData(170, "SELECT a.Id, b.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K WHERE b.K < 5000")]
+    [InlineData(110, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3")]
+    [InlineData(110, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3 AND f.K < 200")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z = 3 AND f.K < 200")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z < 3")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z < 9")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K < 200")]
+    [InlineData(170, "SELECT a.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K")]
+    [InlineData(170, "SELECT a.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K WHERE a.K < 5000")]
+    [InlineData(170, "SELECT a.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K WHERE a.Id < 5000")]
+    [InlineData(170, "SELECT a.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K WHERE a.Id < 1000")]
+    [InlineData(170, "SELECT a.Id FROM dbo.SkewA a JOIN dbo.SkewA b ON a.K = b.K WHERE a.K < 5000 AND a.Id < 4000")]
+    [InlineData(170, "SELECT a.Id FROM dbo.SkewA a JOIN dbo.SkewB b ON a.K = b.K WHERE a.K < 5000 AND a.Id < 1000")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K < 100")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K <= 200")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K < 201")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K < 400")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K > 200")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K < 400 AND d.Z < 5")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K < 400 AND d.Z < 9")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K > 100 AND f.K < 300")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K = 7")]
+    [InlineData(170, "SELECT f.Id FROM dbo.NearFact f JOIN dbo.NearDim d ON f.K = d.K WHERE f.K IN (1, 7, 50)")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.D = b.D")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.D = b.D WHERE a.D < '20210101'")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.M = b.M")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.M = b.M WHERE a.M < 500")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.S = b.S")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.S = b.S WHERE a.S < 'k0400'")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.G = b.G")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.G = b.G WHERE a.G < 300")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a WHERE EXISTS (SELECT 1 FROM dbo.TB b WHERE a.G = b.G)")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a WHERE NOT EXISTS (SELECT 1 FROM dbo.TB b WHERE a.G = b.G)")]
+    [InlineData(170, "SELECT b.Id FROM dbo.TB b WHERE NOT EXISTS (SELECT 1 FROM dbo.TA a WHERE a.G = b.G)")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a WHERE EXISTS (SELECT 1 FROM dbo.TB b WHERE a.S = b.S AND b.Id < 100)")]
+    [InlineData(170, "SELECT d.Id FROM dbo.NearDim d LEFT JOIN dbo.NearFact f ON f.K = d.K")]
+    [InlineData(170, "SELECT d.Id FROM dbo.NearDim d LEFT JOIN dbo.NearFact f ON f.K = d.K WHERE d.K > 400 AND d.K < 700")]
+    [InlineData(170, "SELECT d.Id FROM dbo.NearFact f RIGHT JOIN dbo.NearDim d ON f.K = d.K")]
+    [InlineData(170, "SELECT d.Id FROM dbo.NearFact f RIGHT JOIN dbo.NearDim d ON f.K = d.K WHERE d.Z < 3")]
+    [InlineData(170, "SELECT d.Id FROM dbo.NearDim d FULL JOIN dbo.NearFact f ON f.K = d.K")]
+    [InlineData(170, "SELECT d.Id FROM (SELECT Id, K FROM dbo.NearDim WHERE K < 600) d FULL JOIN (SELECT K FROM dbo.NearFact WHERE K > 300) f ON f.K = d.K")]
+    [InlineData(170, "SELECT a.Id FROM dbo.TA a JOIN dbo.TB b ON a.S = b.S WHERE a.Id < 5000")]
+    public async Task LegacyFilteredJoinEstimateMatchesServer(int compatibilityLevel, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(compatibilityLevel));
+        Assert.True(Math.Abs(ours - server) <= (server * 0.03) + 0.01, $"{sql} server={server} ours={ours}");
+    }
+
+    [Theory]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z < 1")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z < 2")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z < 3")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z < 4")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z < 5")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z < 9")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z <= 2")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z <= 3")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z > 2")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z > 3")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z >= 3")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z >= 4")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z > 6")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z BETWEEN 2 AND 5")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z = 2")]
+    [InlineData(110, "SELECT Id FROM dbo.NearDim WHERE Z = 3")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z < 1")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z < 2")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z < 3")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z < 4")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z < 5")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z < 9")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z <= 2")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z <= 3")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z > 2")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z > 3")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z >= 3")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z >= 4")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z > 6")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z BETWEEN 2 AND 5")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z = 2")]
+    [InlineData(170, "SELECT Id FROM dbo.NearDim WHERE Z = 3")]
+    public async Task LegacySingleTableFilterEstimateMatchesServer(int compatibilityLevel, string sql)
+    {
+        var connStr = Options.BuildConnectionString(_databaseName);
+        var catalog = await new LiveCatalogReader(connStr).ReadAsync();
+        var server = await ServerRowsAsync(connStr, $"{sql} OPTION (RECOMPILE, USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION', 'QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_{compatibilityLevel}'));");
+        var ours = OurJoinRows(sql, catalog, CardinalityModelOptions.Legacy(compatibilityLevel));
+        Assert.True(Math.Abs(ours - server) <= (server * 0.0001) + 0.01, $"{sql} server={server} ours={ours}");
     }
 
     internal static double OurJoinRows(string sql, DatabaseCatalog catalog, CardinalityModelOptions options)

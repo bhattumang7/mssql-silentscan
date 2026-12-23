@@ -1,3 +1,4 @@
+using SilentScan.Core.Common;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
@@ -18,6 +19,7 @@ internal static class HashJoinOptionsFactory
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var leftKeys = eqPreds.Select(p => p.LeftCol).ToList();
         var rightKeys = eqPreds.Select(p => p.RightCol).ToList();
+        var carried = EngineMemo.WithJoinColumns(context.Memo.NeededColumns(context.Group.GroupId), join);
         var buildDistinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(
             leftGroup.Stats, leftKeys.Distinct().ToList(), false, context.CeOptions).EstimatedRows;
         return new HashJoinOptions(
@@ -28,12 +30,12 @@ internal static class HashJoinOptionsFactory
             BuildKeysDistinct: leftGroup.Properties.HasUniqueKey(ColRefSet.From(leftKeys)),
             BuildDistinct: buildDistinct,
             BuildDistributionCount: buildDistributionCount,
-            BuildRecordWidth: RecordWidth(leftGroup, context.Memo.ColRefs),
-            ProbeRecordWidth: RecordWidth(rightGroup, context.Memo.ColRefs),
-            FrequentValues: ExtractFrequentValues(eqPreds, leftGroup, rightGroup));
+            BuildRecordWidth: RecordWidth(leftGroup, carried, context.Memo.ColRefs),
+            ProbeRecordWidth: RecordWidth(rightGroup, carried, context.Memo.ColRefs),
+            FrequentValues: context.CeOptions.Estimator == CardinalityEstimator.Legacy ? ExtractFrequentValues(eqPreds, leftGroup, rightGroup) : null);
     }
 
-    private static List<FrequentValuePair>? ExtractFrequentValues(
+    internal static List<FrequentValuePair>? ExtractFrequentValues(
         List<JoinColPredicate> eqPreds,
         EngineGroup leftGroup,
         EngineGroup rightGroup)
@@ -116,10 +118,10 @@ internal static class HashJoinOptionsFactory
         return true;
     }
 
-    private static double? RecordWidth(EngineGroup group, ColRefTable colRefs)
+    private static double? RecordWidth(EngineGroup group, ColRefSet carried, ColRefTable colRefs)
     {
         var columns = new List<RecordColumn>();
-        foreach (var id in group.Properties.OutputCols.ToList())
+        foreach (var id in group.Properties.OutputCols.Intersect(carried).ToList())
         {
             if (RecordColumn.From(colRefs.Get(id).Type) is not { } column)
             {

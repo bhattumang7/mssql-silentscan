@@ -58,6 +58,11 @@ public sealed class BuiltinTypingTests
     [InlineData("RAND()", "Float")]
     [InlineData("CURRENT_TIMESTAMP", "DateTime")]
     [InlineData("v || v", "VarChar(40)")]
+    [InlineData("USER_NAME()", "NVarChar(128)")]
+    [InlineData("CURRENT_USER", "NVarChar(128)")]
+    [InlineData("SESSION_USER", "NVarChar(128)")]
+    [InlineData("SYSTEM_USER", "NVarChar(128)")]
+    [InlineData("USER", "NVarChar(128)")]
     [InlineData("v COLLATE Latin1_General_BIN2", "VarChar(20)")]
     [InlineData("v COLLATE DATABASE_DEFAULT", "VarChar(20)")]
     public void DerivesTheTypeFromStatementText(string expression, string expected) =>

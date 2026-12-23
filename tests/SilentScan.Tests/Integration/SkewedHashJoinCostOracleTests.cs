@@ -71,7 +71,7 @@ public sealed class SkewedHashJoinCostOracleTests : IAsyncLifetime
         Assert.False(parsed.HasErrors);
         var select = Assert.IsType<Microsoft.SqlServer.TransactSql.ScriptDom.SelectStatement>(
             ((Microsoft.SqlServer.TransactSql.ScriptDom.TSqlScript)parsed.Fragment!).Batches[0].Statements[0]);
-        var ctx = CostModelContext.From(catalog, statementMaxDop: maxDop) with { CostThresholdForParallelism = 0 };
+        var ctx = CostModelContext.From(catalog, statementMaxDop: maxDop);
         var result = CascadesEngine.Optimize(select, catalog, CardinalityModelOptions.New(170), ctx);
         Assert.NotNull(result.Plan);
 

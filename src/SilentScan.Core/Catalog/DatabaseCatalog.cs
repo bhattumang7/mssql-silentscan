@@ -677,6 +677,12 @@ public sealed class DatabaseCatalog
 
     public bool? IsLedgerOn { get; set; }
 
+    public int? CatalogCollationType { get; set; }
+
+    public bool? IsContained { get; set; }
+
+    public DataSpaceCatalog DataSpaces { get; } = new();
+
     public bool? IsLocalCursorDefault { get; set; }
 
     public bool? IsReadCommittedSnapshotOn { get; set; }

@@ -1768,8 +1768,8 @@ public sealed class CascadesPlanMigrationOracleTests : IAsyncLifetime
         var escLikeXml = await CaptureShowplanAsync(connStr, escLikeSql);
         Assert.Contains(XDocument.Parse(escLikeXml).Descendants(ns + "RelOp"), e => e.Attribute("PhysicalOp")?.Value == "Index Seek");
         var escOpt = CascadesEngine.Optimize(ParseSelect(escLikeSql), catalog, ce, ctx);
-        Assert.Null(escOpt.Plan);
-        Assert.Contains("LikeRangeStart and LikeRangeEnd bounds", escOpt.UnmodeledReason, StringComparison.Ordinal);
+        Assert.True(escOpt.Plan is not null, escOpt.UnmodeledReason);
+        Assert.NotNull(FindNodeByKind(escOpt.Plan!, PhysicalOperatorKind.IndexSeek));
 
         var table = catalog.Find("dbo.LikeStr")!;
         var colTable = new SilentScan.Core.Optimizer.Ir.ColRefTable();

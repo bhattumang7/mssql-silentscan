@@ -52,7 +52,7 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
 
             var innerOrderedPlan = context.OptimizeChild(
                 innerChildId,
-                new RequiredProperties(sort.OrderBy, Parallel: false, RowGoal: childGoal));
+                context.PassBitmaps(context.ForInput(new RequiredProperties(sort.OrderBy, Parallel: false, RowGoal: childGoal), PhysicalOperatorKind.Filter)));
             if (innerOrderedPlan is not null
                 && innerOrderedPlan.Node.Kind != PhysicalOperatorKind.Sort
                 && RequiredProperties.OrderSatisfies(
@@ -79,7 +79,7 @@ public sealed class TopOverSortToTopNSortRule : IEngineRule
 
             var innerAnyPlan = context.OptimizeChild(
                 innerChildId,
-                new RequiredProperties(EquatableList<ColRefSortKey>.Empty, Parallel: false, RowGoal: 0.0));
+                context.PassBitmaps(context.ForInput(new RequiredProperties(EquatableList<ColRefSortKey>.Empty, Parallel: false, RowGoal: 0.0), PhysicalOperatorKind.Sort)));
             if (innerAnyPlan is not null)
             {
                 var topNSortCost = OperatorCostModel.CostSort(

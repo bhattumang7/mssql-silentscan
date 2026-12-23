@@ -151,13 +151,46 @@ public static class PlanRegressionAnalyzer
             recostedChildren.Add(RecostPlanWithRowGoal(child, empirical, ctx, childGoal, empiricalRowsMap));
         }
 
-        var (empRows, newCost) = RecostNode(plan, recostedChildren, empirical, ctx, effectiveGoal);
+        var compiled = RecostNode(plan, [.. plan.Children], EmpiricalCardinalityContext.Empty, ctx, effectiveGoal);
+        var measured = RecostNode(plan, recostedChildren, empirical, ctx, effectiveGoal);
+        var empRows = measured.Rows.Equals(compiled.Rows) ? plan.EstimatedRows : measured.Rows;
+        var newCost = ShiftCost(plan.Cost, compiled.Cost, measured.Cost);
 
         return plan with
         {
             EstimatedRows = empRows,
             Cost = newCost,
             Children = recostedChildren,
+        };
+    }
+
+    private static OperatorCost ShiftCost(OperatorCost compiled, OperatorCost atCompiledRows, OperatorCost atMeasuredRows)
+    {
+        if (compiled == OperatorCost.Zero)
+        {
+            return atMeasuredRows;
+        }
+
+        var io = atMeasuredRows.IoCost - atCompiledRows.IoCost;
+        var cpu = atMeasuredRows.CpuCost - atCompiledRows.CpuCost;
+        var subtree = atMeasuredRows.SubtreeCost - atCompiledRows.SubtreeCost;
+        var grant = atMeasuredRows.MemoryGrantKb - atCompiledRows.MemoryGrantKb;
+        var spill = atMeasuredRows.SpillIoCost - atCompiledRows.SpillIoCost;
+        var subtreeIo = atMeasuredRows.EffectiveSubtreeIoCost - atCompiledRows.EffectiveSubtreeIoCost;
+        if (io == 0.0 && cpu == 0.0 && subtree == 0.0 && grant == 0.0 && spill == 0.0 && subtreeIo == 0.0)
+        {
+            return compiled;
+        }
+
+        return compiled with
+        {
+            IoCost = compiled.IoCost + io,
+            CpuCost = compiled.CpuCost + cpu,
+            SubtreeCost = compiled.SubtreeCost + subtree,
+            MemoryGrantKb = compiled.MemoryGrantKb + grant,
+            SpillIoCost = compiled.SpillIoCost + spill,
+            SubtreeIoCost = compiled.EffectiveSubtreeIoCost + subtreeIo,
+            Lines = null,
         };
     }
 
@@ -268,7 +301,7 @@ public static class PlanRegressionAnalyzer
             PhysicalOperatorKind.KeyLookup => RecostKeyLookup(plan, children, baseRows, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.ConstantScan => (plan.EstimatedRows, OperatorCostModel.CostConstantScan(plan.EstimatedRows, effectiveCtx)),
             PhysicalOperatorKind.WindowAggregate => (children[0].EstimatedRows, OperatorCostModel.CostWindowAggregate(children[0].Cost, children[0].EstimatedRows, effectiveCtx, plan.IsBatchMode)),
-            PhysicalOperatorKind.Filter => RecostFilter(plan, children[0], empirical, effectiveCtx, activeRowGoal),
+            PhysicalOperatorKind.Filter => RecostFilter(plan, children[0], empirical, activeRowGoal),
             PhysicalOperatorKind.NestedLoopsJoin => RecostNestedLoops(plan, children, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.HashJoin => RecostHashJoin(plan, children, empirical, effectiveCtx, activeRowGoal),
             PhysicalOperatorKind.MergeJoin => RecostMergeJoin(plan, children, empirical, effectiveCtx, activeRowGoal),
@@ -302,7 +335,8 @@ public static class PlanRegressionAnalyzer
                 ? seekEstimate
                 : plan.EstimatedRows;
             var rawSeekRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, seekPred, fallbackSeekRows, baseRows, empirical));
-            var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, meta.Predicate, plan.EstimatedRows, baseRows, empirical));
+            var returned = meta.Predicate ?? (meta.ResidualPredicate is null ? meta.SeekPredicate : null);
+            var outRows = Math.Min(baseRows, ResolveEmpiricalFilteredRows(meta.Table, returned, plan.EstimatedRows, baseRows, empirical));
             var seekRows = rowGoal > 0.0 && rowGoal < outRows
                 ? Math.Max(1.0, rawSeekRows * Math.Clamp(rowGoal / Math.Max(1.0, outRows), 0.0, 1.0))
                 : rawSeekRows;
@@ -388,7 +422,6 @@ public static class PlanRegressionAnalyzer
         PhysicalPlanNode plan,
         PhysicalPlanNode child,
         EmpiricalCardinalityContext empirical,
-        CostModelContext ctx,
         double activeRowGoal)
     {
         var meta = plan.Details;
@@ -397,7 +430,16 @@ public static class PlanRegressionAnalyzer
             ? PhysicalProperties.CalculateChildRowGoal(child.EstimatedRows, outRows, activeRowGoal)
             : 0.0;
         var effectiveIn = childGoal > 0.0 && childGoal < child.EstimatedRows ? childGoal : child.EstimatedRows;
-        var cost = OperatorCostModel.CostFilter(child.Cost, effectiveIn, ctx, outputRows: outRows);
+        var compiledChild = plan.Children[0];
+        var local = (plan.Cost.SubtreeCost - compiledChild.Cost.SubtreeCost) * (effectiveIn / Math.Max(1.0, compiledChild.EstimatedRows));
+        var cost = new OperatorCost(
+            0.0,
+            local,
+            child.Cost.SubtreeCost + local,
+            child.Cost.MemoryGrantKb,
+            child.Cost.SpillIoCost,
+            0.0,
+            child.Cost.EffectiveSubtreeIoCost);
         return (outRows, cost);
     }
 
@@ -789,7 +831,7 @@ public static class PlanRegressionAnalyzer
         var leftDistinct = Math.Min(effectiveLeft, (plan.Details.MergeLeftDistinct ?? compiledLeftRows) * Math.Max(1.0, effectiveLeft / compiledLeftRows));
         var rightDistinct = Math.Min(effectiveRight, (plan.Details.MergeRightDistinct ?? compiledRightRows) * Math.Max(1.0, effectiveRight / compiledRightRows));
         var residualScale = outRows / Math.Max(1.0, plan.EstimatedRows);
-        var withoutResidual = plan.Details.MergeWithoutResidual is { } compiled
+        var withoutResidual = plan.Details.JoinWithoutResidual is { } compiled
             ? new JoinWithoutResidualEstimate(
                 compiled.OutputCard * residualScale,
                 compiled.LeftAntiCard * residualScale,
@@ -817,13 +859,14 @@ public static class PlanRegressionAnalyzer
         CostModelContext ctx)
     {
         var grantKb = CapCompiledGrantKb(plan.Details.CompiledMemoryGrantKb, ctx);
+        double? distinctRows = plan.Details.IsDistinctSort ? EstimateGroupCount(plan, child) : null;
         var cost = OperatorCostModel.CostSort(
             child.Cost,
             child.EstimatedRows,
             plan.AverageRowBytes,
             ctx,
-            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb, plan.IsBatchMode, OutputRows: plan.Details.IsDistinctSort ? Math.Min(plan.EstimatedRows, child.EstimatedRows) : null));
-        var keptRows = plan.Details.IsDistinctSort ? Math.Min(plan.EstimatedRows, child.EstimatedRows) : child.EstimatedRows;
+            new SortOptions(plan.Details.IsTopNSort, plan.Details.TopN, grantKb, plan.IsBatchMode, OutputRows: distinctRows));
+        var keptRows = distinctRows ?? child.EstimatedRows;
         var outRows = plan.Details.IsTopNSort && plan.Details.TopN is > 0
             ? Math.Min(plan.Details.TopN.Value, child.EstimatedRows)
             : keptRows;
@@ -1012,6 +1055,23 @@ public static class PlanRegressionAnalyzer
             && cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual)
         {
             return TryResolveSingleAscendingKey(table, cmp, empirical);
+        }
+
+        if (predicate is OrFilterPredicate disjunction)
+        {
+            var total = 0.0;
+            foreach (var child in disjunction.Children)
+            {
+                if (child is not ColumnComparisonPredicate { IsUnknownVariable: false, ConstantValue: not null, Operator: ComparisonOperator.Equal } arm
+                    || TryResolveSingleAscendingKey(table, arm, empirical) is not { } armRows)
+                {
+                    return null;
+                }
+
+                total += armRows;
+            }
+
+            return total;
         }
 
         if (predicate is AndFilterPredicate andPred)

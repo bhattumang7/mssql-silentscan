@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SilentScan.Core.Optimizer.Engine;
 using SilentScan.Core.Rules;
 
 namespace SilentScan.Core.Predicates;
@@ -18,7 +19,8 @@ public sealed record SelfReferencingDmlFinding(
     [property: JsonIgnore] int Line,
     [property: JsonIgnore] int Column,
     FindingConfidence Confidence = FindingConfidence.High,
-    SourceSpan? DynamicSqlCallSite = null) : IRelocatableFinding<SelfReferencingDmlFinding>, IFinding
+    SourceSpan? DynamicSqlCallSite = null,
+    HalloweenOutcome? PlanProtection = null) : IRelocatableFinding<SelfReferencingDmlFinding>, IFinding
 {
     public string RuleId { get; } = FindingRuleIds.SelfReferencingDmlRuleId;
 

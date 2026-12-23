@@ -10,7 +10,10 @@ public sealed record IndexStrategyPlanConjunct(ScalarOp? Predicate, ColRefSet Us
     public ScalarOp? SeekForm { get; init; }
 }
 
-public sealed record IndexStrategyPlanIndex(CatalogIndex? Index, ColRefSet IndexColumns);
+public sealed record IndexStrategyPlanIndex(CatalogIndex? Index, ColRefSet IndexColumns)
+{
+    public double? FilteredRows { get; init; }
+}
 
 public sealed record IndexStrategyPlanEstimates(
     double TableRows,
@@ -37,6 +40,8 @@ public sealed record IndexStrategyPlanInput(
 
     public ColRefSet ComputedColumns { get; init; }
 
+    public ColRefSet? OutputColumns { get; init; }
+
     public IReadOnlySet<int>? ConjunctsToApply { get; init; }
 
     public IReadOnlySet<int>? ConjunctLimit { get; init; }
@@ -44,6 +49,8 @@ public sealed record IndexStrategyPlanInput(
     public IReadOnlySet<int>? AppliedConjuncts { get; init; }
 
     public bool HasOuterExpression { get; init; }
+
+    public Func<IndexStrategyJoinIdx, PhysicalPlanNode?>? ImplementJoin { get; init; }
 
     public Func<ScalarOp?, double>? OuterJoinRows { get; init; }
 }
@@ -59,13 +66,16 @@ public sealed record IndexStrategyJoinIdx(
     IndexStrategyLogical Left,
     IndexStrategyLogical Right,
     EquatableList<JoinColPredicate> Predicates,
-    double Rows) : IndexStrategyLogical;
+    double Rows) : IndexStrategyLogical
+{
+    public ColRefSet? BuildColumns { get; init; }
+}
 
 public sealed record IndexStrategyFetch(IndexStrategyLogical Input) : IndexStrategyLogical;
 
 public sealed record IndexStrategySelect(IndexStrategyLogical Input, ScalarOp? Predicate, double Rows) : IndexStrategyLogical;
 
-public sealed record IndexStrategyPlanAssembly(IndexStrategyLogical Expression, PhysicalPlanNode Plan)
+public sealed record IndexStrategyPlanAssembly(IndexStrategyLogical Expression, PhysicalPlanNode? Plan)
 {
     public ScalarOp? DeferredResidual { get; init; }
 

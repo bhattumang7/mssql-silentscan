@@ -4,6 +4,10 @@ public static class LazyTableSpoolCostModel
 {
     private const double PerRowCpu = 0.18 / 1_000_000.0;
 
+    private const double EagerPerRowCpu = 1.89 / 1_000_000.0;
+
+    private const int EagerPerRowCpuCompatibilityLevel = 170;
+
     private const double StartupCpu = 100.0 / 1_000_000.0;
 
     private const double PageWriteIo = 1.0 / 100.0;
@@ -109,6 +113,56 @@ public static class LazyTableSpoolCostModel
             SubtreeIoCost: last.Io + childCost.EffectiveSubtreeIoCost,
             Lines: lines);
     }
+
+    public static OperatorCost EagerCost(OptCostLines child, OperatorCost childCost, double rows, int columns, double extraPages, int compatibilityLevel, int dop)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(childCost);
+        var childVectors = child.Vectors ?? VectorsOfLines(child);
+        var degree = Math.Max(1, dop);
+        var perRow = compatibilityLevel >= EagerPerRowCpuCompatibilityLevel ? EagerPerRowCpu : PerRowCpu;
+        var firstRow = rows <= 1.0 ? rows : 1.0;
+        var extra = extraPages > 0.0 ? extraPages : 0.0;
+        var writeIo = (1.0 * PageWriteIo) + (extra * SequentialWriteIo);
+        var columnCpu = rows == 0.0 ? 0.0 : (columns / 10.0) / 1_000_000.0;
+        var initialFirst = new CpuIo((perRow * (rows + firstRow)) + columnCpu, RandomReadIo + writeIo);
+        var initialLast = new CpuIo((2.0 * perRow * rows) + columnCpu, writeIo + RandomReadIo + (extra * SequentialReadIo));
+
+        var firstPage = MaxPagesCached > extra ? 0.0 : 1.0;
+        var rewindExtra = extra - MaxPagesCached;
+        if (!(rewindExtra > 0.0))
+        {
+            rewindExtra = 0.0;
+        }
+
+        var rewindFirst = PerStream(Startup(new CpuIo(perRow * firstRow, firstPage * RandomReadIo)), degree);
+        var rewindLast = PerStream(Startup(new CpuIo(perRow * rows, (firstPage * RandomReadIo) + (rewindExtra * SequentialReadIo))), degree);
+        var last = PerStream(Startup(initialLast), degree);
+        var total = new ScanCostVectors(
+            Add(PerStream(Startup(initialFirst), degree), childVectors.InitialFirstRow),
+            Add(last, childVectors.InitialLastRow),
+            rewindFirst,
+            rewindLast,
+            rewindFirst,
+            rewindLast);
+        var lines = OptCostLines.FromVectors(total, rows);
+        return new OperatorCost(
+            last.Io,
+            last.Cpu,
+            lines.InitialAtGoal(0.0),
+            SubtreeIoCost: last.Io + childCost.EffectiveSubtreeIoCost,
+            Lines: lines);
+    }
+
+    private static ScanCostVectors VectorsOfLines(OptCostLines lines) => new(
+        new CpuIo(lines.InitialAtGoal(1.0), 0.0),
+        new CpuIo(lines.InitialAtGoal(0.0), 0.0),
+        new CpuIo(lines.RewindAtGoal(1.0), 0.0),
+        new CpuIo(lines.RewindAtGoal(0.0), 0.0),
+        new CpuIo(lines.RebindAtGoal(1.0), 0.0),
+        new CpuIo(lines.RebindAtGoal(0.0), 0.0));
+
+    private static CpuIo PerStream(CpuIo value, int dop) => new(value.Cpu / dop, value.Io / dop);
 
     private static CpuIo Startup(CpuIo value) => new(value.Cpu + StartupCpu, value.Io);
 

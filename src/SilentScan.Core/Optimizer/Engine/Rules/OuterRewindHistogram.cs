@@ -85,7 +85,7 @@ public static class OuterRewindHistogram
             case RelGet:
                 return 1.0;
 
-            case RelSelect select when !select.Predicate.UsedColRefs().Contains(column):
+            case RelSelect select when RecordsNoConstraintOn(select.Predicate, column, group.Properties.OuterRefs):
                 return Through(memo, group, memo.GetGroup(expression.ChildGroupIds[0]), column);
 
             case RelProject project when project.Assignments.All(a => a.OutputCol != column):
@@ -98,6 +98,12 @@ public static class OuterRewindHistogram
                 return null;
         }
     }
+
+    private static bool RecordsNoConstraintOn(ScalarOp predicate, ColRefId column, ColRefSet outerRefs) =>
+        ScalarOp.FlattenConjuncts(predicate).All(conjunct =>
+            !conjunct.UsedColRefs().Contains(column)
+            || (conjunct is ScaComp { Operator: ComparisonOperator.Equal, Left: ScaColRef left, Right: ScaColRef right }
+                && (outerRefs.Contains(left.ColRef) || outerRefs.Contains(right.ColRef))));
 
     private static double? Through(EngineMemo memo, EngineGroup group, EngineGroup child, ColRefId column)
     {

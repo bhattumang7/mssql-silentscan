@@ -20,6 +20,8 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         var missing = input.RequiredColumns;
         var applied = new SortedSet<int>();
         IndexStrategyLogical? plan = null;
+        var above = ColumnsAboveJoins(ordinals);
+        var joinedColumns = ColRefSet.Empty;
         foreach (var ordinal in ordinals)
         {
             var candidate = Candidate(ordinal);
@@ -32,7 +34,11 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
             applied.UnionWith(candidate.ResidualConjuncts ?? Enumerable.Empty<int>());
             plan = plan is null
                 ? next
-                : new IndexStrategyJoinIdx(plan, next, LocatorEqualities(), input.Estimates.ConjunctRows(applied));
+                : new IndexStrategyJoinIdx(plan, next, LocatorEqualities(), input.Estimates.ConjunctRows(applied))
+                {
+                    BuildColumns = above?.Intersect(joinedColumns).Union(ColRefSet.From(input.LocatorColumns)),
+                };
+            joinedColumns = joinedColumns.Union(candidate.Provides);
         }
 
         if (plan is null)
@@ -49,11 +55,6 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
             }
             else
             {
-                if (!defersResidual && plan is IndexStrategyAccess below)
-                {
-                    plan = CoveredBelowLookup(below, ordinals[0], applied);
-                }
-
                 plan = plan is IndexStrategyAccess access
                     ? new IndexStrategyAccess(Lookup(access.Node, ordinals[0]))
                     : new IndexStrategyFetch(plan);
@@ -87,7 +88,7 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
             }
         }
 
-        return new IndexStrategyPlanAssembly(plan, Implement(plan, ordinals[0]).Node)
+        return new IndexStrategyPlanAssembly(plan, Implement(plan, ordinals[0]))
         {
             DeferredResidual = deferred,
             NeedsLookup = needsLookup,
@@ -95,119 +96,68 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         };
     }
 
-    private IndexStrategyAccess CoveredBelowLookup(IndexStrategyAccess access, int ordinal, SortedSet<int> applied)
+    private ColRefSet? ColumnsAboveJoins(IReadOnlyList<int> ordinals)
     {
-        if (Candidate(ordinal).CoveredConjuncts is not { } covered)
+        if (input.OutputColumns is not { } output)
         {
-            return access;
+            return null;
         }
 
-        var below = Remaining(applied);
-        below.IntersectWith(covered);
-        if (below.Count == 0)
+        var applied = new SortedSet<int>();
+        foreach (var candidate in ordinals.Select(Candidate))
         {
-            return access;
+            applied.UnionWith(candidate.SeekConjuncts ?? Enumerable.Empty<int>());
+            applied.UnionWith(candidate.ResidualConjuncts ?? Enumerable.Empty<int>());
         }
 
-        applied.UnionWith(below);
-        var predicate = Predicate(below, seekForm: false, out _);
-        return new IndexStrategyAccess(Residual(access.Node, predicate, input.Estimates.ConjunctRows(applied)))
+        foreach (var position in Remaining(applied))
         {
-            OrderedByLocator = access.OrderedByLocator,
-        };
+            output = output.Union(input.Conjuncts[position].UsedColumns);
+        }
+
+        return output;
     }
 
-    private (PhysicalPlanNode Node, bool Ordered) Implement(IndexStrategyLogical expression, int firstOrdinal)
+    public PhysicalPlanNode Complete(
+        PhysicalPlanNode union,
+        ColRefSet missingColumns,
+        IReadOnlySet<int> remaining,
+        int baseOrdinal,
+        double rows)
+    {
+        ArgumentNullException.ThrowIfNull(union);
+        ArgumentNullException.ThrowIfNull(remaining);
+
+        var predicate = Predicate(remaining, seekForm: false, out var used);
+        var needed = missingColumns.Union(used.Except(ColRefSet.From(input.LocatorColumns)));
+        var node = needed.IsEmpty ? union : Lookup(union, baseOrdinal);
+        return predicate is null ? node : Filter(node, predicate, rows);
+    }
+
+    private PhysicalPlanNode? Implement(IndexStrategyLogical expression, int firstOrdinal)
     {
         switch (expression)
         {
             case IndexStrategyAccess access:
-                return (access.Node, access.OrderedByLocator);
+                return access.Node;
 
             case IndexStrategyJoinIdx join:
-                return ImplementJoin(join, Implement(join.Left, firstOrdinal), Implement(join.Right, firstOrdinal));
+                var search = input.ImplementJoin
+                    ?? throw new NotSupportedException("The memo search of an index join is not available.");
+                return search(join);
 
             case IndexStrategyFetch fetch:
-                return (Lookup(Implement(fetch.Input, firstOrdinal).Node, firstOrdinal), false);
+                return Implement(fetch.Input, firstOrdinal) is { } outer ? Lookup(outer, firstOrdinal) : null;
 
             case IndexStrategySelect select:
-                var (child, ordered) = Implement(select.Input, firstOrdinal);
-                return (Filter(child, select.Predicate, select.Rows), ordered);
+                return Implement(select.Input, firstOrdinal) is { } child ? Filter(child, select.Predicate, select.Rows) : null;
 
             default:
                 throw new InvalidOperationException("Unknown index strategy expression.");
         }
     }
 
-    private (PhysicalPlanNode Node, bool Ordered) ImplementJoin(
-        IndexStrategyJoinIdx join,
-        (PhysicalPlanNode Node, bool Ordered) left,
-        (PhysicalPlanNode Node, bool Ordered) right)
-    {
-        var predicates = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, input.ColRefs);
-        var hash = JoinNode(
-            PhysicalOperatorKind.HashJoin,
-            "Hash Match (Inner Join)",
-            join.Rows,
-            OperatorCostModel.CostHashJoin(
-                Child(left.Node),
-                Child(right.Node),
-                join.Rows,
-                Context,
-                new HashJoinOptions(HashKeyColumns: join.Predicates.Count, BuildKeysDistinct: true)),
-            [left.Node, right.Node],
-            predicates);
-        var sortedLeft = left.Ordered ? left.Node : Sorted(left.Node);
-        var sortedRight = right.Ordered ? right.Node : Sorted(right.Node);
-        var merge = JoinNode(
-            PhysicalOperatorKind.MergeJoin,
-            "Merge Join (Inner Join)",
-            join.Rows,
-            OperatorCostModel.CostMergeJoin(
-                Child(sortedLeft),
-                Child(sortedRight),
-                join.Rows,
-                Context,
-                new MergeJoinOptions(KeyColumnCount: join.Predicates.Count)),
-            [sortedLeft, sortedRight],
-            predicates);
-        return merge.Cost.SubtreeCost < hash.Cost.SubtreeCost ? (merge, true) : (hash, false);
-    }
-
-    private static JoinChildInput Child(PhysicalPlanNode node) => new(node.Cost, node.EstimatedRows, node.AverageRowBytes);
-
-    private PhysicalPlanNode Sorted(PhysicalPlanNode node) =>
-        new(
-            PhysicalOperatorKind.Sort,
-            "Sort",
-            node.EstimatedRows,
-            node.AverageRowBytes,
-            OperatorCostModel.CostSort(node.Cost, node.EstimatedRows, node.AverageRowBytes, Context),
-            [node])
-        {
-            IsParallel = input.Parallel,
-        };
-
-    private PhysicalPlanNode JoinNode(
-        PhysicalOperatorKind kind,
-        string description,
-        double rows,
-        OperatorCost cost,
-        IReadOnlyList<PhysicalPlanNode> children,
-        IReadOnlyList<JoinPredicate> predicates) =>
-        new(
-            kind,
-            description,
-            rows,
-            input.Estimates.AverageRowBytes,
-            cost,
-            children,
-            new PhysicalPlanMetadata(JoinKind: JoinKind.Inner) { JoinPredicates = predicates, IsIndexIntersection = true })
-        {
-            IsParallel = input.Parallel,
-        };
-
-    private bool OrderedByLocator(int ordinal)
+    public bool OrderedByLocator(int ordinal)
     {
         if (input.Indexes[ordinal].Index is not { } index || input.LocatorColumns.Count == 0)
         {
@@ -236,7 +186,8 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         var candidate = Candidate(ordinal);
         var index = input.Indexes[ordinal];
         var seek = candidate.SeekConjuncts;
-        var node = seek is null ? Scan(index) : Seek(index, seek);
+        double? filteredOutput = index.FilteredRows is null ? null : candidate.SeekCardinality;
+        var node = seek is null ? Scan(index, filteredOutput) : Seek(index, seek, filteredOutput);
         var needed = missingColumns;
 
         var residual = candidate.ResidualConjuncts is null ? null : new SortedSet<int>(candidate.ResidualConjuncts);
@@ -280,7 +231,7 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         }
 
         var all = new SortedSet<int>(seek ?? Enumerable.Empty<int>());
-        all.UnionWith(residual);
+        all.UnionWith(index.FilteredRows is null ? residual : candidate.ResidualConjuncts ?? residual);
         return Residual(node, predicate, input.Estimates.ConjunctRows(all));
     }
 
@@ -339,7 +290,7 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         return remaining;
     }
 
-    private PhysicalPlanNode Scan(IndexStrategyPlanIndex index)
+    private PhysicalPlanNode Scan(IndexStrategyPlanIndex index, double? filteredOutput)
     {
         var estimates = input.Estimates;
         var catalog = index.Index;
@@ -359,9 +310,9 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         return new PhysicalPlanNode(
             kind,
             $"{label} ({name})",
-            estimates.TableRows,
+            filteredOutput ?? estimates.TableRows,
             estimates.AverageRowBytes,
-            Access(estimates.TableRows, pages, isSeek: false),
+            Access(index.FilteredRows ?? estimates.TableRows, pages, estimates.TableRows, isSeek: index.FilteredRows is not null),
             [],
             new PhysicalPlanMetadata(input.Table, catalog))
         {
@@ -370,12 +321,12 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         };
     }
 
-    private PhysicalPlanNode Seek(IndexStrategyPlanIndex index, IReadOnlySet<int> conjuncts)
+    private PhysicalPlanNode Seek(IndexStrategyPlanIndex index, IReadOnlySet<int> conjuncts, double? filteredOutput)
     {
         var estimates = input.Estimates;
         var catalog = index.Index
             ?? throw new InvalidOperationException("A seek needs an index.");
-        var rows = estimates.ConjunctRows(conjuncts);
+        var rows = filteredOutput ?? estimates.ConjunctRows(conjuncts);
         var predicate = Predicate(conjuncts, seekForm: true, out _);
         var pages = EngineAccessHelper.EstimateIndexPages(input.Table, catalog, estimates.TablePages);
         return new PhysicalPlanNode(
@@ -383,12 +334,12 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
             $"{(catalog.IsClustered ? "Clustered Index Seek" : "Index Seek")} ({catalog.Name ?? input.Table.QualifiedName})",
             rows,
             estimates.AverageRowBytes,
-            Access(rows, pages, isSeek: true),
+            Access(rows, pages, estimates.TableRows, isSeek: true),
             [],
             new PhysicalPlanMetadata(input.Table, catalog)
             {
                 IsSeek = true,
-                SeekPredicate = predicate is null ? null : EngineCardinalityBridge.ToFilterPredicate(predicate, input.ColRefs),
+                SeekPredicate = predicate is null ? null : EngineCardinalityBridge.ToFilterPredicate(predicate, input.ColRefs, keepExpressions: true),
             })
         {
             IsParallel = input.Parallel,
@@ -425,15 +376,17 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         }
 
         var inside = Conjunction(pushable);
-        var pushed = EngineCardinalityBridge.ToFilterPredicate(inside, input.ColRefs);
+        var pushed = EngineCardinalityBridge.ToFilterPredicate(inside, input.ColRefs, keepExpressions: true);
         var seeks = access.Kind is PhysicalOperatorKind.IndexSeek or PhysicalOperatorKind.ClusteredIndexSeek;
+        var charged = WithResidual(access, inside, rows);
+        var details = access.Details with { PushedFilterCost = charged.SubtreeCost - access.Cost.SubtreeCost };
         var node = access with
         {
             EstimatedRows = rows,
-            Cost = WithResidual(access.Cost, inside, rows),
+            Cost = charged,
             Metadata = seeks
-                ? access.Details with { ResidualPredicate = pushed, ResidualCoveredByIndex = true }
-                : access.Details with { Predicate = pushed },
+                ? details with { ResidualPredicate = pushed, ResidualCoveredByIndex = true }
+                : details with { Predicate = pushed },
         };
         return pushable.Count == conjuncts.Count
             ? node
@@ -443,8 +396,15 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
     private static ScalarOp Conjunction(List<ScalarOp> parts) =>
         parts.Count == 1 ? parts[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.From(parts));
 
-    private static OperatorCost WithResidual(OperatorCost cost, ScalarOp residual, double rows)
+    private OperatorCost WithResidual(PhysicalPlanNode access, ScalarOp residual, double rows)
     {
+        var cost = access.Cost;
+        if (input.Parallel && cost.Lines is null && ScanPredicateCost.TryUnits(residual) is { } perThread)
+        {
+            var cpu = ScanPredicateCost.PerExecutionCpu(access.EstimatedRows, perThread) / Math.Max(1, Context.EffectiveDop);
+            return cost with { SubtreeCost = cost.SubtreeCost + cpu };
+        }
+
         if (cost.Lines is not { } lines || lines.WithCard(rows) is not { } counted)
         {
             return cost;
@@ -453,12 +413,17 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
         var charged = ScanPredicateCost.TryUnits(residual) is { } units
             ? counted.WithPredicateCpu(ScanPredicateCost.PerExecutionCpu(lines.RowsRead, units))
             : counted;
-        return cost with { Lines = charged ?? counted };
+        if (charged is null)
+        {
+            return cost with { Lines = counted };
+        }
+
+        var filtering = charged.InitialAtGoal(0.0) - charged.Displayed().InitialAtGoal(0.0);
+        return cost with { SubtreeCost = cost.SubtreeCost + filtering, Lines = charged };
     }
 
-    private OperatorCost Access(double rows, double pages, bool isSeek)
+    private OperatorCost Access(double rows, double pages, double tableRows, bool isSeek)
     {
-        var tableRows = input.Estimates.TableRows;
         var cost = OperatorCostModel.CostRangeScanOrSeek(rows, tableRows, pages, isSeek, Context);
         if (Context.EffectiveDop > 1)
         {
@@ -475,16 +440,21 @@ public sealed class IndexStrategyPlanAssembler(IndexStrategyPlanInput input)
             "Filter",
             rows,
             child.AverageRowBytes,
-            OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, Context, outputRows: rows),
+            FilterCost(child, predicate, rows),
             [child],
             new PhysicalPlanMetadata
             {
-                Predicate = predicate is null ? null : EngineCardinalityBridge.ToFilterPredicate(predicate, input.ColRefs),
+                Predicate = predicate is null ? null : EngineCardinalityBridge.ToFilterPredicate(predicate, input.ColRefs, keepExpressions: true),
             })
         {
             IsParallel = input.Parallel,
             DeliveredOrder = child.DeliveredOrder,
         };
+
+    private OperatorCost FilterCost(PhysicalPlanNode child, ScalarOp? predicate, double rows) =>
+        predicate is not null && ScanPredicateCost.TryUnits(predicate) is { } units
+            ? OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, Context, units, rows)
+            : OperatorCostModel.CostFilter(child.Cost, child.EstimatedRows, Context, outputRows: rows);
 
     private EquatableList<JoinColPredicate> LocatorEqualities()
     {

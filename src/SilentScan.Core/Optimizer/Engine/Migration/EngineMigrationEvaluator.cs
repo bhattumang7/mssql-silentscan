@@ -67,8 +67,8 @@ public sealed class EngineMigrationEvaluator
             ? baseNewCostCtx with { EffectiveDop = 1 }
             : baseNewCostCtx;
 
-        var oldResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, currentOptions, oldCostCtx, activeRegistry, bound.QueryHints, scaledCatalog);
-        var newResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, targetOptions, newCostCtx, activeRegistry, bound.QueryHints, scaledCatalog);
+        var oldResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, currentOptions, oldCostCtx, activeRegistry, bound.QueryHints, scaledCatalog, bound.Target);
+        var newResult = CascadesEngine.OptimizeRelOp(normalized, bound.ColRefs, targetOptions, newCostCtx, activeRegistry, bound.QueryHints, scaledCatalog, bound.Target);
 
         if (oldResult.Plan is null || newResult.Plan is null)
         {

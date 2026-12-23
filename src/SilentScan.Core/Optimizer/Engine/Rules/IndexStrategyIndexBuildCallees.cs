@@ -36,11 +36,17 @@ public sealed record IndexStrategyCalleeSources(
     public required double SelectRows { get; init; }
 
     public int CompatibilityLevel { get; init; }
+
+    public IndexStrategySetOptions? SetOptions { get; init; }
+
+    public ColRefSet? OutputColumns { get; init; }
 }
 
 public sealed record IndexStrategyIndexBuildCallees
 {
     private const byte TableColumnClass = 0x23;
+    private const int LogicalOperator = 0x59;
+    private const int AndKind = 0;
     private const int ConversionOperator = 0x60;
     private const int ColumnReferenceOperator = 0x63;
 
@@ -70,7 +76,8 @@ public sealed record IndexStrategyIndexBuildCallees
 
         return new IndexStrategyIndexBuildCallees
         {
-            FilteredIndex = static _ => throw new NotSupportedException("FilteredIndex: the session options and filter implication"),
+            SetOptions = sources.SetOptions,
+            FilteredIndex = position => FilteredFacts(sources, position),
             StorageAcceptsSeek = static (_, _) => true,
             ColumnReferenceClass = static _ => TableColumnClass,
             ConvertedColumns = new IndexStrategyConvertedColumns(
@@ -78,7 +85,7 @@ public sealed record IndexStrategyIndexBuildCallees
                 operand => SafeConvertOfTableColumn(operand, sources.CompatibilityLevel)),
             Intervals = new IndexStrategyIntervalFacts
             {
-                Probe = static _ => throw new NotSupportedException("Intervals: the multiple disjoint interval probe"),
+                Probe = request => ProbeIntervals(sources, request),
                 Extracts = static _ => throw new NotSupportedException("Intervals: interval extraction"),
                 SortsAfterPrevious = static (_, _) => throw new NotSupportedException("Intervals: interval ordering"),
             },
@@ -153,32 +160,175 @@ public sealed record IndexStrategyIndexBuildCallees
             .Select(position => sources.Conjuncts[position].Source
                 ?? throw new NotSupportedException("Derive: a conjunct without its scalar expression"))
             .ToList();
-        var stats = sources.TableGroup.Stats;
-        if (predicates.Count == 0)
-        {
-            return stats.RowCount;
-        }
+        return EstimatedRows(sources, predicates);
+    }
 
-        var predicate = predicates.Count == 1
-            ? predicates[0]
-            : new ScaLogical(LogicalBoolOp.And, EquatableList.From(predicates));
-        return SingleTableCeCalculator.EstimateSelect(
-            stats,
-            predicate,
-            sources.ColRefs,
-            sources.CeOptions,
-            sources.TableGroup.Properties.EquivalenceClasses).EstimatedRows;
+    private static double EstimatedRows(IndexStrategyCalleeSources sources, List<ScalarOp> predicates)
+    {
+        var stats = sources.TableGroup.Stats;
+        return predicates.Count == 0
+            ? stats.RowCount
+            : SingleTableCeCalculator.EstimateSelect(
+                stats,
+                Conjunction(predicates),
+                sources.ColRefs,
+                sources.CeOptions,
+                sources.TableGroup.Properties.EquivalenceClasses).EstimatedRows;
     }
 
     private static IndexStrategyDerivation Derive(IndexStrategyCalleeSources sources, IndexStrategyDerivationRequest request)
     {
-        if (request.AppliesIndexFilter)
+        var rows = request.AppliesIndexFilter
+            ? FilteredDerivedRows(sources, request.Position, request.Conjuncts)
+            : DerivedRows(sources, request.Conjuncts);
+        return new IndexStrategyDerivation(rows, rows);
+    }
+
+    private static double FilteredDerivedRows(IndexStrategyCalleeSources sources, int position, IReadOnlySet<int> conjuncts)
+    {
+        var (bound, filter) = IndexFilter(sources, position);
+        var kept = conjuncts
+            .Order()
+            .Select(conjunct => sources.Conjuncts[conjunct].Source
+                ?? throw new NotSupportedException("Derive: a conjunct without its scalar expression"))
+            .Where(predicate => !Implied(sources, filter, predicate))
+            .ToList();
+        if (kept.Count == 0 || !QueryConstraint(sources, kept).Implies(filter))
         {
-            throw new NotSupportedException("Derive: the filter of a filtered index");
+            kept.Add(bound);
         }
 
-        var rows = DerivedRows(sources, request.Conjuncts);
-        return new IndexStrategyDerivation(rows, rows);
+        return EstimatedRows(sources, kept);
+    }
+
+    private static (ScalarOp Bound, ConstraintProperty Constraint) IndexFilter(IndexStrategyCalleeSources sources, int position)
+    {
+        var definition = sources.IndexesByPosition[position].FilterDefinition;
+        var bound = ConstraintProperty.BindFilterDefinition(definition, sources.ColumnBindings, sources.ColRefs)
+            ?? throw new NotSupportedException("FilteredIndex: the filter definition cannot be bound");
+        return (bound, ConstraintProperty.ExtractFromFilterDefinition(definition, sources.ColumnBindings, sources.ColRefs));
+    }
+
+    private static ConstraintProperty QueryConstraint(IndexStrategyCalleeSources sources, IReadOnlyList<ScalarOp> predicates) =>
+        ConstraintProperty.ExtractWithResidual(
+            Conjunction(predicates),
+            ColRefSet.From(sources.ColumnBindings.Select(static binding => binding.ColRef)),
+            null,
+            sources.ColRefs,
+            out _);
+
+    private static bool Implied(IndexStrategyCalleeSources sources, ConstraintProperty filter, ScalarOp predicate)
+    {
+        var constraint = ConstraintProperty.ExtractWithResidual(
+            predicate,
+            ColRefSet.From(sources.ColumnBindings.Select(static binding => binding.ColRef)),
+            null,
+            sources.ColRefs,
+            out var residual);
+        return residual.Count == 0 && constraint.Domains.Count > 0 && filter.Implies(constraint);
+    }
+
+    private static IndexStrategyFilteredIndexFacts FilteredFacts(IndexStrategyCalleeSources sources, int position)
+    {
+        var definition = sources.IndexesByPosition[position].FilterDefinition;
+        var filter = ConstraintProperty.ExtractFromFilterDefinition(definition, sources.ColumnBindings, sources.ColRefs, out var hasResidual);
+        if (!hasResidual && filter.Domains.Count == 0)
+        {
+            throw new NotSupportedException("FilteredIndex: the filter predicate has no modelled value domain");
+        }
+
+        var predicates = sources.Conjuncts
+            .Select(static conjunct => conjunct.Source
+                ?? throw new NotSupportedException("FilteredIndex: a conjunct without its scalar expression"))
+            .ToList();
+        return new IndexStrategyFilteredIndexFacts
+        {
+            FilterColumns = ColRefSet.From(filter.Domains.Keys),
+            ConsumedColumns = ConsumedColumns(sources, filter, predicates),
+            FilterLeavesResidualPredicate = hasResidual,
+            QueryImpliesFilter = !hasResidual && predicates.Count > 0 && QueryConstraint(sources, predicates).Implies(filter),
+            NormalizesToTrue = conjunct => Implied(sources, filter, predicates[conjunct]),
+            UnmatchedStopsStrategy = false,
+        };
+    }
+
+    private static ColRefSet ConsumedColumns(
+        IndexStrategyCalleeSources sources,
+        ConstraintProperty filter,
+        IReadOnlyList<ScalarOp> predicates)
+    {
+        if (sources.OutputColumns is not { } output)
+        {
+            return ColRefSet.Empty;
+        }
+
+        var consumed = ColRefSet.Empty;
+        var kept = output;
+        foreach (var predicate in predicates)
+        {
+            var used = predicate.UsedColRefs();
+            if (Implied(sources, filter, predicate))
+            {
+                consumed = consumed.Union(used);
+            }
+            else
+            {
+                kept = kept.Union(used);
+            }
+        }
+
+        return consumed.Except(kept);
+    }
+
+    private static ScalarOp Conjunction(IReadOnlyList<ScalarOp> predicates) =>
+        predicates.Count == 1 ? predicates[0] : new ScaLogical(LogicalBoolOp.And, EquatableList.From(predicates));
+
+    private static IndexStrategyIntervalProbe? ProbeIntervals(
+        IndexStrategyCalleeSources sources,
+        IndexStrategyIntervalRequest request)
+    {
+        if (!sources.IndexesByPosition.TryGetValue(request.Position, out var index))
+        {
+            return null;
+        }
+
+        var bindings = sources.ColumnBindings.ToDictionary(
+            static binding => binding.ColumnName,
+            static binding => binding.ColRef,
+            StringComparer.OrdinalIgnoreCase);
+        var tableColumns = ColRefSet.From(bindings.Values);
+        var keys = index.KeyColumns.Select(name => bindings[name]).ToList();
+        if (IndexStrategyDisjointIntervals.Probe(request.Disjunction, tableColumns, keys, request.PrefixLength) is { } probe)
+        {
+            return probe;
+        }
+
+        if (index.IsClustered)
+        {
+            return null;
+        }
+
+        var sortColumns = keys
+            .Concat(sources.IndexesByPosition.Values
+                .Where(static candidate => candidate.IsClustered)
+                .SelectMany(static candidate => candidate.KeyColumns)
+                .Select(name => bindings[name]))
+            .Distinct()
+            .ToList();
+        if (IndexStrategyDisjointIntervals.Probe(request.Disjunction, tableColumns, sortColumns, request.PrefixLength) is not { } extended
+            || !request.Disjunction.Operands.All(disjunct => BoundsSortPrefix(disjunct, sortColumns, extended.KeyPosition)))
+        {
+            return null;
+        }
+
+        throw new NotSupportedException("Intervals: interval extraction over the clustering key of a nonclustered index");
+    }
+
+    private static bool BoundsSortPrefix(IndexStrategyConjunct disjunct, List<ColRefId> sortColumns, int position)
+    {
+        var count = disjunct is { OperatorId: LogicalOperator, LogicalKind: AndKind } ? disjunct.Operands.Count : 1;
+        return ColRefSet.From(disjunct.UsedColumns.Select(static column => column.Column))
+            .Equals(ColRefSet.From(sortColumns.Skip(position).Take(count)));
     }
 
     private static IndexStrategyOrderMatch MatchRequiredOrder(

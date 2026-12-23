@@ -73,6 +73,50 @@ public sealed class DistinctCountOracleTests(DistinctCountDatabase database) : I
             "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND n.C = 1)",
         ];
 
+        return AtEveryLevel(queries);
+    }
+
+    public static TheoryData<string, int> SemiJoinCases()
+    {
+        string[] queries =
+        [
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.D < 5 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND n.D < 5)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.D < 5 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C AND n.D < 5)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.D < 5 AND NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND n.D < 5)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.D < 5 AND NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C AND n.D < 5)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND n.A < 12)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C AND n.A < 12)",
+            "SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.C = n.C AND p.D = n.D WHERE EXISTS (SELECT 1 FROM dbo.DcFull f WHERE p.A = f.A AND p.B = f.B)",
+        ];
+
+        return AtEveryLevel(queries);
+    }
+
+    public static TheoryData<string, int> FilteredAntiJoinCases()
+    {
+        string[] queries =
+        [
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND n.A < 12)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C)",
+            "SELECT 1 AS c FROM dbo.DcPart p WHERE NOT EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B AND p.C = n.C AND n.A < 12)",
+        ];
+
+        return AtEveryLevel(queries);
+    }
+
+    private static TheoryData<string, int> AtEveryLevel(string[] queries)
+    {
         var cases = new TheoryData<string, int>();
         foreach (var level in new[] { 120, 150, 170 })
         {
@@ -85,18 +129,32 @@ public sealed class DistinctCountOracleTests(DistinctCountDatabase database) : I
         return cases;
     }
 
-    [Theory(Skip = "A multi-column join whose join column also has a filter is declined: the engine calculator that estimates it is not ported. The server estimates 1520.27 and 1200 rows")]
+    [Theory]
     [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE p.C < 3 AND n.A < 12", 120)]
+    [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE n.A < 12", 120)]
+    [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE p.C < 3", 120)]
     [InlineData("SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)", 120)]
     [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE p.C < 3 AND n.A < 12", 150)]
+    [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE n.A < 12", 150)]
+    [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE p.C < 3", 150)]
     [InlineData("SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)", 150)]
     [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE p.C < 3 AND n.A < 12", 170)]
+    [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE n.A < 12", 170)]
+    [InlineData("SELECT 1 AS c FROM dbo.DcPart p JOIN dbo.DcNone n ON p.A = n.A AND p.B = n.B WHERE p.C < 3", 170)]
     [InlineData("SELECT 1 AS c FROM dbo.DcPart p WHERE p.A < 30 AND EXISTS (SELECT 1 FROM dbo.DcNone n WHERE p.A = n.A AND p.B = n.B)", 170)]
     public Task FilteredMultiColumnJoinEstimateMatchesServer(string sql, int level) => AssertEstimateMatchesAsync(sql, level);
 
     [Theory]
     [MemberData(nameof(Cases))]
     public Task DistinctCountEstimateMatchesServer(string sql, int level) => AssertEstimateMatchesAsync(sql, level);
+
+    [Theory]
+    [MemberData(nameof(SemiJoinCases))]
+    public Task MultiColumnSemiJoinEstimateMatchesServer(string sql, int level) => AssertEstimateMatchesAsync(sql, level);
+
+    [Theory(Skip = "An anti join with a filtered join column is declined until the distinct context code is ported")]
+    [MemberData(nameof(FilteredAntiJoinCases))]
+    public Task FilteredMultiColumnAntiJoinEstimateMatchesServer(string sql, int level) => AssertEstimateMatchesAsync(sql, level);
 
     private async Task AssertEstimateMatchesAsync(string sql, int level)
     {

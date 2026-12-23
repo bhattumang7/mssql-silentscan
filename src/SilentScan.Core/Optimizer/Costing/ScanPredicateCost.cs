@@ -39,7 +39,7 @@ public static class ScanPredicateCost
         ScaConvert { Child: ScaConst } => 1.0,
         ScaConvert convert => Node(convert.Child),
         ScaCollate collate => Node(collate.Child),
-        ScaIsNull isNull => Node(isNull.Child),
+        ScaIsNull isNull => Node(isNull.Child) + 1.0,
         ScaComp comp => Node(comp.Left, comp.Right),
         ScaArithmetic arithmetic => Node(arithmetic.Left, arithmetic.Right),
         ScaLogical { Operator: LogicalBoolOp.Not } not => Negated(not.Children[0]),

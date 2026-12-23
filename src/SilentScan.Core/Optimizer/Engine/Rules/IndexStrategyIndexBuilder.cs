@@ -63,8 +63,8 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             callees));
 
         var seek = prefix.SeekConjuncts;
-        var covered = new SortedSet<int>();
-        var residual = new SortedSet<int>();
+        var evaluated = new SortedSet<int>();
+        var excluded = new SortedSet<int>();
         var kind = NoSeekKind;
         var seekColumnCount = prefix.SeekColumnCount;
         if (!prefix.UsesMultipleSeek && !disallowed)
@@ -73,13 +73,14 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         }
 
         var stops = false;
-        if (index.HasFilter)
+        var filterFacts = index.HasFilter ? callees.FilteredIndex(request.Position) : null;
+        if (filterFacts is not null)
         {
             var match = IndexStrategyFilteredIndexMatching.Process(
-                callees.FilteredIndex(request.Position),
+                filterFacts,
                 state.Conjuncts,
-                covered,
-                residual);
+                evaluated,
+                excluded);
             stops = match.StopsStrategy;
             if (!match.Matched)
             {
@@ -104,7 +105,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             SeekRange(
                 request,
                 prefix,
-                residual,
+                excluded,
                 ref kind,
                 ref specification,
                 ref seekColumnCount);
@@ -120,7 +121,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         var partitionColumnId = unconstrained && partitionColumn is { } column ? column.Value : -1;
         var partitionInput = new IndexStrategyPartitionInput(
             IndexStrategySeekPrefix.ForcesIndexSeek(input.Get.Hints),
-            residual,
+            excluded,
             state.Predicates,
             predicate => IndexStrategyDisjointIntervals.OutsidePartitionColumn(
                 state.Conjuncts[predicate],
@@ -138,7 +139,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
                     input.Requirements.SeekMarksRequired,
                     state.Sets.OtherColumns,
                     true,
-                    residual,
+                    excluded,
                     state.Sets.RedundantNotNullConjuncts));
                 specification |= found.ReferencesSeekSpecification;
                 return found.Seeks;
@@ -150,22 +151,27 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
 
         var impliedOnly = SeeksOnlyOutsideResidual(seek);
         var provides = ProvidedColumns(index);
+        if (filterFacts is not null)
+        {
+            provides = provides.Union(filterFacts.ConsumedColumns);
+        }
+
         if (RequiresCovering() && !state.ReferencedColumns.IsSubsetOf(provides))
         {
             return rejected;
         }
 
-        CoverConjuncts(seek, provides, covered);
-        RemoveDerivedConjuncts(seek, covered);
-        IndexStrategyPredicateSets.ConstructRedundantPredicateSet(covered, state.RewriteGroups, seek, residual);
-        if (impliedOnly && state.ResidualConjuncts is { } explicitResidual && !covered.Overlaps(explicitResidual))
+        CoverConjuncts(seek, provides, evaluated);
+        RemoveDerivedConjuncts(seek, evaluated);
+        IndexStrategyPredicateSets.ConstructRedundantPredicateSet(evaluated, state.RewriteGroups, seek, excluded);
+        if (impliedOnly && state.ResidualConjuncts is { } explicitResidual && !evaluated.Overlaps(explicitResidual))
         {
             kind = NoSeekKind;
             seek.Clear();
-            covered.Clear();
+            evaluated.Clear();
         }
 
-        var candidate = Describe(request.Position, index, provides, seek, covered, residual, other, prefix, kind, unconstrained, specification);
+        var candidate = Describe(request.Position, index, provides, seek, evaluated, excluded, other, prefix, kind, unconstrained, specification);
         return new IndexStrategyIndexBuildResult(candidate) { StopsStrategy = stops };
     }
 
@@ -238,7 +244,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
     private void SeekRange(
         IndexStrategyIndexBuildRequest request,
         IndexStrategySeekPrefixResult prefix,
-        SortedSet<int> residual,
+        SortedSet<int> excluded,
         ref int kind,
         ref bool specification,
         ref uint seekColumnCount)
@@ -251,7 +257,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         for (var i = 0; i < state.Predicates.Count; i++)
         {
             var conjunct = order is null ? i : (i < order.Count ? order[i] : 0);
-            if (residual.Contains(conjunct))
+            if (excluded.Contains(conjunct))
             {
                 continue;
             }
@@ -381,7 +387,7 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             || (context.Flags69 & 8) != 0;
     }
 
-    private void CoverConjuncts(SortedSet<int> seek, ColRefSet provides, SortedSet<int> covered)
+    private void CoverConjuncts(SortedSet<int> seek, ColRefSet provides, SortedSet<int> evaluated)
     {
         for (var i = 0; i < state.Predicates.Count; i++)
         {
@@ -390,24 +396,24 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             {
                 if (info.HasIndexResidual)
                 {
-                    covered.Add(i);
+                    evaluated.Add(i);
                 }
             }
             else if (info.Columns.IsSubsetOf(provides))
             {
-                covered.Add(i);
+                evaluated.Add(i);
             }
         }
     }
 
-    private void RemoveDerivedConjuncts(SortedSet<int> seek, SortedSet<int> covered)
+    private void RemoveDerivedConjuncts(SortedSet<int> seek, SortedSet<int> evaluated)
     {
-        foreach (var conjunct in covered.ToList())
+        foreach (var conjunct in evaluated.ToList())
         {
             var source = SourceOf(conjunct);
-            if (source >= 0 && (covered.Contains(source) || seek.Contains(source)))
+            if (source >= 0 && (evaluated.Contains(source) || seek.Contains(source)))
             {
-                covered.Remove(conjunct);
+                evaluated.Remove(conjunct);
             }
         }
     }
@@ -417,8 +423,8 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
         IndexStrategyIndexFacts index,
         ColRefSet provides,
         SortedSet<int> seek,
-        SortedSet<int> covered,
-        SortedSet<int> residual,
+        SortedSet<int> evaluated,
+        SortedSet<int> excluded,
         SortedSet<int> other,
         IndexStrategySeekPrefixResult prefix,
         int kind,
@@ -501,8 +507,8 @@ public sealed class IndexStrategyIndexBuilder(IndexStrategyConstructorInput inpu
             TableRows = tableRows,
             PrefixLength = prefix.PrefixLength,
             SeekConjuncts = seek.Count > 0 ? seek : null,
-            CoveredConjuncts = covered.Count > 0 ? covered : null,
-            ResidualConjuncts = residual.Count > 0 ? residual : null,
+            ResidualConjuncts = evaluated.Count > 0 ? evaluated : null,
+            CoveredConjuncts = excluded.Count > 0 ? excluded : null,
             SeekCardinality = seekCardinality,
             HasFilter = index.HasFilter,
             MultipleSeekCardinality = multipleCardinality,

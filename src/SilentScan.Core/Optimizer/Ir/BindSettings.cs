@@ -32,6 +32,10 @@ public sealed partial class BindSettings
 
     public bool FabricDatabase { get; init; }
 
+    public int CatalogCollationType { get; init; }
+
+    public bool ContainedDatabase { get; init; }
+
     public bool QueryRestrictsEncryptedTargets { get; init; }
 
     public ulong AvailableStackBytes { get; init; } = WorkerThreadStackBytes;
@@ -104,6 +108,8 @@ public sealed partial class BindSettings
     {
         CompatibilityLevel = catalog?.CompatibilityLevel ?? (catalog?.EngineMajorVersion * 10) ?? DefaultCompatibilityLevel,
         EngineMajorVersion = catalog?.EngineMajorVersion ?? DefaultEngineMajorVersion,
+        CatalogCollationType = catalog?.CatalogCollationType ?? 0,
+        ContainedDatabase = catalog?.IsContained ?? false,
         GlobalTraceFlags = [.. catalog?.EnabledGlobalTraceFlags ?? Enumerable.Empty<int>()],
         LedgerDatabase = catalog?.IsLedgerOn ?? (catalog is { IsLedgerEnabled: true } ? true : null),
     };

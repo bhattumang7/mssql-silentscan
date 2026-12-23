@@ -2,6 +2,8 @@ namespace SilentScan.Core.Optimizer.Ir;
 
 public sealed partial class ScalarDerivation
 {
+    private const int UnrecordedCatalogBuiltin = 0x29c;
+
     private sealed class Rules(ScalarDerivation owner, BoundExpression node, RuleOperator expression, IReadOnlyList<RuleOperand> operands)
         : OperatorRuleDerivation(expression, operands, owner.Errors)
     {
@@ -12,6 +14,8 @@ public sealed partial class ScalarDerivation
         private const int DoubleByteWidth = 2;
 
         private const int Utf8Width = 8;
+
+        private int catalogCollationBuiltin = UnrecordedCatalogBuiltin;
 
         protected override bool AnsiNullsOn => owner.Settings.AnsiNullsOn;
 
@@ -43,9 +47,20 @@ public sealed partial class ScalarDerivation
 
         protected override (bool HasColumnMarker, uint ColumnCount)? TriggerTarget => throw new NotSupportedException("trigger target table");
 
-        protected override int CatalogCollationSetting => throw new NotSupportedException("catalog collation setting");
+        protected override int CatalogCollationSetting => owner.Settings.CatalogCollationType;
 
-        protected override bool CatalogCollationCompareForced => throw new NotSupportedException("forced catalog collation comparison");
+        protected override bool CatalogCollationCompareForced
+        {
+            get
+            {
+                if (owner.Settings.ContainedDatabase)
+                {
+                    throw new NotSupportedException("forced catalog collation comparison");
+                }
+
+                return false;
+            }
+        }
 
         protected override bool IsFabricDatabase => owner.Settings.FabricDatabase;
 
@@ -55,8 +70,8 @@ public sealed partial class ScalarDerivation
 
         protected override int CatalogCollationBuiltin
         {
-            get => throw new NotSupportedException("builtin recorded for catalog collation");
-            set => throw new NotSupportedException("builtin recorded for catalog collation");
+            get => catalogCollationBuiltin;
+            set => catalogCollationBuiltin = value;
         }
 
         protected override bool UnistrCodePageCheckEnabled => throw new NotSupportedException("UNISTR code page switch");

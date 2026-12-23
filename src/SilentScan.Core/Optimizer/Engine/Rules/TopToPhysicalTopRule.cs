@@ -35,7 +35,7 @@ public sealed class TopToPhysicalTopRule : IEngineRule
         }
         var childPlan = context.OptimizeChild(
             childId,
-            new RequiredProperties(context.RequiredProperties.RequiredOrder, Parallel: false, RowGoal: childGoal));
+            context.ForInput(new RequiredProperties(context.RequiredProperties.RequiredOrder, Parallel: false, RowGoal: childGoal), PhysicalOperatorKind.Top, returnsOneRow: group.EstimatedRows <= 1.0 && top.ConstantCount is <= 1));
         if (childPlan is null)
         {
             yield break;

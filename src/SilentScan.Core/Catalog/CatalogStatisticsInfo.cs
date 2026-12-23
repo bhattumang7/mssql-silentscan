@@ -5,7 +5,8 @@ public sealed record CatalogStatisticsProperties(
     long? RowsSampled,
     int? Steps,
     long? UnfilteredRows,
-    long? ModificationCounter);
+    long? ModificationCounter,
+    DateTime? LastUpdated = null);
 
 public sealed record CatalogHistogramStep(
     object? RangeHighKey,

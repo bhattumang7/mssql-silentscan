@@ -627,16 +627,37 @@ public sealed partial class ConstraintProperty
         out bool hasResidual)
     {
         hasResidual = false;
-        if (string.IsNullOrWhiteSpace(filterDefinition))
+        if (BindFilterDefinition(filterDefinition, bindings, colRefs) is not { } boundScalar)
         {
             return Empty;
+        }
+
+        var inputColumns = ColRefSet.From(bindings.Select(binding => binding.ColRef));
+        var conjuncts = new List<ScalarOp>();
+        PredicateConjuncts.CollectConstraintConjuncts(boundScalar, conjuncts);
+        hasResidual = conjuncts.Any(conjunct =>
+            conjunct is ScaLike
+            || !BuildsInterval(conjunct, inputColumns, colRefs, ColRefEquivalenceClasses.Empty, residualWanted: false));
+        return ExtractFromScalar(boundScalar, inputColumns, colRefs: colRefs);
+    }
+
+    public static ScalarOp? BindFilterDefinition(
+        string? filterDefinition,
+        IReadOnlyList<ColumnBinding> bindings,
+        ColRefTable colRefs)
+    {
+        ArgumentNullException.ThrowIfNull(bindings);
+
+        if (string.IsNullOrWhiteSpace(filterDefinition))
+        {
+            return null;
         }
 
         var parsed = SqlScriptParser.ParseText("filter", $"SELECT 1 WHERE {filterDefinition};");
         if (parsed.HasErrors
             || parsed.Fragment is not TSqlScript { Batches: [{ Statements: [SelectStatement { QueryExpression: QuerySpecification { WhereClause.SearchCondition: { } boolExpr } }] }] })
         {
-            return Empty;
+            return null;
         }
 
         var colMap = new Dictionary<string, ColRefId>(StringComparer.OrdinalIgnoreCase);
@@ -645,14 +666,7 @@ public sealed partial class ConstraintProperty
             colMap[b.ColumnName] = b.ColRef;
         }
 
-        var boundScalar = SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
-        var inputColumns = ColRefSet.From(bindings.Select(binding => binding.ColRef));
-        var conjuncts = new List<ScalarOp>();
-        PredicateConjuncts.CollectConstraintConjuncts(boundScalar, conjuncts);
-        hasResidual = conjuncts.Any(conjunct =>
-            conjunct is ScaLike
-            || !BuildsInterval(conjunct, inputColumns, colRefs, ColRefEquivalenceClasses.Empty, residualWanted: false));
-        return ExtractFromScalar(boundScalar, inputColumns, colRefs: colRefs);
+        return SqlAlgebrizer.BindStandaloneFilter(boolExpr, colMap, colRefs);
     }
 
     private static bool SpansClasses(ScalarOp pred, ColRefEquivalenceClasses classes)

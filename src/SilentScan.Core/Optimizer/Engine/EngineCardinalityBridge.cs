@@ -7,7 +7,7 @@ namespace SilentScan.Core.Optimizer.Engine;
 
 public static class EngineCardinalityBridge
 {
-    public static IFilterPredicate? ToFilterPredicate(ScalarOp scalar, ColRefTable colRefs)
+    public static IFilterPredicate? ToFilterPredicate(ScalarOp scalar, ColRefTable colRefs, bool keepExpressions = false)
     {
         switch (scalar)
         {
@@ -23,6 +23,22 @@ public static class EngineCardinalityBridge
                 if (colRefs.Get(rCol.ColRef).BaseColumnName is { } rName)
                 {
                     return new ColumnComparisonPredicate(rName, ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, IsDistinctFrom: cmp.IsNullSafe);
+                }
+
+                break;
+
+            case ScaComp { Left: ScaColRef lCol, Right: ScaParam } cmp:
+                if (colRefs.Get(lCol.ColRef).BaseColumnName is { } lVariableName)
+                {
+                    return new ColumnComparisonPredicate(lVariableName, cmp.Operator, null, IsUnknownVariable: true, IsDistinctFrom: cmp.IsNullSafe);
+                }
+
+                break;
+
+            case ScaComp { Left: ScaParam, Right: ScaColRef rCol } cmp:
+                if (colRefs.Get(rCol.ColRef).BaseColumnName is { } rVariableName)
+                {
+                    return new ColumnComparisonPredicate(rVariableName, ScalarOp.FlipComparison(cmp.Operator), null, IsUnknownVariable: true, IsDistinctFrom: cmp.IsNullSafe);
                 }
 
                 break;
@@ -71,7 +87,7 @@ public static class EngineCardinalityBridge
 
             case ScaLogical { Operator: LogicalBoolOp.And } andOp:
             {
-                var children = andOp.Children.Select(c => ToFilterPredicate(c, colRefs)).OfType<IFilterPredicate>().ToList();
+                var children = andOp.Children.Select(c => ToFilterPredicate(c, colRefs, keepExpressions)).OfType<IFilterPredicate>().ToList();
                 return children.Count switch
                 {
                     0 => null,
@@ -85,7 +101,7 @@ public static class EngineCardinalityBridge
                 var children = new List<IFilterPredicate>(orOp.Children.Count);
                 foreach (var child in orOp.Children)
                 {
-                    if (ToFilterPredicate(child, colRefs) is not { } fp)
+                    if (ToFilterPredicate(child, colRefs, keepExpressions) is not { } fp)
                     {
                         return null;
                     }
@@ -102,7 +118,21 @@ public static class EngineCardinalityBridge
             }
         }
 
-        return null;
+        return keepExpressions ? ToExpressionPredicate(scalar, colRefs) : null;
+    }
+
+    private static ColumnExpressionPredicate? ToExpressionPredicate(ScalarOp scalar, ColRefTable colRefs)
+    {
+        if (scalar is not (ScaComp { Left: ScaArithmetic } or ScaComp { Right: ScaArithmetic } or ScaBetween { Column: ScaArithmetic }))
+        {
+            return null;
+        }
+
+        var names = scalar.UsedColRefs().ToList()
+            .Select(column => colRefs.Get(column).BaseColumnName)
+            .OfType<string>()
+            .ToList();
+        return names.Count > 0 ? new ColumnExpressionPredicate(names) : null;
     }
 
     public static List<JoinPredicate> ToJoinPredicates(IReadOnlyList<JoinColPredicate> preds, ColRefTable colRefs)
@@ -137,10 +167,8 @@ public static class EngineCardinalityBridge
 
     public static int EstimateRowBytes(CatalogTable table, IReadOnlyList<ColRefId> cols, ColRefTable colRefs)
     {
-        var colNames = cols
-            .Select(c => colRefs.Get(c).BaseColumnName)
-            .OfType<string>()
-            .ToList();
-        return OperatorCostModel.EstimateAverageRowBytes(table, colNames);
+        return cols.Count > 0
+            ? OperatorCostModel.RowBytes(cols.Select(colRefs.RowColumn))
+            : OperatorCostModel.EstimateAverageRowBytes(table);
     }
 }

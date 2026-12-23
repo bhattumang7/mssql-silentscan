@@ -57,6 +57,21 @@ public sealed class RowGoalCostOracleTests : IAsyncLifetime
             UPDATE STATISTICS dbo.T WITH FULLSCAN;
             UPDATE STATISTICS dbo.U WITH FULLSCAN;
             GO
+            CREATE TABLE dbo.HjA (k INT NOT NULL, x INT NOT NULL);
+            CREATE TABLE dbo.HjB (k INT NOT NULL, y INT NOT NULL);
+            GO
+            INSERT dbo.HjA (k, x)
+            SELECT n, n % 7 FROM (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+                FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+            INSERT dbo.HjB (k, y)
+            SELECT n % 100, n % 11 FROM (SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+                FROM sys.all_columns p CROSS JOIN sys.all_columns q) AS s;
+            GO
+            CREATE STATISTICS sk ON dbo.HjA (k) WITH FULLSCAN;
+            CREATE STATISTICS sx ON dbo.HjA (x) WITH FULLSCAN;
+            CREATE STATISTICS sk ON dbo.HjB (k) WITH FULLSCAN;
+            CREATE STATISTICS sy ON dbo.HjB (y) WITH FULLSCAN;
+            GO
             """,
             Options.BuildConnectionString(_databaseName));
     }
@@ -120,6 +135,21 @@ public sealed class RowGoalCostOracleTests : IAsyncLifetime
         AssertWithinRatio("merge smaller goal", silentGoals[0], serverGoals[0], 1e-4);
         AssertWithinRatio("merge larger goal", silentGoals[1], serverGoals[1], 1e-4);
         AssertWithinRatio("merge top subtree", plan.Cost.SubtreeCost, D(serverTop, "EstimatedTotalSubtreeCost"), 0.06);
+    }
+
+    [Theory]
+    [InlineData("a.k = b.k AND a.x < b.y")]
+    [InlineData("a.k = b.k")]
+    public async Task OuterHashJoin_ProbeRowGoal_MatchesShowplan(string predicate)
+    {
+        var sql = $"SELECT TOP (1000) a.k, a.x, b.y FROM dbo.HjA a LEFT OUTER JOIN dbo.HjB b ON {predicate} OPTION (HASH JOIN, FORCE ORDER, MAXDOP 1)";
+        var (plan, serverTop) = await OptimizeBothAsync(sql);
+
+        var join = plan.Children[0];
+        Assert.Equal(PhysicalOperatorKind.HashJoin, join.Kind);
+        var serverProbe = serverTop.Descendants(Ns + "RelOp")
+            .Single(o => o.Attribute("PhysicalOp")!.Value == "Table Scan" && TableOf(o) == "HjB");
+        AssertWithinRatio("outer hash probe goal", join.Children[1].ActiveRowGoal, D(serverProbe, "EstimateRows"), 1e-3);
     }
 
     private async Task<(PhysicalPlanNode Plan, XElement ServerTop)> OptimizeBothAsync(string sql)

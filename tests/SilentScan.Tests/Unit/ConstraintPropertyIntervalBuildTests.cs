@@ -118,4 +118,35 @@ public sealed class ConstraintPropertyIntervalBuildTests
 
         Assert.False(property.GetDomain(id).IsContradiction);
     }
+
+    [Theory]
+    [InlineData(JoinKind.Inner, 2, true)]
+    [InlineData(JoinKind.LeftSemi, 2, true)]
+    [InlineData(JoinKind.LeftOuter, 2, false)]
+    [InlineData(JoinKind.LeftAntiSemi, 2, false)]
+    [InlineData(JoinKind.Inner, 1, false)]
+    public void An_apply_adds_the_correlated_comparison_to_the_outer_side(JoinKind kind, int outerValue, bool contradiction)
+    {
+        var type = new SqlType(SqlTypeCategory.Int);
+        var table = new CatalogTable(
+            "dbo",
+            "ApplyT",
+            CatalogTableKind.Table,
+            [new CatalogColumn("Inner", type, true, false, false, false), new CatalogColumn("Outer", type, true, false, false, false)],
+            [],
+            "apply.sql",
+            1);
+        var columns = new ColRefTable();
+        var innerColumn = columns.AllocateBaseColumn(table, table.Columns[0], "i");
+        var outerColumn = columns.AllocateBaseColumn(table, table.Columns[1], "o");
+        var outer = ConstraintProperty.Empty.Constrain(outerColumn, ConstraintDomain.FromEquals(outerValue));
+        var innerPredicate = And(
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(innerColumn), new ScaColRef(outerColumn), false),
+            new ScaComp(ComparisonOperator.Equal, new ScaColRef(innerColumn), new ScaConst(1, type, false), false));
+        var inner = ConstraintProperty.ExtractFromScalar(innerPredicate, ColRefSet.Singleton(innerColumn), null, columns);
+
+        var property = ConstraintProperty.DeriveApply(outer, inner, kind, ColRefSet.Singleton(outerColumn), ColRefSet.Singleton(innerColumn));
+
+        Assert.Equal(contradiction, property.IsContradiction);
+    }
 }

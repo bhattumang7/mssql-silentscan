@@ -185,13 +185,13 @@ public sealed class IndexStrategyInputFactoryTests
 
         Assert.Equal(ColRefSet.From([a, b]), input.Table.IndexedColumns);
         Assert.NotNull(input.Callees);
-        Assert.Null(input.Callees!.SetOptions);
+        Assert.True(input.Callees!.SetOptions!.AllowsFilteredIndex);
     }
 
     [Fact]
-    public void ANotNullTestNeedsTheNullRejectionSwitchFromLevel170()
+    public void ARedundantNotNullTestNeedsTheNullRejectionSwitchFromLevel170()
     {
-        var (request, _, _) = Request((_, b) => [new ScaIsNull(b, true)]);
+        var (request, _, _) = Request((_, b) => [new ScaIsNull(b, true), .. EqualB(b)]);
         var modern = request with { Context = new IndexStrategyContext { CompatibilityLevel = 170 } };
 
         Assert.Null(IndexStrategyInputFactory.TryCreate(modern));
@@ -218,6 +218,14 @@ public sealed class IndexStrategyInputFactoryTests
     }
 
     [Fact]
+    public void ADisjunctionOverTwoColumnsGivesAnInput()
+    {
+        var (request, _, _) = Request((a, b) => [new ScaLogical(LogicalBoolOp.Or, EquatableList.Of<ScalarOp>(EqualB(a)[0], EqualB(b)[0]))]);
+
+        Assert.NotNull(IndexStrategyInputFactory.TryCreate(request));
+    }
+
+    [Fact]
     public void WhatCannotBeSuppliedGivesNoInput()
     {
         IndexStrategyFactoryRequest[] requests =
@@ -228,7 +236,6 @@ public sealed class IndexStrategyInputFactoryTests
             Request((a, _) => [new ScaLike(a, Number(1), false)]).Request,
             Request((_, b) => EqualB(b), [Clustered, OnB with { IsColumnstore = true }]).Request,
             Request((_, b) => EqualB(b), hints: new LogGetTableHints(["7"])).Request,
-            Request((a, b) => [new ScaLogical(LogicalBoolOp.Or, EquatableList.Of<ScalarOp>(EqualB(a)[0], EqualB(b)[0]))]).Request,
             Request((a, b) => [new ScaComp(ComparisonOperator.NotEqual, a, b)]).Request,
         ];
 

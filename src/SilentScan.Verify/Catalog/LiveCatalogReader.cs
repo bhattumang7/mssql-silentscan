@@ -51,6 +51,8 @@ public sealed partial class LiveCatalogReader
         catalog.IsLocalCursorDefault = dbSettings.IsLocalCursorDefault;
         catalog.IsReadCommittedSnapshotOn = dbSettings.IsReadCommittedSnapshotOn;
         catalog.IsLedgerOn = await ReadIsLedgerOnAsync(connection, cancellationToken);
+        (catalog.CatalogCollationType, catalog.IsContained) = await ReadCatalogCollationSettingsAsync(connection, cancellationToken);
+        await ReadDataSpacesAsync(connection, catalog.DataSpaces, cancellationToken);
         catalog.ServerOptimizerConfig = await ReadServerOptimizerConfigAsync(connection, cancellationToken);
 
         foreach (var (qualifiedName, underlyingType) in await ReadTypeAliasesAsync(connection, cancellationToken))
@@ -1033,6 +1035,65 @@ public sealed partial class LiveCatalogReader
         return result is bool isLedgerOn ? isLedgerOn : null;
     }
 
+    private static async Task ReadDataSpacesAsync(SqlConnection connection, DataSpaceCatalog spaces, CancellationToken cancellationToken)
+    {
+        await using (var command = connection.CreateReadOnlyCommand("SELECT name FROM sys.filegroups;"))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                spaces.AddFilegroup(reader.GetString(0));
+            }
+        }
+
+        const string schemesSql = """
+            SELECT ps.name, pf.name
+            FROM sys.partition_schemes ps
+            JOIN sys.partition_functions pf ON pf.function_id = ps.function_id;
+            """;
+        await using (var command = connection.CreateReadOnlyCommand(schemesSql))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                spaces.AddScheme(new CatalogPartitionScheme(reader.GetString(0), reader.GetString(1)));
+            }
+        }
+
+        const string parametersSql = """
+            SELECT pf.name, t.name, pp.max_length, pp.precision, pp.scale, pp.collation_name
+            FROM sys.partition_functions pf
+            JOIN sys.partition_parameters pp ON pp.function_id = pf.function_id
+            JOIN sys.types t ON t.user_type_id = pp.system_type_id
+            ORDER BY pf.name, pp.parameter_id;
+            """;
+        var parameters = new List<(string Function, SqlType? Type)>();
+        await using (var command = connection.CreateReadOnlyCommand(parametersSql))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var collation = await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetString(5);
+                parameters.Add((reader.GetString(0), LiveTypeMapper.BuildType(reader.GetString(1), reader.GetInt16(2), reader.GetByte(3), reader.GetByte(4), collation)));
+            }
+        }
+
+        foreach (var function in parameters.GroupBy(parameter => parameter.Function, StringComparer.Ordinal))
+        {
+            spaces.AddFunction(new CatalogPartitionFunction(function.Key, function.Select(parameter => parameter.Type).ToList()));
+        }
+
+        spaces.Complete = true;
+    }
+
+    private static async Task<(int? CatalogCollationType, bool? IsContained)> ReadCatalogCollationSettingsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateReadOnlyCommand(
+            "SELECT ISNULL(database_row.facts.value('(/d/catalog_collation_type)[1]', 'int'), 0), CAST(CASE WHEN database_row.facts.value('(/d/containment)[1]', 'int') <> 0 THEN 1 ELSE 0 END AS bit) FROM (SELECT (SELECT d.* FROM sys.databases AS d WHERE d.database_id = DB_ID() FOR XML PATH('d'), TYPE) AS facts) AS database_row;");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? (reader.GetInt32(0), reader.GetBoolean(1)) : (null, null);
+    }
+
     private static async Task<Collation?> ReadTempdbCollationAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateReadOnlyCommand(
@@ -1734,7 +1795,7 @@ public sealed partial class LiveCatalogReader
         SqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT s.object_id, s.stats_id, sp.rows, sp.rows_sampled, sp.steps, sp.unfiltered_rows, sp.modification_counter
+            SELECT s.object_id, s.stats_id, sp.rows, sp.rows_sampled, sp.steps, sp.unfiltered_rows, sp.modification_counter, sp.last_updated
             FROM sys.stats s
             JOIN sys.objects o ON o.object_id = s.object_id AND o.type IN ('U', 'V')
             CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp
@@ -1754,7 +1815,8 @@ public sealed partial class LiveCatalogReader
                     RowsSampled: await reader.IsDBNullAsync(3, cancellationToken) ? null : reader.GetInt64(3),
                     Steps: await reader.IsDBNullAsync(4, cancellationToken) ? null : reader.GetInt32(4),
                     UnfilteredRows: await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetInt64(5),
-                    ModificationCounter: await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetInt64(6));
+                    ModificationCounter: await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetInt64(6),
+                    LastUpdated: await reader.IsDBNullAsync(7, cancellationToken) ? null : reader.GetDateTime(7));
             }
         }
         catch (SqlException)

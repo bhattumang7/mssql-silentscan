@@ -2123,9 +2123,16 @@ public static class ReadableScanReportWriter
                 Where(f.SourcePath, f.Line, dynamicSqlCallSite: DynamicSqlCallSiteOf(f), pathBase, f.Confidence),
                 f.StatementKind,
                 f.TargetTableQualifiedName,
-                f.Kind == SelfReferencingDmlFindingKind.ThroughView
+                (f.Kind == SelfReferencingDmlFindingKind.ThroughView
                     ? $"read side reaches the target through view '{f.ReadSideQualifiedName}'"
-                    : "read side names the target table directly",
+                    : "read side names the target table directly")
+                    + f.PlanProtection switch
+                    {
+                        Optimizer.Engine.HalloweenOutcome.EagerSpool => "; the plan adds an Eager Spool",
+                        Optimizer.Engine.HalloweenOutcome.BlockingOperator => "; a blocking operator already in the plan protects the read",
+                        Optimizer.Engine.HalloweenOutcome.NoProtectionNeeded => "; the plan needs no protective operator",
+                        _ => string.Empty,
+                    },
             })]);
     }
 

@@ -6,6 +6,8 @@ public sealed record IndexStrategyFilteredIndexFacts
 {
     public required ColRefSet FilterColumns { get; init; }
 
+    public ColRefSet ConsumedColumns { get; init; }
+
     public required bool FilterLeavesResidualPredicate { get; init; }
 
     public required bool QueryImpliesFilter { get; init; }

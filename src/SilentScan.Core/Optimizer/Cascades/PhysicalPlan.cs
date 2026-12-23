@@ -179,6 +179,8 @@ public sealed record PhysicalPlanMetadata(
 
     public bool IsDistinctSort { get; init; }
 
+    public double PushedFilterCost { get; init; }
+
     public double CompiledMemoryGrantKb { get; init; }
 
     public double? AdaptiveThresholdRows { get; init; }
@@ -189,13 +191,17 @@ public sealed record PhysicalPlanMetadata(
 
     public bool IsManyToMany { get; init; }
 
+    public bool IsHalloweenSpool { get; init; }
+
     public double? MergeLeftDistinct { get; init; }
 
     public double? MergeRightDistinct { get; init; }
 
     public bool HasResidual { get; init; }
 
-    public JoinWithoutResidualEstimate? MergeWithoutResidual { get; init; }
+    public JoinWithoutResidualEstimate? JoinWithoutResidual { get; init; }
+
+    public int? OutputBitmapExponent { get; init; }
 
     public IFilterPredicate? Predicate { get; init; }
 
@@ -224,6 +230,8 @@ public sealed record PhysicalPlanMetadata(
     public bool IsOrderedLookup { get; init; }
 
     public int ExchangeOutputColumns { get; init; } = 4;
+
+    public int? StateColumns { get; init; }
 
     public int ExchangeHashKeyColumns { get; init; }
 
@@ -255,7 +263,96 @@ public sealed record PhysicalPlanNode(
 
     public double EstimatedRebinds { get; init; }
 
+    public int? DeliveredColumns { get; init; }
+
     public PhysicalPlanMetadata Details => Metadata ?? PhysicalPlanMetadata.Empty;
+
+    public PhysicalPlanNode AsShown()
+    {
+        var shown = Children.Select(static child => child.AsShown()).ToList();
+        if (Kind == PhysicalOperatorKind.Concatenation && Description == "Concatenation (Merge)" && Children.Count > 2)
+        {
+            return AsBinaryMergeUnions(shown);
+        }
+
+        if (Details.PushedFilterCost == 0.0 && shown.Zip(Children).All(static pair => ReferenceEquals(pair.First, pair.Second)))
+        {
+            return this;
+        }
+
+        return this with
+        {
+            Children = shown,
+            Cost = Cost with { SubtreeCost = Cost.SubtreeCost - Details.PushedFilterCost },
+            Metadata = Details with { PushedFilterCost = 0.0 },
+        };
+    }
+
+    public PhysicalPlanNode WithLeafColumns(int columns)
+    {
+        if (Children.Count == 0)
+        {
+            return DeliveredColumns is null ? this with { DeliveredColumns = columns } : this;
+        }
+
+        var children = Children.Select(child => child.WithLeafColumns(columns)).ToList();
+        return children.SequenceEqual(Children, ReferenceEqualityComparer.Instance)
+            ? this
+            : this with { Children = children };
+    }
+
+    public PhysicalPlanNode WithBatchToRowCost(int dop) => AddBatchToRowCost(dop).Node;
+
+    private (PhysicalPlanNode Node, double Added) AddBatchToRowCost(int dop)
+    {
+        var children = Children.Select(child => child.AddBatchToRowCost(dop)).ToList();
+        var added = children.Sum(static child => child.Added);
+        if (!RunsInBatch)
+        {
+            added += Children
+                .Where(static child => child.RunsInBatch)
+                .Sum(child => child.EstimatedRows * ColumnsTakenFrom(child) * CostConstants.BatchToRowCpuPerValue / (child.IsParallel ? dop : 1));
+        }
+
+        return added > 0.0
+            ? (this with { Children = children.Select(static child => child.Node).ToList(), Cost = Cost with { SubtreeCost = Cost.SubtreeCost + added } }, added)
+            : (this, 0.0);
+    }
+
+    private int ColumnsTakenFrom(PhysicalPlanNode child) =>
+        Kind == PhysicalOperatorKind.ParallelExchange && child.Details.StateColumns is null
+            ? Details.ExchangeOutputColumns
+            : child.ColumnCount;
+
+    private bool RunsInBatch => Kind switch
+    {
+        PhysicalOperatorKind.ParallelExchange => false,
+        PhysicalOperatorKind.Filter => IsBatchMode || (Children.Count > 0 && Children[0].RunsInBatch),
+        _ => IsBatchMode,
+    };
+
+    private int ColumnCount => Details.StateColumns
+        ?? DeliveredColumns
+        ?? (Children.Count > 0 ? Children[0].ColumnCount : 0);
+
+    private PhysicalPlanNode AsBinaryMergeUnions(List<PhysicalPlanNode> shown)
+    {
+        var joins = Children.Count - 1;
+        var share = Math.Max(0.0, Cost.SubtreeCost - Children.Sum(static child => child.Cost.SubtreeCost)) / joins;
+        var running = Children[0].Cost.SubtreeCost;
+        var joined = shown[0];
+        for (var i = 1; i < shown.Count; i++)
+        {
+            running += Children[i].Cost.SubtreeCost + share;
+            joined = this with
+            {
+                Children = [joined, shown[i]],
+                Cost = Cost with { SubtreeCost = running, CpuCost = Cost.CpuCost / joins, IoCost = Cost.IoCost / joins },
+            };
+        }
+
+        return joined;
+    }
 
     public string Signature()
     {
@@ -273,4 +370,9 @@ public sealed record OptimizationResult(
     PhysicalPlanNode? Plan,
     OptimizationStage CompletedStage,
     bool IsUnmodeled,
-    string? UnmodeledReason = null);
+    string? UnmodeledReason = null)
+{
+    public Engine.HalloweenOutcome? Halloween { get; init; }
+
+    public string? HalloweenDecline { get; init; }
+}

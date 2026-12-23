@@ -1,6 +1,4 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
-using SilentScan.Core.Catalog;
-using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Ir;
@@ -10,10 +8,6 @@ public sealed class TableDefineComputedColumnCompilation(
     StringComparer names,
     TableDefineState state)
 {
-    private const string SourceSchema = "dbo";
-
-    private const string SourceTable = "computed_source";
-
     private const int ComputedOnComputed = 1759;
 
     private const int DuplicateColumn = 2705;
@@ -78,7 +72,7 @@ public sealed class TableDefineComputedColumnCompilation(
             throw DdlStatementBinder.NotPorted("TableWithoutDataColumn");
         }
 
-        var (type, propertyFlags) = Bind(expression);
+        var (type, propertyFlags) = binder.BindScalar(expression, state, "ComputedColumnParse");
         if (targets.Count > 0)
         {
             throw ComputedReference(targets[0].Column);
@@ -152,22 +146,6 @@ public sealed class TableDefineComputedColumnCompilation(
 
     private EngineErrorException ComputedReference(ColumnDefinition referenced) =>
         binder.Raise(ComputedOnComputed, 0, referenced.ColumnIdentifier.Value, state.TableName);
-
-    private (TypeInfo Type, uint PropertyFlags) Bind(ScalarExpression expression)
-    {
-        var tokens = expression.ScriptTokenStream;
-        var text = string.Concat(Enumerable.Range(expression.FirstTokenIndex, expression.LastTokenIndex - expression.FirstTokenIndex + 1)
-            .Select(index => tokens[index].Text));
-        var catalog = new DatabaseCatalog { DefaultCollation = new Collation(binder.DatabaseCollationName) };
-        var columns = state.Columns
-            .Select(column => new CatalogColumn(column.Name, column.SqlType, !column.NotNullable, column.Identity, false, false))
-            .ToList();
-        catalog.AddOrReplace(new CatalogTable(SourceSchema, SourceTable, CatalogTableKind.Table, columns, [], string.Empty, 0));
-        var parsed = SqlScriptParser.ParseText(string.Empty, $"SELECT {text} FROM [{SourceSchema}].[{SourceTable}];");
-        return parsed is { Errors.Count: 0, Fragment: TSqlScript { Batches: [{ Statements: [SelectStatement select] }] } }
-            ? binder.BindSelected(select, catalog)
-            : throw DdlStatementBinder.NotPorted("ComputedColumnParse");
-    }
 
     private sealed class ExpressionParts : TSqlFragmentVisitor
     {

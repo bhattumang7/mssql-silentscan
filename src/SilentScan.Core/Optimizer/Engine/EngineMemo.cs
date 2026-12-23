@@ -104,6 +104,7 @@ public sealed class EngineMemo
         ArgumentNullException.ThrowIfNull(op);
         ArgumentNullException.ThrowIfNull(ceOptions);
 
+        LoadStatistics(op);
         return op switch
         {
             RelGet get => InsertGet(get, ceOptions),
@@ -120,6 +121,40 @@ public sealed class EngineMemo
             RelRecRef recRef => InsertRecRef(recRef),
             _ => throw new ArgumentException($"Unsupported RelOp '{op.GetType().Name}'.", nameof(op)),
         };
+    }
+
+    private void LoadStatistics(RelOp op)
+    {
+        switch (op)
+        {
+            case RelSelect select:
+                ColRefs.LoadStatistics(ComparedColumns(select.Predicate));
+                break;
+            case RelJoin join:
+                ColRefs.LoadStatistics(join.Predicates.SelectMany(predicate => new[] { predicate.LeftCol, predicate.RightCol }));
+                if (join.ResidualPredicate is { } residual)
+                {
+                    ColRefs.LoadStatistics(ComparedColumns(residual));
+                }
+
+                break;
+            case RelGroupBy groupBy:
+                ColRefs.LoadStatistics(groupBy.GroupByCols);
+                break;
+        }
+    }
+
+    private static IEnumerable<ColRefId> ComparedColumns(ScalarOp predicate)
+    {
+        IEnumerable<ScalarOp> operands = predicate switch
+        {
+            ScaComp comparison => [comparison.Left, comparison.Right],
+            ScaInList { IsNot: false } inList => [inList.Column],
+            ScaBetween { IsNot: false } between => [between.Column],
+            _ => [],
+        };
+        var nested = predicate is ScaLogical logical ? logical.Children.SelectMany(ComparedColumns) : [];
+        return operands.OfType<ScaColRef>().Select(column => column.ColRef).Concat(nested);
     }
 
     public int CreateOrGetJoinGroup(int leftId, int rightId, RelJoin join, CardinalityModelOptions ceOptions)
@@ -157,13 +192,24 @@ public sealed class EngineMemo
         return group.GroupId;
     }
 
+    public double SemiJoinRows(int probeId, int buildId, RelJoin semiJoin, CardinalityModelOptions ceOptions)
+    {
+        ArgumentNullException.ThrowIfNull(semiJoin);
+        ArgumentNullException.ThrowIfNull(ceOptions);
+
+        var probe = _groups[probeId];
+        var build = _groups[buildId];
+        var (probeStats, buildStats) = ApplyImpliedRanges(probe, build, semiJoin, ceOptions);
+        return JoinCeCalculator.EstimateJoin(probeStats, buildStats, semiJoin, ColRefs, ceOptions, probe.Properties, build.Properties).EstimatedRows;
+    }
+
     private (EngineStatsState Left, EngineStatsState Right) ApplyImpliedRanges(
         EngineGroup left,
         EngineGroup right,
         RelJoin join,
         CardinalityModelOptions ceOptions)
     {
-        if (join.IsApply || ceOptions.Estimator != CardinalityEstimator.New || join.Kind == JoinKind.FullOuter)
+        if (join.IsApply || join.Kind == JoinKind.FullOuter)
         {
             return (left.Stats, right.Stats);
         }
@@ -173,6 +219,8 @@ public sealed class EngineMemo
 
         var leftStats = left.Stats;
         var rightStats = right.Stats;
+        var intoLeft = new List<ScalarOp>();
+        var intoRight = new List<ScalarOp>();
         foreach (var pred in join.Predicates)
         {
             if (pred.Operator != ComparisonOperator.Equal || pred.IsNullSafeEqual)
@@ -180,23 +228,31 @@ public sealed class EngineMemo
                 continue;
             }
 
-            var leftImplied = pushRight ? ImpliedRangeConjuncts(leftStats, pred.LeftCol, rightStats, pred.RightCol) : [];
+            using var stringOrder = HistogramEvaluator.UseStringOrder(ColRefs.Get(pred.LeftCol).Type);
+            var leftImplied = pushRight ? ImpliedRangeConjuncts(leftStats, pred.LeftCol, rightStats, pred.RightCol, ceOptions.Estimator) : [];
             if (leftImplied.Count != 0)
             {
-                rightStats = TryFilterSelectGroup(right, rightStats, leftImplied, ceOptions) ?? rightStats;
+                intoRight.AddRange(leftImplied);
+                rightStats = TryFilterSelectGroup(right, right.Stats, intoRight, ceOptions) ?? rightStats;
             }
 
-            var rightImplied = pushLeft ? ImpliedRangeConjuncts(rightStats, pred.RightCol, leftStats, pred.LeftCol) : [];
+            var rightImplied = pushLeft ? ImpliedRangeConjuncts(rightStats, pred.RightCol, leftStats, pred.LeftCol, ceOptions.Estimator) : [];
             if (rightImplied.Count != 0)
             {
-                leftStats = TryFilterSelectGroup(left, leftStats, rightImplied, ceOptions) ?? leftStats;
+                intoLeft.AddRange(rightImplied);
+                leftStats = TryFilterSelectGroup(left, left.Stats, intoLeft, ceOptions) ?? leftStats;
             }
         }
 
         return (leftStats, rightStats);
     }
 
-    private List<ScalarOp> ImpliedRangeConjuncts(EngineStatsState source, ColRefId sourceCol, EngineStatsState target, ColRefId targetCol)
+    private List<ScalarOp> ImpliedRangeConjuncts(
+        EngineStatsState source,
+        ColRefId sourceCol,
+        EngineStatsState target,
+        ColRefId targetCol,
+        CardinalityEstimator estimator)
     {
         var result = new List<ScalarOp>();
         var domain = source.Constraints.GetDomain(sourceCol);
@@ -220,8 +276,13 @@ public sealed class EngineMemo
 
         var targetType = ColRefs.Get(targetCol).Type;
         var sourceType = ColRefs.Get(sourceCol).Type;
-        if (!TryImpliedConstantFactory(sourceType, targetType, out var makeConstant))
+        if (!TryImpliedConstantFactory(sourceType, targetType, estimator, out var makeConstant))
         {
+            if (estimator == CardinalityEstimator.Legacy)
+            {
+                return result;
+            }
+
             throw new UnmodeledEstimateException("A constant or range filter on one join column is implied on the other side's input, which is not modelled for these column types.");
         }
 
@@ -229,7 +290,7 @@ public sealed class EngineMemo
         {
             result.Add(new ScaComp(sourceLow.IsInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, new ScaColRef(targetCol), low));
         }
-        else if (pushLow)
+        else if (pushLow && estimator != CardinalityEstimator.Legacy)
         {
             throw new UnmodeledEstimateException("A constant or range filter on one join column is implied on the other side's input, which is not modelled for this bound.");
         }
@@ -238,7 +299,7 @@ public sealed class EngineMemo
         {
             result.Add(new ScaComp(sourceHigh.IsInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, new ScaColRef(targetCol), high));
         }
-        else if (pushHigh)
+        else if (pushHigh && estimator != CardinalityEstimator.Legacy)
         {
             throw new UnmodeledEstimateException("A constant or range filter on one join column is implied on the other side's input, which is not modelled for this bound.");
         }
@@ -246,7 +307,11 @@ public sealed class EngineMemo
         return result;
     }
 
-    private static bool TryImpliedConstantFactory(SqlType? sourceType, SqlType? targetType, out Func<ConstraintBound, ScaConst?> factory)
+    private static bool TryImpliedConstantFactory(
+        SqlType? sourceType,
+        SqlType? targetType,
+        CardinalityEstimator estimator,
+        out Func<ConstraintBound, ScaConst?> factory)
     {
         factory = static _ => null;
         if (sourceType is null || targetType is null)
@@ -266,6 +331,19 @@ public sealed class EngineMemo
             && sourceType.Scale == targetType.Scale)
         {
             factory = bound => bound.NumericValue is { } numeric ? new ScaConst(numeric, targetType, false) : null;
+            return true;
+        }
+
+        if (estimator == CardinalityEstimator.Legacy
+            && sourceType.Category == targetType.Category
+            && sourceType.Category is SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.Date
+            && Equals(sourceType.Collation, targetType.Collation)
+            && (sourceType.Category == SqlTypeCategory.Date || EngineSqlSortOrder.SortKeyIdOf(sourceType.Collation) is not null))
+        {
+            factory = bound => bound.StringValue is { } text
+                && (targetType.Category == SqlTypeCategory.Date ? TemporalConstant.TryCreate(targetType, text) : (object)text) is { } value
+                    ? new ScaConst(value, targetType, false)
+                    : null;
             return true;
         }
 
@@ -459,6 +537,7 @@ public sealed class EngineMemo
                 (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
                     child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets);
                 singleTable = null;
+                avgBytes = GroupByRowBytes(gb) ?? avgBytes;
                 break;
 
             case RelTop top:
@@ -586,6 +665,155 @@ public sealed class EngineMemo
         return group.GroupId;
     }
 
+    public int InsertPlannedAccess(Rules.RelPlannedAccess access, int sourceGroupId)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+
+        var expr = new EngineGroupExpr(access, EquatableList<int>.Empty);
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var source = _groups[sourceGroupId];
+        var node = access.Plan.Node;
+        var group = CreateGroup(source.TableCount, source.BaseRows, node.EstimatedRows, node.AverageRowBytes, source.SingleTable, source.Properties, source.Stats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    public int InsertJoinIdx(Rules.RelJoinIdx join, int leftId, int rightId)
+    {
+        ArgumentNullException.ThrowIfNull(join);
+
+        var expr = new EngineGroupExpr(join, EquatableList.Of(leftId, rightId));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var left = _groups[leftId];
+        var group = CreateGroup(left.TableCount, left.BaseRows, join.Rows, left.AverageRowBytes, left.SingleTable, left.Properties, left.Stats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    public int InsertUnionArms(Rules.RelUnionArms union, IReadOnlyList<int> childIds, int sourceGroupId)
+    {
+        ArgumentNullException.ThrowIfNull(union);
+        ArgumentNullException.ThrowIfNull(childIds);
+
+        var expr = new EngineGroupExpr(union, EquatableList.From(childIds.ToList()));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var source = _groups[sourceGroupId];
+        var rows = childIds.Sum(id => _groups[id].EstimatedRows);
+        var properties = source.Properties with { OutputCols = ColRefSet.From(union.OutputCols), UniqueKeys = [] };
+        var group = CreateGroup(source.TableCount, source.BaseRows, rows, source.AverageRowBytes, source.SingleTable, properties, source.Stats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    public int InsertDistinct(RelGroupBy distinct, int childId, double rows, int sourceGroupId)
+    {
+        ArgumentNullException.ThrowIfNull(distinct);
+
+        var expr = new EngineGroupExpr(distinct, EquatableList.Of(childId));
+        if (_exprToGroup.TryGetValue(expr, out var existingId))
+        {
+            return existingId;
+        }
+
+        var source = _groups[sourceGroupId];
+        var properties = source.Properties with { OutputCols = ColRefSet.From(distinct.OutputCols) };
+        var group = CreateGroup(source.TableCount, source.BaseRows, rows, source.AverageRowBytes, source.SingleTable, properties, source.Stats);
+        group.TryAddExpression(expr);
+        _exprToGroup[expr] = group.GroupId;
+        return group.GroupId;
+    }
+
+    public ColRefSet? ColumnsRequiredFrom(int groupId)
+    {
+        ColRefSet? required = null;
+        foreach (var expression in _groups.SelectMany(static group => group.Expressions).Where(e => e.ChildGroupIds.Contains(groupId)))
+        {
+            if (expression.Op is not RelProject project)
+            {
+                return null;
+            }
+
+            var used = project.Assignments.Aggregate(
+                ColRefSet.From(project.OutputCols),
+                static (columns, assignment) => columns.Union(assignment.Expression.UsedColRefs()));
+            required = (required ?? ColRefSet.Empty).Union(used.Intersect(_groups[groupId].Properties.OutputCols));
+        }
+
+        return required ?? _groups[groupId].Properties.OutputCols;
+    }
+
+    public ColRefSet NeededColumns(int groupId)
+    {
+        var parents = _groups
+            .SelectMany(static group => group.Expressions.Select(expression => (Owner: group.GroupId, Expression: expression)))
+            .SelectMany(static parent => parent.Expression.ChildGroupIds.Select(child => (Child: child, parent.Owner, parent.Expression)))
+            .ToLookup(static edge => edge.Child, static edge => (edge.Owner, edge.Expression));
+        return NeededColumns(groupId, parents, []);
+    }
+
+    private ColRefSet NeededColumns(int groupId, ILookup<int, (int Owner, EngineGroupExpr Expression)> parents, Dictionary<int, ColRefSet> known)
+    {
+        if (known.TryGetValue(groupId, out var found))
+        {
+            return found;
+        }
+
+        var output = _groups[groupId].Properties.OutputCols;
+        known[groupId] = output;
+        if (!parents[groupId].Any(parent => parent.Owner != groupId))
+        {
+            return output;
+        }
+
+        var needed = ColRefSet.Empty;
+        foreach (var (owner, expression) in parents[groupId].Where(parent => parent.Owner != groupId))
+        {
+            var used = expression.Op switch
+            {
+                RelProject project => project.Assignments.Aggregate(
+                    ColRefSet.From(project.OutputCols),
+                    static (columns, assignment) => columns.Union(assignment.Expression.UsedColRefs())),
+                RelJoin join => expression.ChildGroupIds.Aggregate(
+                    WithJoinColumns(NeededColumns(owner, parents, known), join),
+                    (columns, child) => columns.Union(_groups[child].Properties.OuterRefs)),
+                RelGroupBy { Aggregates: { } aggregates } groupBy => aggregates.Aggregate(
+                    ColRefSet.From(groupBy.GroupByCols),
+                    static (columns, aggregate) => aggregate.Argument is { } argument ? columns.Union(argument.UsedColRefs()) : columns),
+                RelSelect select => NeededColumns(owner, parents, known).Union(select.Predicate.UsedColRefs()),
+                _ => output,
+            };
+            needed = needed.Union(used.Intersect(output));
+        }
+
+        known[groupId] = needed;
+        return needed;
+    }
+
+    public static ColRefSet WithJoinColumns(ColRefSet columns, RelJoin join)
+    {
+        foreach (var predicate in join.Predicates)
+        {
+            columns = columns.Add(predicate.LeftCol).Add(predicate.RightCol);
+        }
+
+        return join.ResidualPredicate is null ? columns : columns.Union(join.ResidualPredicate.UsedColRefs());
+    }
+
     public void AddJoinAlternative(int groupId, EngineGroupExpr expr)
     {
         if (_groups[groupId].TryAddExpression(expr))
@@ -626,7 +854,7 @@ public sealed class EngineMemo
         var (estRows, outStats) = GroupByAndSetOpCeCalculator.EstimateGroupBy(
             child.Stats, gb.GroupByCols, gb.HasGroupingSets, ceOptions, gb.GroupingSets);
 
-        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, child.AverageRowBytes, null, props, outStats);
+        var group = CreateGroup(child.TableCount, child.BaseRows, estRows, GroupByRowBytes(gb) ?? child.AverageRowBytes, null, props, outStats);
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
@@ -734,6 +962,21 @@ public sealed class EngineMemo
         group.TryAddExpression(expr);
         _exprToGroup[expr] = group.GroupId;
         return group.GroupId;
+    }
+
+    private int? GroupByRowBytes(RelGroupBy groupBy)
+    {
+        if (groupBy.HasAggregateExpressions && groupBy.Aggregates is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        IReadOnlyList<GroupByAggregate> aggregates = (IReadOnlyList<GroupByAggregate>?)groupBy.Aggregates ?? [];
+        var columns = groupBy.GroupByCols
+            .Select(ColRefs.RowColumn)
+            .Concat(aggregates.Select(aggregate => (Type: aggregate.ResultType, AverageLength: (int?)null)))
+            .ToList();
+        return columns.Count == 0 || columns.Exists(column => column.Type is null) ? null : Optimizer.Costing.OperatorCostModel.RowBytes(columns);
     }
 
     private EngineGroup CreateGroup(

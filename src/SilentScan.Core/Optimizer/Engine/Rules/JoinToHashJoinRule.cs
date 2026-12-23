@@ -54,32 +54,55 @@ public sealed class JoinToHashJoinRule : IEngineRule
 
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
-        var buildContext = LoopJoinChildContext.Rebind(
-            context.RequiredProperties.Context, !leftGroup.Properties.OuterRefs.IsEmpty);
-        var probeContext = LoopJoinChildContext.Rebind(
-            context.RequiredProperties.Context, !rightGroup.Properties.OuterRefs.IsEmpty);
-        var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: buildContext);
-        var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(join.Kind, rightGroup.EstimatedRows, group.EstimatedRows, context.RequiredProperties.RowGoal);
-        var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, probeRowGoal, Context: probeContext);
-        var buildPlan = context.OptimizeChild(leftId, buildReq);
-        var probePlan = context.OptimizeChild(rightId, probeReq);
-        if (buildPlan is null || probePlan is null)
-        {
-            yield break;
-        }
-
         var batchMode = ctx.BatchModeEnabled
             && BatchModeRowstoreJoinHeuristic.IsPromising(leftGroup, rightGroup, join, context.Memo.ColRefs)
             && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(
                 context.Group.Properties.OutputCols,
                 context.Memo.ColRefs,
                 allowMaxStringOrBinaryLob: context.CeOptions.EffectiveCompatibilityLevel >= 170);
+        var buildContext = LoopJoinChildContext.Rebind(
+            context.RequiredProperties.Context, !leftGroup.Properties.OuterRefs.IsEmpty);
+        var probeContext = LoopJoinChildContext.Rebind(
+            context.RequiredProperties.Context, !rightGroup.Properties.OuterRefs.IsEmpty);
+        var buildReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: buildContext);
+        var probeReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: probeContext);
+        var buildRequired = context.JoinBitmaps(buildReq, join.Kind, 0, leftId, rightId) with { PreferBatchMode = batchMode };
+        var probeRequired = context.JoinBitmaps(probeReq, join.Kind, 1, rightId, leftId) with { PreferBatchMode = batchMode };
+        if (batchMode)
+        {
+            probeRequired = context.ProbeBitmaps(probeRequired, join, leftId, rightId);
+        }
+
+        var eqPreds = join.Predicates.Where(static p => p.Operator == ComparisonOperator.Equal).ToList();
+        var hasResidual = eqPreds.Count > 0 && EngineAccessHelper.HasResidual(join, eqPreds);
+        var withoutResidual = hasResidual
+            ? EngineAccessHelper.EstimateWithoutResidual(join, eqPreds, leftGroup, rightGroup, context)
+            : (JoinWithoutResidualEstimate?)null;
+        var bitmaps = context.RequiredProperties.Bitmaps;
+        var bitmapExponent = bitmaps.Total == 0 ? (int?)null : bitmaps.Total;
+        var outputRows = bitmaps.Reduce(group.EstimatedRows);
+        var probeRowGoal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(
+            join.Kind,
+            probeRequired.Bitmaps.Reduce(rightGroup.EstimatedRows),
+            outputRows,
+            context.RequiredProperties.RowGoal,
+            withoutResidual,
+            bitmapExponent);
+        probeRequired = probeRequired with { RowGoal = probeRowGoal };
+
+        var buildPlan = context.OptimizeChild(leftId, buildRequired);
+        var probePlan = context.OptimizeChild(rightId, probeRequired);
+        if (buildPlan is null || probePlan is null)
+        {
+            yield break;
+        }
+
         var hashOpts = HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode);
 
         var cost = OperatorCostModel.CostHashJoin(
-            new JoinChildInput(buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-            new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-            group.EstimatedRows,
+            new JoinChildInput(buildPlan.Node.Cost, buildRequired.Bitmaps.Reduce(leftGroup.EstimatedRows), leftGroup.AverageRowBytes),
+            new JoinChildInput(probePlan.Node.Cost, probeRequired.Bitmaps.Reduce(rightGroup.EstimatedRows), rightGroup.AverageRowBytes),
+            outputRows,
             ctx,
             hashOpts);
 
@@ -87,11 +110,17 @@ public sealed class JoinToHashJoinRule : IEngineRule
         var node = new PhysicalPlanNode(
             PhysicalOperatorKind.HashJoin,
             $"Hash Match ({join.Kind})",
-            group.EstimatedRows,
+            outputRows,
             group.AverageRowBytes,
             cost,
             [buildPlan.Node, probePlan.Node],
-            new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+            new PhysicalPlanMetadata(JoinKind: join.Kind)
+            {
+                JoinPredicates = joinPreds,
+                HasResidual = hasResidual,
+                JoinWithoutResidual = withoutResidual,
+                OutputBitmapExponent = bitmapExponent,
+            })
         {
             IsParallel = parallel,
             IsBatchMode = batchMode,

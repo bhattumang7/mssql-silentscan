@@ -4,48 +4,75 @@ using SilentScan.Core.Optimizer.Ir;
 
 namespace SilentScan.Core.Optimizer.Engine.Cardinality;
 
+public sealed record FilteredColumnSource(CatalogStatisticsInfo Statistic, double Multiplier, bool IsExact);
+
+public sealed record FilteredStatsDelivery(
+    IReadOnlyDictionary<ColRefId, FilteredColumnSource> Columns,
+    IReadOnlySet<ColRefId> FilterColumns,
+    double FilterSelectivity,
+    bool InUse)
+{
+    public static FilteredStatsDelivery None { get; } =
+        new(new Dictionary<ColRefId, FilteredColumnSource>(), new HashSet<ColRefId>(), 1.0, false);
+}
+
 public static class FilteredStatsSelector
 {
-    public static CatalogStatisticsInfo? TrySelectBestFilteredStat(
-        EngineStatsState stats,
-        ColRefId targetCol,
-        ScalarOp fullPredicate,
-        ColRefTable colRefs) =>
-        TrySelectBestFilteredStat(stats, targetCol, fullPredicate, colRefs, out _, out _);
-
-    public static CatalogStatisticsInfo? TrySelectBestFilteredStat(
-        EngineStatsState stats,
-        ColRefId targetCol,
-        ScalarOp fullPredicate,
-        ColRefTable colRefs,
-        out ConstraintProperty? bestFilter,
-        out int impliedCount)
+    private sealed record Candidate(
+        ColRefId Column,
+        CatalogStatisticsInfo Statistic,
+        ConstraintProperty Filter,
+        double FilterSelectivity,
+        double SampleFraction)
     {
-        bestFilter = null;
-        impliedCount = 0;
+        public bool HasHistogram => Statistic.HistogramSteps.Count > 0;
+
+        public DateTime? LastUpdated => Statistic.Properties?.LastUpdated;
+
+        public bool RanksEqualTo(Candidate other) =>
+            FilterSelectivity.Equals(other.FilterSelectivity)
+            && (LastUpdated is null || other.LastUpdated is null
+                || (LastUpdated == other.LastUpdated && SampleFraction.Equals(other.SampleFraction)));
+
+        public bool FiltersOnlyItsColumn => Filter.Domains.Keys.All(key => key == Column);
+
+        public bool IsIndependentOf(ConstraintProperty query) =>
+            SampleFraction > 0.0 && Filter.Domains.All(entry => entry.Value.Implies(query.Domains[entry.Key]));
+    }
+
+    public static FilteredStatsDelivery Deliver(
+        EngineStatsState stats,
+        ScalarOp predicate,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
         ArgumentNullException.ThrowIfNull(stats);
-        ArgumentNullException.ThrowIfNull(fullPredicate);
+        ArgumentNullException.ThrowIfNull(predicate);
         ArgumentNullException.ThrowIfNull(colRefs);
+        ArgumentNullException.ThrowIfNull(options);
 
-        if (stats.FilteredStats.Count == 0 || !stats.ColumnStats.TryGetValue(targetCol, out var targetInfo))
+        if (stats.FilteredStats.Count == 0)
         {
-            return null;
+            return FilteredStatsDelivery.None;
         }
 
-        var targetColName = targetInfo.ColumnName;
-        if (targetColName is null)
-        {
-            return null;
-        }
-
-        var queryConstraint = ConstraintProperty
-            .ExtractWithResidual(fullPredicate, ColRefSet.From(stats.ColumnStats.Keys), null, colRefs, out _)
-            .Intersect(stats.Constraints);
+        var queryConstraint = ConstraintProperty.ExtractWithResidual(predicate, ColRefSet.From(stats.ColumnStats.Keys), null, colRefs, out _);
         if (queryConstraint.IsContradiction || queryConstraint.Domains.Count == 0)
         {
-            return null;
+            return FilteredStatsDelivery.None;
         }
 
+        var candidates = AcceptedCandidates(stats, predicate, queryConstraint, colRefs, options);
+        return candidates.Count == 0 ? FilteredStatsDelivery.None : Choose(candidates, queryConstraint);
+    }
+
+    private static List<Candidate> AcceptedCandidates(
+        EngineStatsState stats,
+        ScalarOp predicate,
+        ConstraintProperty queryConstraint,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
         var bindings = new List<ColumnBinding>(stats.ColumnStats.Count);
         foreach (var (cid, info) in stats.ColumnStats)
         {
@@ -55,42 +82,116 @@ public static class FilteredStatsSelector
             }
         }
 
-        CatalogStatisticsInfo? best = null;
-
-        foreach (var fStat in stats.FilteredStats)
+        var requested = predicate.UsedColRefs().ToList();
+        var candidates = new List<Candidate>();
+        foreach (var filtered in stats.FilteredStats)
         {
-            var leadingCol = fStat.KeyColumns.Count > 0 ? fStat.KeyColumns[0] : null;
-            if (leadingCol is null
-                || !string.Equals(leadingCol, targetColName, StringComparison.OrdinalIgnoreCase))
+            var leading = filtered.KeyColumns.Count > 0 ? filtered.KeyColumns[0] : null;
+            var binding = bindings.Find(b => string.Equals(b.ColumnName, leading, StringComparison.OrdinalIgnoreCase));
+            if (binding is null || !requested.Contains(binding.ColRef) || string.IsNullOrWhiteSpace(filtered.FilterDefinition))
             {
                 continue;
             }
 
-            if (string.IsNullOrWhiteSpace(fStat.FilterDefinition))
-            {
-                continue;
-            }
-
-            var filterConstraint = ConstraintProperty.ExtractFromFilterDefinition(fStat.FilterDefinition, bindings, colRefs, out var hasResidual);
-            if (filterConstraint.Domains.Count == 0)
+            var filter = ConstraintProperty.ExtractFromFilterDefinition(filtered.FilterDefinition, bindings, colRefs, out var hasResidual);
+            if (filter.Domains.Count == 0)
             {
                 throw new UnmodeledEstimateException("A filtered statistic's filter predicate has no modelled value domain.");
             }
 
-            if (hasResidual || !queryConstraint.Implies(filterConstraint))
+            if (hasResidual
+                || !queryConstraint.Implies(filter)
+                || (options.EffectiveCompatibilityLevel < 130 && filter.Domains.ContainsKey(binding.ColRef)))
             {
                 continue;
             }
 
-            impliedCount++;
-            if (bestFilter is null || filterConstraint.Implies(bestFilter))
+            candidates.Add(Describe(binding.ColRef, filtered, filter, stats));
+        }
+
+        return candidates;
+    }
+
+    private static Candidate Describe(ColRefId column, CatalogStatisticsInfo statistic, ConstraintProperty filter, EngineStatsState stats)
+    {
+        var rows = statistic.Properties?.Rows ?? 0;
+        var unfiltered = (double)(statistic.Properties?.UnfilteredRows ?? 0);
+        if (unfiltered <= 0.0)
+        {
+            unfiltered = stats.BaseRowCount;
+        }
+
+        var filterSelectivity = rows == 0 || unfiltered <= 0.0 ? 1.0 : rows / unfiltered;
+        var sampleFraction = rows == 0 ? 0.0 : Math.Min(1.0, (statistic.Properties?.RowsSampled ?? 0) / (double)rows);
+        return new Candidate(column, statistic, filter, filterSelectivity, sampleFraction);
+    }
+
+    private static FilteredStatsDelivery Choose(List<Candidate> candidates, ConstraintProperty queryConstraint)
+    {
+        var ordered = candidates
+            .OrderBy(static c => c.FilterSelectivity)
+            .ThenByDescending(static c => c.LastUpdated)
+            .ThenByDescending(static c => c.SampleFraction)
+            .ToList();
+        RequireDeterminedOrder(ordered);
+
+        var delivered = new Dictionary<ColRefId, FilteredColumnSource>();
+        var covered = new HashSet<ColRefId>();
+        var used = new HashSet<ColRefId>();
+        var selectivity = 1.0;
+        foreach (var candidate in ordered)
+        {
+            if (used.Contains(candidate.Column) || !covered.Add(candidate.Column))
             {
-                best = fStat;
-                bestFilter = filterConstraint;
+                continue;
+            }
+
+            if (candidate.IsIndependentOf(queryConstraint))
+            {
+                var filterColumns = candidate.Filter.Domains.Keys.ToList();
+                if (!filterColumns.Exists(used.Contains))
+                {
+                    selectivity *= candidate.FilterSelectivity;
+                    used.UnionWith(filterColumns);
+                    foreach (var column in filterColumns)
+                    {
+                        delivered.Remove(column);
+                    }
+                }
+                else if (!candidate.FiltersOnlyItsColumn && !filterColumns.TrueForAll(used.Contains))
+                {
+                    throw new UnmodeledEstimateException("A filtered statistic whose filter partly overlaps an applied filter is not modelled.");
+                }
+            }
+
+            if (!used.Contains(candidate.Column) && candidate.HasHistogram)
+            {
+                delivered[candidate.Column] = new FilteredColumnSource(candidate.Statistic, 1.0, false);
             }
         }
 
-        return best;
+        foreach (var own in ordered.Where(c => c.HasHistogram && c.FiltersOnlyItsColumn && !used.Contains(c.Column)).GroupBy(static c => c.Column))
+        {
+            var best = own.First();
+            delivered[best.Column] = new FilteredColumnSource(best.Statistic, best.FilterSelectivity, best.IsIndependentOf(queryConstraint));
+        }
+
+        return new FilteredStatsDelivery(delivered, used, selectivity, true);
+    }
+
+    private static void RequireDeterminedOrder(List<Candidate> ordered)
+    {
+        var built = ordered.Where(static c => c.HasHistogram).ToList();
+        for (var i = 0; i < built.Count; i++)
+        {
+            for (var j = i + 1; j < built.Count; j++)
+            {
+                if (built[i].Column == built[j].Column && built[i].RanksEqualTo(built[j]))
+                {
+                    throw new UnmodeledEstimateException("Two filtered statistics rank equally and their order is not modelled.");
+                }
+            }
+        }
     }
 
     public static double EstimateWithFilteredStat(
@@ -105,11 +206,20 @@ public static class FilteredStatsSelector
         ArgumentNullException.ThrowIfNull(stats);
         ArgumentNullException.ThrowIfNull(options);
 
-        var filteredTotal = filteredStat.Properties?.Rows ?? stats.BaseRowCount;
-        var unfilteredTotal = Math.Max(1.0, stats.BaseRowCount);
-        var filterFraction = Math.Clamp(filteredTotal / unfilteredTotal, 0.0, 1.0);
+        var fraction = Describe(colRef, filteredStat, ConstraintProperty.Empty, stats).FilterSelectivity;
+        return CardinalityConstants.ClampSelectivity(EstimateInFilteredHistogram(filteredStat, stats, op, value, options) * fraction);
+    }
 
-        var localSel = op switch
+    private static double EstimateInFilteredHistogram(
+        CatalogStatisticsInfo filteredStat,
+        EngineStatsState stats,
+        ComparisonOperator op,
+        object? value,
+        CardinalityModelOptions options)
+    {
+        var filteredTotal = filteredStat.Properties?.Rows ?? stats.BaseRowCount;
+
+        return op switch
         {
             ComparisonOperator.Equal => EngineHistogramCalculator.EvaluateEquality(filteredStat, value, filteredTotal, options),
             ComparisonOperator.LessThan => EngineHistogramCalculator.EvaluateInterval(filteredStat, null, false, value, false, filteredTotal, options),
@@ -118,7 +228,5 @@ public static class FilteredStatsSelector
             ComparisonOperator.GreaterThanOrEqual => EngineHistogramCalculator.EvaluateInterval(filteredStat, value, true, null, false, filteredTotal, options),
             _ => CardinalityConstants.SelectivityEqual,
         };
-
-        return CardinalityConstants.ClampSelectivity(localSel * filterFraction);
     }
 }

@@ -48,6 +48,8 @@ public sealed class EngineStatsState
 
     public bool IsFilteredLeaf { get; private init; }
 
+    public bool HasFilterPredicate { get; private init; }
+
     public IReadOnlySet<ColRefId> NullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
 
     public IReadOnlySet<ColRefId> KeyedNullExtendedColumns { get; private init; } = new HashSet<ColRefId>();
@@ -80,10 +82,25 @@ public sealed class EngineStatsState
         return new EngineStatsState(RowCount, BaseRowCount, columns, MultiColDensities, FilteredStats, Constraints)
         {
             IsFilteredLeaf = IsFilteredLeaf,
+            HasFilterPredicate = HasFilterPredicate,
             NullExtendedColumns = NullExtendedColumns,
             KeyedNullExtendedColumns = KeyedNullExtendedColumns,
             ParameterBoundColumns = ParameterBoundColumns,
         };
+    }
+
+    internal EngineStatsState ScopedToHistogram(ColRefId column, CatalogStatisticsInfo statistic)
+    {
+        var rows = Math.Max(1.0, statistic.Properties?.Rows ?? BaseRowCount);
+        var info = ColumnStats[column] with
+        {
+            LeadingStats = statistic,
+            NullFraction = HistogramEvaluator.NullProbability(statistic, rows),
+            IsUnique = false,
+            AlignedHistogram = null,
+            AlignedDomain = null,
+        };
+        return new EngineStatsState(rows, rows, new Dictionary<ColRefId, ColRefStatInfo> { [column] = info }, [], [], ConstraintProperty.Empty);
     }
 
     public static EngineStatsState Empty(double rowCount = 0.0) =>
@@ -219,6 +236,7 @@ public sealed class EngineStatsState
             scaled.Constraints)
         {
             IsFilteredLeaf = scaled.IsFilteredLeaf,
+            HasFilterPredicate = scaled.HasFilterPredicate,
             NullExtendedColumns = scaled.NullExtendedColumns,
             KeyedNullExtendedColumns = scaled.KeyedNullExtendedColumns,
             ParameterBoundColumns = scaled.ParameterBoundColumns,
@@ -249,6 +267,7 @@ public sealed class EngineStatsState
             nextConstraints)
         {
             IsFilteredLeaf = byFilter && IsFilteredLeaf,
+            HasFilterPredicate = byFilter || HasFilterPredicate,
             NullExtendedColumns = NullExtendedColumns,
             KeyedNullExtendedColumns = KeyedNullExtendedColumns,
             ParameterBoundColumns = parameterBound is { Count: > 0 } ? new HashSet<ColRefId>(ParameterBoundColumns.Concat(parameterBound)) : ParameterBoundColumns,

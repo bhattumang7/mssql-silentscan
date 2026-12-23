@@ -67,8 +67,8 @@ public sealed class AdaptiveJoinRule : IEngineRule
         var ctx = parallel ? context.CostContext : context.CostContext with { EffectiveDop = 1 };
 
         var childReq = new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, PreferBatchMode: true);
-        var buildPlan = context.OptimizeChild(leftId, childReq);
-        var probePlan = context.OptimizeChild(rightId, childReq);
+        var buildPlan = context.OptimizeChild(leftId, context.JoinBitmaps(childReq, join.Kind, 0, leftId, rightId));
+        var probePlan = context.OptimizeChild(rightId, context.JoinBitmaps(childReq, join.Kind, 1, rightId, leftId));
         if (buildPlan is null || probePlan is null)
         {
             yield break;

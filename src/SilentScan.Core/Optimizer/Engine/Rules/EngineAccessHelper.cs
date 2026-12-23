@@ -3,6 +3,7 @@ using SilentScan.Core.Optimizer.Algebrizer;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Rules;
 using SilentScan.Core.TypeInference;
@@ -259,7 +260,7 @@ internal static class EngineAccessHelper
         };
     }
 
-    public static OperatorCost CombineConcatCosts(IReadOnlyList<PhysicalPlanNode> children, bool isMergeConcat, double estimatedRows)
+    public static OperatorCost CombineConcatCosts(IReadOnlyList<PhysicalPlanNode> children, bool isMergeConcat, double estimatedRows, int dop)
     {
         var subtreeSum = 0.0;
         var ioSum = 0.0;
@@ -273,7 +274,9 @@ internal static class EngineAccessHelper
             spillSum += childCost.SpillIoCost;
         }
 
-        var localCpu = CostConstants.ComputeScalarCpuPerRow + (isMergeConcat ? Math.Max(1.0, estimatedRows) * 1e-7 : 0.0);
+        var localCpu = isMergeConcat
+            ? CostConstants.ComputeScalarCpuPerRow + (Math.Max(1.0, estimatedRows) * 1e-7)
+            : children.Sum(c => c.EstimatedRows) * CostConstants.ComputeScalarCpuPerRow / Math.Max(1, dop);
         return new OperatorCost(0.0, localCpu, subtreeSum + localCpu, grantMax, spillSum, 0.0, ioSum);
     }
 
@@ -300,12 +303,51 @@ internal static class EngineAccessHelper
         double probeRows,
         double outputRows,
         double rowGoal,
-        JoinWithoutResidualEstimate? withoutResidual = null)
+        JoinWithoutResidualEstimate? withoutResidual = null,
+        int? bitmapExponent = null)
     {
         var joinType = RowGoalModel.EngineJoinType(kind);
-        var cards = RowGoalModel.CalcCardWithoutResidualPredicate(joinType, -1.0, outputRows, null, withoutResidual);
-        var goals = RowGoalModel.CalculateHashJoinProbeRowGoals(joinType, -1.0, outputRows, null, rowGoal, probeRows, cards, 0.0);
+        var outputCard = Math.Max(1.0, outputRows);
+        var cards = RowGoalModel.CalcCardWithoutResidualPredicate(joinType, outputCard, outputCard, bitmapExponent, withoutResidual);
+        var goals = RowGoalModel.CalculateHashJoinProbeRowGoals(joinType, outputCard, outputCard, bitmapExponent, rowGoal, probeRows, cards, 0.0);
         return goals.ProbeRowGoal ?? 0.0;
+    }
+
+    public static bool HasResidual(RelJoin join, List<JoinColPredicate> eqPreds) =>
+        join.ResidualPredicate is not null || eqPreds.Count != join.Predicates.Count;
+
+    public static JoinWithoutResidualEstimate EstimateWithoutResidual(
+        RelJoin join,
+        List<JoinColPredicate> eqPreds,
+        EngineGroup left,
+        EngineGroup right,
+        EngineRuleContext context)
+    {
+        var keysOnly = join with { Predicates = EquatableList.From(eqPreds), ResidualPredicate = null };
+
+        double Estimate(JoinKind kind) => JoinCeCalculator.EstimateJoin(
+            left.Stats,
+            right.Stats,
+            keysOnly with { Kind = kind },
+            context.Memo.ColRefs,
+            context.CeOptions,
+            left.Properties,
+            right.Properties).EstimatedRows;
+
+        var output = Estimate(join.Kind);
+        var leftAnti = join.Kind switch
+        {
+            JoinKind.LeftOuter or JoinKind.FullOuter => Estimate(JoinKind.LeftAntiSemi),
+            JoinKind.LeftAntiSemi => output,
+            _ => 0.0,
+        };
+        var rightAnti = join.Kind switch
+        {
+            JoinKind.RightOuter or JoinKind.FullOuter => Estimate(JoinKind.RightAntiSemi),
+            JoinKind.RightAntiSemi => output,
+            _ => 0.0,
+        };
+        return new JoinWithoutResidualEstimate(output, leftAnti, rightAnti);
     }
 
     public static bool HasColumnstoreAccess(EngineGroup group) =>

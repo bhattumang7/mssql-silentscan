@@ -1,4 +1,5 @@
 using SilentScan.Core.Catalog;
+using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Ir;
@@ -67,4 +68,21 @@ public sealed class ColRefTable
     public void SetWindowCall(ColRefId id, ScaAggFunc call) => _entries[id.Value] = _entries[id.Value] with { WindowCall = call };
 
     public ColRefMetadata Get(ColRefId id) => _entries[id.Value];
+
+    private readonly HashSet<ColRefId> _loadedStatistics = [];
+
+    public void LoadStatistics(IEnumerable<ColRefId> ids) => _loadedStatistics.UnionWith(ids);
+
+    public (SqlType? Type, int? AverageLength) RowColumn(ColRefId id)
+    {
+        var entry = Get(id);
+        if (!_loadedStatistics.Contains(id)
+            || entry is not { BaseTable: { } table, BaseColumnName: { } column }
+            || HistogramEvaluator.FindLeadingColumnStatistics(table, column) is not { DensityVector.Count: > 0 } statistics)
+        {
+            return (entry.Type, null);
+        }
+
+        return (entry.Type, (int)statistics.DensityVector[0].AverageLength);
+    }
 }

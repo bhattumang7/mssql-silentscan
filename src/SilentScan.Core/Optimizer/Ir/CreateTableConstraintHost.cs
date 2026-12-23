@@ -1,6 +1,7 @@
 namespace SilentScan.Core.Optimizer.Ir;
 
-public sealed class CreateTableConstraintHost(DdlStatementBinder binder, IndexConstraintCompilation indexes) : ITableConstraintHost
+public sealed class CreateTableConstraintHost(DdlStatementBinder binder, IndexConstraintCompilation indexes, DefaultConstraintCheck defaults)
+    : ITableConstraintHost
 {
     private readonly List<(PendingConstraintAction Action, PendingConstraint Constraint)> appended = [];
 
@@ -10,7 +11,15 @@ public sealed class CreateTableConstraintHost(DdlStatementBinder binder, IndexCo
 
     public CompiledIndexConstraint CompileIndexConstraint(PendingConstraint constraint) => indexes.Compile(constraint);
 
-    public void Append(PendingConstraintAction action, PendingConstraint constraint) => appended.Add((action, constraint));
+    public void Append(PendingConstraintAction action, PendingConstraint constraint)
+    {
+        if (action == PendingConstraintAction.Default)
+        {
+            defaults.Check(constraint);
+        }
+
+        appended.Add((action, constraint));
+    }
 
     public void MarkStatementHasCheckConstraint() => HasCheckConstraint = true;
 

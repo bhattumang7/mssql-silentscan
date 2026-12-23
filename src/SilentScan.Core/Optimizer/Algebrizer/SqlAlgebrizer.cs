@@ -231,7 +231,7 @@ public static partial class SqlAlgebrizer
             _ => new RelUnmodeled($"Statement '{statement.GetType().Name}' is outside algebrizer scope."),
         };
 
-        return new BoundQuery(root, ctx.ColRefs, hints);
+        return new BoundQuery(root, ctx.ColRefs, hints) { Target = DmlTarget.From(statement, catalog) };
     }
 
     public static BoundQuery Bind(SelectStatement statement, DatabaseCatalog catalog)
@@ -413,6 +413,7 @@ public static partial class SqlAlgebrizer
 
             var distinctAggCols = CollectDistinctAggregateCols(spec.SelectElements, ctx, scope);
             var aggInputCols = CollectAggregateInputCols(spec.SelectElements, spec.HavingClause?.SearchCondition, ctx, scope);
+            var aggregates = CollectAggregates(spec, ctx, scope);
             var gbOutputs = new List<ColRefId>(groupByCols);
             var aggOutCol = ctx.ColRefs.AllocateComputed("agg", null, true);
             if (hasAggregates)
@@ -431,7 +432,8 @@ public static partial class SqlAlgebrizer
                 HasMinMaxOrDistinctAggregate(spec.SelectElements, spec.HavingClause?.SearchCondition),
                 AllAggregatesInvariantToDuplicates(spec.SelectElements, spec.HavingClause?.SearchCondition),
                 hasGroupingSets ? TryResolveGroupingSets(spec.GroupByClause!, ctx, scope) : null,
-                HasMinMaxOverStringOrBinary(spec.SelectElements, spec.HavingClause?.SearchCondition, ctx, scope));
+                HasMinMaxOverStringOrBinary(spec.SelectElements, spec.HavingClause?.SearchCondition, ctx, scope),
+                aggregates);
 
             if (spec.HavingClause?.SearchCondition is { } havingExpr)
             {
@@ -1329,13 +1331,7 @@ public static partial class SqlAlgebrizer
                 && long.TryParse(intLit.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var negVal) =>
                 new ScaConst(-negVal, new SqlType(negVal is >= int.MinValue and <= int.MaxValue ? SqlTypeCategory.Int : SqlTypeCategory.BigInt), false),
             UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Negative =>
-                new ScaArithmetic(
-                    "Subtract",
-                    new ScaConst(0, new SqlType(SqlTypeCategory.Int), false),
-                    BindScalar(unary.Expression, ctx, scope))
-                {
-                    IsUnary = true,
-                },
+                BindNegation(BindScalar(unary.Expression, ctx, scope)),
             UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.BitwiseNot =>
                 BindBitwiseNot(BindScalar(unary.Expression, ctx, scope)),
             UnaryExpression unary when unary.UnaryExpressionType == UnaryExpressionType.Positive =>
@@ -1409,7 +1405,7 @@ public static partial class SqlAlgebrizer
                 EquatableList.From(rightFn.Parameters.Select(p => BindScalar(p, ctx, scope))),
                 RejectsNullArguments: true),
             ParameterlessCall paramless => new ScaIntrinsic(
-                paramless.ParameterlessCallType.ToString(),
+                BuiltinNameOf(paramless.ParameterlessCallType),
                 EquatableList<ScalarOp>.Empty,
                 RejectsNullArguments: false),
             AtTimeZoneCall atTz => new ScaIntrinsic(
@@ -1502,9 +1498,25 @@ public static partial class SqlAlgebrizer
         return new ScaLogical(LogicalBoolOp.Not, EquatableList.Of(BindScalar(bNot.Expression, ctx, scope)));
     }
 
+    private static string BuiltinNameOf(ParameterlessCallType call) => call switch
+    {
+        ParameterlessCallType.CurrentUser or ParameterlessCallType.SessionUser or ParameterlessCallType.User => "user_name",
+        ParameterlessCallType.SystemUser => "suser_sname",
+        _ => call.ToString(),
+    };
+
     private static SqlType ResolveTargetType(DataTypeReference dataType, AlgebrizerContext ctx) =>
         SqlTypeReferenceResolver.Resolve(dataType, columnCollation: null, ctx.Catalog.TypeAliases, unsizedStringOrBinaryDefaultLength: 30)
         ?? new SqlType(SqlTypeCategory.VarChar, Length: 30);
+
+    private static ScalarOp BindNegation(ScalarOp operand) => operand switch
+    {
+        ScaConst { IsNull: false, Value: decimal number } constant when -number != int.MinValue => constant with { Value = -number },
+        ScaConst { IsNull: false, Value: long number } when -number is >= int.MinValue and <= int.MaxValue =>
+            new ScaConst(-number, new SqlType(SqlTypeCategory.Int), false),
+        ScaConst { IsNull: false, Value: long number } constant when number != long.MinValue => constant with { Value = -number },
+        _ => new ScaArithmetic("Subtract", new ScaConst(0, new SqlType(SqlTypeCategory.Int), false), operand) { IsUnary = true },
+    };
 
     private static ScaConst BindLiteral(Literal lit)
     {
@@ -1682,6 +1694,39 @@ public static partial class SqlAlgebrizer
         }
 
         return result;
+    }
+
+    private static EquatableList<GroupByAggregate>? CollectAggregates(QuerySpecification spec, AlgebrizerContext ctx, BindScope scope)
+    {
+        var collector = new AggregateCollector(distinctOnly: false) { SkipSubqueries = true };
+        foreach (var elem in spec.SelectElements)
+        {
+            elem.Accept(collector);
+        }
+
+        spec.HavingClause?.SearchCondition.Accept(collector);
+        spec.OrderByClause?.Accept(collector);
+
+        var result = new List<GroupByAggregate>();
+        foreach (var fn in collector.Functions)
+        {
+            if (BindScalar(fn, ctx, scope) is not ScaAggFunc bound)
+            {
+                return null;
+            }
+
+            var aggregate = new GroupByAggregate(
+                bound.AggregateName.ToUpperInvariant(),
+                bound.Argument,
+                bound.IsDistinct,
+                ScalarTypeBinder.InferType(bound, ctx.ColRefs, ctx.Catalog));
+            if (!result.Contains(aggregate))
+            {
+                result.Add(aggregate);
+            }
+        }
+
+        return EquatableList.From(result);
     }
 
     private static bool ContainsAggregates(IList<SelectElement> elements)
@@ -2148,6 +2193,16 @@ public static partial class SqlAlgebrizer
     private sealed class AggregateCollector(bool distinctOnly) : TSqlFragmentVisitor
     {
         public List<FunctionCall> Functions { get; } = [];
+
+        public bool SkipSubqueries { get; init; }
+
+        public override void ExplicitVisit(ScalarSubquery node)
+        {
+            if (!SkipSubqueries)
+            {
+                base.ExplicitVisit(node);
+            }
+        }
 
         public override void Visit(FunctionCall node)
         {

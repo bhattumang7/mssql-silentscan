@@ -114,7 +114,7 @@ public static class ModuleUpgradeScanner
                 : baseCostCtx;
 
             var opt = CascadesEngine.OptimizeRelOp(
-                normalized, bound.ColRefs, currentOptions, effCostCtx, activeRegistry, bound.QueryHints, catalog);
+                normalized, bound.ColRefs, currentOptions, effCostCtx, activeRegistry, bound.QueryHints, catalog, bound.Target);
 
             var diagnostics = new List<EngineDiagnosticFinding>(
                 EngineDiagnosticsScanner.AnalyzeStatement(stmt, catalog, targetCompatibilityLevel));

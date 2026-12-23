@@ -42,6 +42,9 @@ public sealed class BoundPipelineShadow
         var catalog = CatalogBuilder.Build(parseResults);
         catalog.DefaultCollation = scanned.DefaultCollation;
         catalog.IsLedgerOn = scanned.IsLedgerOn;
+        catalog.CatalogCollationType = scanned.CatalogCollationType;
+        catalog.IsContained = scanned.IsContained;
+        catalog.DataSpaces.Merge(scanned.DataSpaces);
         catalog.IsAnsiNullDefaultOn = scanned.IsAnsiNullDefaultOn;
         var statements = new List<(string SourcePath, TSqlStatement Statement, Dictionary<string, DataTypeReference> Variables, bool WithinFunction, bool? DefaultNullable, IReadOnlyList<string> IncorrectSetOptions)>();
         foreach (var parsed in parseResults)
@@ -134,6 +137,7 @@ public sealed class BoundPipelineShadow
                 {
                     AnsiNullDefaultOn = defaultNullable,
                     IncorrectSetOptions = incorrectSetOptions,
+                    DataSpaces = catalog.DataSpaces,
                 }.Bind(statement);
                 return (BoundPipelineOutcome.Bound, string.Empty);
             }
@@ -208,6 +212,10 @@ public sealed class BoundPipelineShadow
         public override void Visit(CreateTableStatement node) => Statements.Add((node, variables));
 
         public override void Visit(CreateIndexStatement node) => Statements.Add((node, variables));
+
+        public override void Visit(AlterIndexStatement node) => Statements.Add((node, variables));
+
+        public override void Visit(AlterTableAddTableElementStatement node) => Statements.Add((node, variables));
 
         public override void Visit(CreateViewStatement node) => Views.Add(node);
 

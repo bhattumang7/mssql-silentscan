@@ -46,6 +46,11 @@ internal static class CatchAllParameter
             also switched off by the database scoped configuration OPTIONAL_PARAMETER_OPTIMIZATION =
             OFF, in which case a database at level 170 is reported like one at level 160.
 
+            The engine builds these plans only for a table of at least 10000 rows, and only where the
+            value passed on the first compilation matches at most one row in a hundred. A smaller
+            table is still reported, and so is a column whose histogram shows a value above that
+            share, because a first call with such a value leaves one plan for every later call.
+
             The suppression applies only to a query with one optional parameter. With two or more,
             which filters get a plan per branch depends on the first compilation, and a call that
             filters on another one still scans, so each is reported.

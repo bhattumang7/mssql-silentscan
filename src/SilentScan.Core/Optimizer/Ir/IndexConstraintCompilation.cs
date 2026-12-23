@@ -31,7 +31,7 @@ public sealed class IndexConstraintCompilation(
             ColumnstoreOrderColumns: null,
             (constraint.Flags & PendingConstraintOptions.Clustered) != 0,
             primary || constraint.Kind == UniqueKind,
-            Columnstore: false,
+            index.Columnstore,
             index.IgnoreDuplicateKey);
         new IndexDefinitionCompilation(binder, settings, names).Compile(definition);
         foreach (var key in index.Keys)
@@ -39,7 +39,7 @@ public sealed class IndexConstraintCompilation(
             CompileKey(key.Name, primary);
         }
 
-        return new CompiledIndexConstraint();
+        return new CompiledIndexConstraint { Columnstore = index.Columnstore, Hash = index.Hash };
     }
 
     private void CompileKey(string name, bool primary)

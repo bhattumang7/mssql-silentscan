@@ -94,9 +94,10 @@ public static class SingleTableCeCalculator
             ? conjuncts[0]
             : new ScaLogical(LogicalBoolOp.And, EquatableList.From(conjuncts));
 
-        if (conjuncts.Count == 1)
+        var delivery = FilteredStatsSelector.Deliver(stats, fullPredicate, colRefs, options);
+        if (conjuncts.Count == 1 && !delivery.InUse)
         {
-            return EvaluateSingle(stats, conjuncts[0], colRefs, options, fullPredicate);
+            return EvaluateSingle(stats, conjuncts[0], colRefs, options);
         }
 
         var summaryGroups = FindStringSummaryGroups(stats, conjuncts, isAnd: true);
@@ -106,19 +107,43 @@ public static class SingleTableCeCalculator
             RequireModelledStringOrder(stats, group.ColRef, group.Interval.Low, group.Interval.High);
         }
 
-        var consumed = ResolveFilteredStatConsumption(stats, conjuncts, fullPredicate, colRefs, options, rangeGroups.Keys, out var filteredStatGroup);
-        if (consumed.Overlaps(rangeGroups.Keys))
-        {
-            throw new UnmodeledEstimateException("A conjunct implied by a filtered statistic's filter is part of a range on the same column.");
-        }
+        var consumed = ResolveFilteredStatConsumption(conjuncts, delivery, options);
 
         var exclusionGroups = GroupExclusions(stats, conjuncts);
+        var expressionGroups = GroupExpressionRanges(stats, conjuncts, colRefs, options);
         var selectivities = new List<double>(conjuncts.Count);
         var kept = new List<ScalarOp>(conjuncts.Count);
+        var sourcedColumns = new HashSet<ColRefId>();
         for (var i = 0; i < conjuncts.Count; i++)
         {
             if (consumed.Contains(i))
             {
+                continue;
+            }
+
+            if (TryGetSourcedColumn(conjuncts[i], delivery, out var sourced, out var source))
+            {
+                if (summaryGroups.ContainsKey(i) || exclusionGroups.ContainsKey(i) || !IsIntervalConjunct(conjuncts[i]))
+                {
+                    throw new UnmodeledEstimateException("A filtered statistic serves a conjunct that is not an interval on its column.");
+                }
+
+                var inRange = rangeGroups.TryGetValue(i, out var range);
+                if (inRange && range!.Leader != i)
+                {
+                    continue;
+                }
+
+                if (!sourcedColumns.Add(sourced))
+                {
+                    throw new UnmodeledEstimateException("Several separate conjuncts on the column of a filtered statistic are not modelled.");
+                }
+
+                var conjunct = conjuncts[i];
+                selectivities.Add(EvaluateFromFiltered(stats, sourced, source, scoped => inRange
+                    ? EvaluateInterval(scoped, sourced, range!.Interval, colRefs, options)
+                    : EvaluateSingle(scoped, conjunct, colRefs, options)));
+                kept.Add(conjunct);
                 continue;
             }
 
@@ -141,7 +166,7 @@ public static class SingleTableCeCalculator
                     continue;
                 }
 
-                selectivities.Add(EvaluateExclusions(stats, conjuncts, exclusions, colRefs, options, fullPredicate));
+                selectivities.Add(EvaluateExclusions(stats, conjuncts, exclusions, colRefs, options));
                 kept.Add(conjuncts[i]);
                 continue;
             }
@@ -158,18 +183,30 @@ public static class SingleTableCeCalculator
                 continue;
             }
 
-            selectivities.Add(EvaluateSingle(stats, conjuncts[i], colRefs, options, fullPredicate));
+            if (expressionGroups.TryGetValue(i, out var expressionGroup))
+            {
+                if (expressionGroup.Leader != i)
+                {
+                    continue;
+                }
+
+                selectivities.Add(expressionGroup.Selectivity);
+                kept.Add(conjuncts[i]);
+                continue;
+            }
+
+            selectivities.Add(EvaluateSingle(stats, conjuncts[i], colRefs, options));
             kept.Add(conjuncts[i]);
+        }
+
+        if (delivery.InUse)
+        {
+            return CombineBesideFilteredStat(selectivities, stats, kept, delivery.FilterSelectivity, options);
         }
 
         if (kept.Count == 0)
         {
             return 1.0;
-        }
-
-        if (filteredStatGroup)
-        {
-            return CardinalityConstants.ClampSelectivity(selectivities.Aggregate(1.0, (product, value) => product * value));
         }
 
         if (kept.Count == 1)
@@ -180,83 +217,44 @@ public static class SingleTableCeCalculator
         return CombineConjunctSelectivities(selectivities, stats, kept, options);
     }
 
-    private static HashSet<int> ResolveFilteredStatConsumption(
-        EngineStatsState stats,
-        IReadOnlyList<ScalarOp> conjuncts,
-        ScalarOp fullPredicate,
-        ColRefTable colRefs,
-        CardinalityModelOptions options,
-        IReadOnlyCollection<int> rangeGroupMembers,
-        out bool filteredStatGroup)
+    private static bool TryGetSourcedColumn(ScalarOp conjunct, FilteredStatsDelivery delivery, out ColRefId column, out FilteredColumnSource source)
     {
-        filteredStatGroup = false;
+        column = default;
+        source = null!;
+        var columns = conjunct.UsedColRefs().ToList();
+        if (!columns.Exists(delivery.Columns.ContainsKey))
+        {
+            return false;
+        }
+
+        if (columns.Count != 1)
+        {
+            throw new UnmodeledEstimateException("A filtered statistic serves a conjunct over several columns.");
+        }
+
+        column = columns[0];
+        source = delivery.Columns[column];
+        return true;
+    }
+
+    private static double EvaluateFromFiltered(
+        EngineStatsState stats,
+        ColRefId column,
+        FilteredColumnSource source,
+        Func<EngineStatsState, double> evaluate) =>
+        source.IsExact
+            ? source.Multiplier
+            : CardinalityConstants.ClampSelectivity(evaluate(stats.ScopedToHistogram(column, source.Statistic)) * source.Multiplier);
+
+    private static HashSet<int> ResolveFilteredStatConsumption(
+        IReadOnlyList<ScalarOp> conjuncts,
+        FilteredStatsDelivery delivery,
+        CardinalityModelOptions options)
+    {
         var consumed = new HashSet<int>();
-        if (stats.FilteredStats.Count == 0)
+        if (!delivery.InUse)
         {
             return consumed;
-        }
-
-        var selectedIndex = -1;
-        ConstraintProperty? selectedFilter = null;
-        for (var i = 0; i < conjuncts.Count; i++)
-        {
-            if (!TryGetFilterableColumn(conjuncts[i], out var column))
-            {
-                continue;
-            }
-
-            var chosen = FilteredStatsSelector.TrySelectBestFilteredStat(stats, column, fullPredicate, colRefs, out var filter, out var impliedCount);
-            if (chosen is null)
-            {
-                continue;
-            }
-
-            if (!TryGetSimpleComparisonColumn(conjuncts[i], out _) || rangeGroupMembers.Contains(i))
-            {
-                throw new UnmodeledEstimateException("A filtered statistic serves a conjunct that is not a single comparison.");
-            }
-
-            if (selectedIndex >= 0 || impliedCount > 1)
-            {
-                throw new UnmodeledEstimateException("More than one filtered statistic is implied by the predicate.");
-            }
-
-            selectedIndex = i;
-            selectedFilter = filter;
-        }
-
-        if (selectedFilter is null)
-        {
-            return consumed;
-        }
-
-        for (var i = 0; i < conjuncts.Count; i++)
-        {
-            if (i == selectedIndex)
-            {
-                continue;
-            }
-
-            var conjunctConstraint = ConstraintProperty.ExtractFromScalar(conjuncts[i], ColRefSet.From(stats.ColumnStats.Keys), colRefs: colRefs);
-            var touchesFilter = false;
-            foreach (var (column, filterDomain) in selectedFilter.Domains)
-            {
-                if (!conjunctConstraint.Domains.TryGetValue(column, out var conjunctDomain))
-                {
-                    continue;
-                }
-
-                touchesFilter = true;
-                if (!conjunctDomain.Implies(filterDomain) || !filterDomain.Implies(conjunctDomain))
-                {
-                    throw new UnmodeledEstimateException("A conjunct on a filtered statistic's filter column is not the filter's own predicate.");
-                }
-            }
-
-            if (touchesFilter)
-            {
-                consumed.Add(i);
-            }
         }
 
         if (options.EffectiveCompatibilityLevel < 130
@@ -265,53 +263,76 @@ public static class SingleTableCeCalculator
             throw new UnmodeledEstimateException("A filtered statistic is combined with the other conjuncts by a strategy that is not modelled.");
         }
 
+        var intervalColumns = conjuncts.Where(IsIntervalConjunct).SelectMany(static conjunct => conjunct.UsedColRefs().ToList()).ToHashSet();
+        if (conjuncts.Any(conjunct => !IsIntervalConjunct(conjunct) && conjunct.UsedColRefs().ToList().Exists(intervalColumns.Contains)))
+        {
+            throw new UnmodeledEstimateException("A residual conjunct on a column of the intervals beside a filtered statistic is not modelled.");
+        }
+
+        var covered = new HashSet<ColRefId>();
         for (var i = 0; i < conjuncts.Count; i++)
         {
-            if (!consumed.Contains(i) && conjuncts[i] is not (ScaComp { Left: ScaColRef, Right: ScaConst } or ScaComp { Left: ScaConst, Right: ScaColRef } or ScaBetween { IsNot: false }))
+            var columns = conjuncts[i].UsedColRefs().ToList();
+            if (columns.Count > 0 && columns.TrueForAll(delivery.FilterColumns.Contains))
             {
-                throw new UnmodeledEstimateException("A conjunct that is not a single-column interval stands beside a filtered statistic's group.");
+                if (!IsIntervalConjunct(conjuncts[i]))
+                {
+                    throw new UnmodeledEstimateException("A conjunct on a filtered statistic's filter column is not the filter's own predicate.");
+                }
+
+                consumed.Add(i);
+                covered.UnionWith(columns);
             }
         }
 
-        if (consumed.Count == 0 && conjuncts.Count > 1)
+        if (!covered.SetEquals(delivery.FilterColumns))
         {
-            throw new UnmodeledEstimateException("A filtered statistic implied without a consumed conjunct is not modelled.");
+            throw new UnmodeledEstimateException("A filtered statistic implied without a conjunct on its filter column is not modelled.");
         }
 
-        filteredStatGroup = true;
         return consumed;
     }
 
-    private static bool TryGetFilterableColumn(ScalarOp conjunct, out ColRefId column)
+    private static double CombineBesideFilteredStat(
+        List<double> selectivities,
+        EngineStatsState stats,
+        List<ScalarOp> conjuncts,
+        double filterSelectivity,
+        CardinalityModelOptions options)
     {
-        switch (conjunct)
+        var intervals = filterSelectivity;
+        var residuals = new List<ScalarOp>();
+        var residualSelectivities = new List<double>();
+        for (var i = 0; i < conjuncts.Count; i++)
         {
-            case ScaBetween { Column: ScaColRef between }:
-                column = between.ColRef;
-                return true;
-            case ScaInList { Column: ScaColRef listed }:
-                column = listed.ColRef;
-                return true;
-            default:
-                return TryGetSimpleComparisonColumn(conjunct, out column);
+            if (IsIntervalConjunct(conjuncts[i]))
+            {
+                intervals *= selectivities[i];
+                continue;
+            }
+
+            residuals.Add(conjuncts[i]);
+            residualSelectivities.Add(selectivities[i]);
         }
+
+        var residual = residuals.Count switch
+        {
+            0 => 1.0,
+            1 => residualSelectivities[0],
+            _ => CombineConjunctSelectivities(residualSelectivities, stats, residuals, options),
+        };
+        return CardinalityConstants.ClampSelectivity(intervals * residual);
     }
 
-    private static bool TryGetSimpleComparisonColumn(ScalarOp conjunct, out ColRefId column)
-    {
-        switch (conjunct)
+    private static bool IsIntervalConjunct(ScalarOp conjunct) =>
+        conjunct switch
         {
-            case ScaComp { Left: ScaColRef left, Right: ScaConst } comparison when comparison.Operator is not ComparisonOperator.NotEqual:
-                column = left.ColRef;
-                return true;
-            case ScaComp { Left: ScaConst, Right: ScaColRef right } comparison when comparison.Operator is not ComparisonOperator.NotEqual:
-                column = right.ColRef;
-                return true;
-            default:
-                column = default;
-                return false;
-        }
-    }
+            ScaComp { Left: ScaColRef, Right: ScaConst } or ScaComp { Left: ScaConst, Right: ScaColRef } => true,
+            ScaBetween { Column: ScaColRef } or ScaInList { Column: ScaColRef } or ScaIsNull { Child: ScaColRef } => true,
+            ScaLike { Column: ScaColRef, Escape: null, Pattern: ScaConst { Value: string pattern } } => pattern.AsSpan().IndexOfAny('%', '_', '[') < 0,
+            ScaLogical logical => conjunct.UsedColRefs().Count == 1 && logical.Children.All(IsIntervalConjunct),
+            _ => false,
+        };
 
     private sealed record RangeGroup(ColRefId ColRef, int Leader, FilterCardinalityEstimator.ScalarInterval Interval);
 
@@ -354,12 +375,99 @@ public static class SingleTableCeCalculator
         IReadOnlyList<ScalarOp> conjuncts,
         ExclusionGroup exclusions,
         ColRefTable colRefs,
-        CardinalityModelOptions options,
-        ScalarOp fullPredicate)
+        CardinalityModelOptions options)
     {
-        var sum = exclusions.Members.Sum(i => EvaluateSingle(stats, conjuncts[i], colRefs, options, fullPredicate));
+        var sum = exclusions.Members.Sum(i => EvaluateSingle(stats, conjuncts[i], colRefs, options));
         var nonNull = EvaluateNullPredicate(stats, exclusions.ColRef, isNotNull: true);
         return CardinalityConstants.ClampSelectivity(sum - ((exclusions.Members.Count - 1) * nonNull));
+    }
+
+    private static Dictionary<int, (int Leader, double Selectivity)> GroupExpressionRanges(
+        EngineStatsState stats,
+        IReadOnlyList<ScalarOp> conjuncts,
+        ColRefTable colRefs,
+        CardinalityModelOptions options)
+    {
+        var byExpression = new Dictionary<ScaArithmetic, List<(int Index, FilterCardinalityEstimator.ScalarInterval Interval)>>();
+        for (var i = 0; i < conjuncts.Count; i++)
+        {
+            if (!TryExtractExpressionInterval(conjuncts[i], out var expression, out var interval))
+            {
+                continue;
+            }
+
+            if (!byExpression.TryGetValue(expression, out var list))
+            {
+                list = [];
+                byExpression[expression] = list;
+            }
+
+            list.Add((i, interval));
+        }
+
+        var groups = new Dictionary<int, (int Leader, double Selectivity)>();
+        foreach (var (expression, members) in byExpression)
+        {
+            if (members.Count < 2)
+            {
+                continue;
+            }
+
+            var merged = members[0].Interval;
+            foreach (var member in members.Skip(1))
+            {
+                merged = IntersectIntervals(merged, member.Interval, HistogramEvaluator.CompareKeys);
+            }
+
+            if (merged.Low is not null && merged.High is not null && HistogramEvaluator.CompareKeys(merged.Low, merged.High) >= 0)
+            {
+                continue;
+            }
+
+            var bounds = new List<(ComparisonOperator Operator, object? Value)>(2);
+            if (merged.Low is not null)
+            {
+                bounds.Add((merged.LowInclusive ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.GreaterThan, merged.Low));
+            }
+
+            if (merged.High is not null)
+            {
+                bounds.Add((merged.HighInclusive ? ComparisonOperator.LessThanOrEqual : ComparisonOperator.LessThan, merged.High));
+            }
+
+            if (!EngineFunctionalHistogram.TrySelectivity(stats, expression, bounds, colRefs, options, out var selectivity))
+            {
+                continue;
+            }
+
+            foreach (var member in members)
+            {
+                groups[member.Index] = (members[0].Index, selectivity);
+            }
+        }
+
+        return groups;
+    }
+
+    private static bool TryExtractExpressionInterval(ScalarOp conjunct, out ScaArithmetic expression, out FilterCardinalityEstimator.ScalarInterval interval)
+    {
+        switch (conjunct)
+        {
+            case ScaComp { Operator: not ComparisonOperator.Equal, Left: ScaArithmetic computed, Right: ScaConst { IsNull: false, Value: { } value } } cmp:
+                expression = computed;
+                return TryComparisonToInterval(cmp.Operator, value, out interval);
+            case ScaComp { Operator: not ComparisonOperator.Equal, Left: ScaConst { IsNull: false, Value: { } value }, Right: ScaArithmetic computed } cmp:
+                expression = computed;
+                return TryComparisonToInterval(ScalarOp.FlipComparison(cmp.Operator), value, out interval);
+            case ScaBetween { IsNot: false, Column: ScaArithmetic computed, Low: ScaConst { IsNull: false, Value: { } low }, High: ScaConst { IsNull: false, Value: { } high } }:
+                expression = computed;
+                interval = new FilterCardinalityEstimator.ScalarInterval(low, true, high, true);
+                return true;
+            default:
+                expression = null!;
+                interval = default;
+                return false;
+        }
     }
 
     private static Dictionary<int, RangeGroup> GroupRangeConjuncts(EngineStatsState stats, IReadOnlyList<ScalarOp> conjuncts)
@@ -457,8 +565,7 @@ public static class SingleTableCeCalculator
         EngineStatsState stats,
         ScalarOp expr,
         ColRefTable colRefs,
-        CardinalityModelOptions options,
-        ScalarOp? fullPredicate = null)
+        CardinalityModelOptions options)
     {
         switch (expr)
         {
@@ -489,10 +596,10 @@ public static class SingleTableCeCalculator
                 return EvaluateNullPredicate(stats, colRef.ColRef, isNull.IsNotNull);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaConst rConst } cmp:
-                return EvaluateComparison(stats, lCol.ColRef, new ComparisonTerm(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe), colRefs, options, fullPredicate ?? cmp);
+                return EvaluateComparison(stats, lCol.ColRef, new ComparisonTerm(cmp.Operator, rConst.IsNull ? null : rConst.Value, cmp.IsNullSafe), colRefs, options);
 
             case ScaComp { Left: ScaConst lConst, Right: ScaColRef rCol } cmp:
-                return EvaluateComparison(stats, rCol.ColRef, new ComparisonTerm(ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe), colRefs, options, fullPredicate ?? cmp);
+                return EvaluateComparison(stats, rCol.ColRef, new ComparisonTerm(ScalarOp.FlipComparison(cmp.Operator), lConst.IsNull ? null : lConst.Value, cmp.IsNullSafe), colRefs, options);
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaParam } cmp:
                 return EvaluateParameterComparison(stats, lCol.ColRef, cmp.Operator, cmp.IsNullSafe, colRefs, options);
@@ -507,6 +614,33 @@ public static class SingleTableCeCalculator
 
             case ScaComp { Left: ScaColRef lCol, Right: ScaColRef rCol } cmp:
                 return EvaluateSameTableColComparison(stats, lCol.ColRef, rCol.ColRef, cmp.Operator, cmp.IsNullSafe, options);
+
+            case ScaComp or ScaIsNull or ScaInList or ScaBetween when CaseExpressionSelectivity.TrySelectivity(stats, expr, colRefs, options, out var caseSelectivity):
+                return caseSelectivity;
+
+            case ScaComp { Left: ScaArithmetic computed, Right: ScaConst { IsNull: false } bound } cmp
+                when EngineFunctionalHistogram.TrySelectivity(stats, computed, [(cmp.Operator, bound.Value)], colRefs, options, out var mappedSelectivity):
+                return mappedSelectivity;
+
+            case ScaComp { Left: ScaConst { IsNull: false } bound, Right: ScaArithmetic computed } cmp
+                when EngineFunctionalHistogram.TrySelectivity(stats, computed, [(ScalarOp.FlipComparison(cmp.Operator), bound.Value)], colRefs, options, out var mappedSelectivity):
+                return mappedSelectivity;
+
+            case ScaBetween { Column: ScaArithmetic computed, Low: ScaConst { IsNull: false } low, High: ScaConst { IsNull: false } high, IsNot: false }
+                when EngineFunctionalHistogram.TrySelectivity(
+                    stats,
+                    computed,
+                    [(ComparisonOperator.GreaterThanOrEqual, low.Value), (ComparisonOperator.LessThanOrEqual, high.Value)],
+                    colRefs,
+                    options,
+                    out var mappedSelectivity):
+                return mappedSelectivity;
+
+            case ScaComp { Left: ScaArithmetic or ScaIntrinsic { FunctionName: "DATEADD" }, Right: ScaConst { IsNull: false } } cmp:
+                return UnmappedExpressionSelectivity(stats, cmp.Operator, options);
+
+            case ScaComp { Left: ScaConst { IsNull: false }, Right: ScaArithmetic or ScaIntrinsic { FunctionName: "DATEADD" } } cmp:
+                return UnmappedExpressionSelectivity(stats, ScalarOp.FlipComparison(cmp.Operator), options);
 
             case ScaComp { Left: not (ScaConst or ScaParam or ScaSubquery), Right: not (ScaConst or ScaParam or ScaSubquery) } cmp
                 when cmp.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual or ComparisonOperator.GreaterThan
@@ -544,6 +678,11 @@ public static class SingleTableCeCalculator
                 return CardinalityConstants.SelectivityUnknown;
         }
     }
+
+    private static double UnmappedExpressionSelectivity(EngineStatsState stats, ComparisonOperator op, CardinalityModelOptions options) =>
+        options.Estimator == CardinalityEstimator.Legacy
+            ? FilterCardinalityEstimator.NoStatsComparisonSelectivity(false, false, op, stats.BaseRowCount, options)
+            : DefaultSelectivityForOperator(op);
 
     private static IEnumerable<ScalarOp> FlattenDisjuncts(ScalarOp op) =>
         op is ScaLogical { Operator: LogicalBoolOp.Or } or
@@ -939,8 +1078,7 @@ public static class SingleTableCeCalculator
         ColRefId colRef,
         ComparisonTerm term,
         ColRefTable colRefs,
-        CardinalityModelOptions options,
-        ScalarOp? fullPredicate = null)
+        CardinalityModelOptions options)
     {
         var (op, value, isNullSafe) = term;
 
@@ -973,11 +1111,16 @@ public static class SingleTableCeCalculator
             }
         }
 
-        var filteredStat = FilteredStatsSelector.TrySelectBestFilteredStat(
-            stats, colRef, fullPredicate ?? new ScaComp(op, new ScaColRef(colRef), new ScaConst(value, null, false), isNullSafe), colRefs);
-        if (filteredStat is not null && op is ComparisonOperator.Equal or ComparisonOperator.LessThan or ComparisonOperator.LessThanOrEqual or ComparisonOperator.GreaterThan or ComparisonOperator.GreaterThanOrEqual)
+        var delivery = FilteredStatsSelector.Deliver(
+            stats, new ScaComp(op, new ScaColRef(colRef), new ScaConst(value, null, false), isNullSafe), colRefs, options);
+        if (delivery.FilterColumns.Contains(colRef))
         {
-            return FilteredStatsSelector.EstimateWithFilteredStat(filteredStat, stats, colRef, op, value, options);
+            return delivery.FilterSelectivity;
+        }
+
+        if (delivery.Columns.TryGetValue(colRef, out var source))
+        {
+            return EvaluateFromFiltered(stats, colRef, source, scoped => EvaluateComparison(scoped, colRef, term, colRefs, options));
         }
 
         if (info.LeadingStats is { } stat)
@@ -1200,10 +1343,8 @@ public static class SingleTableCeCalculator
         return LikeEstimation.Estimate(
             new LikeEstimation.Predicate(pattern, isNot, escape),
             info?.LeadingStats,
-            info is null ? null : ColumnTypeOf(info),
-            EvaluateNullPredicate(stats, colRef, isNotNull: false),
+            new LikeEstimation.Column(info is null ? null : ColumnTypeOf(info), EvaluateNullPredicate(stats, colRef, isNotNull: false), stats.BaseRowCount, info is { IsUnique: true } ? stats.RowCount : null),
             options,
-            info is { IsUnique: true } ? stats.RowCount : null,
             literal => EvaluateComparison(stats, colRef, new ComparisonTerm(ComparisonOperator.Equal, literal, false), colRefs, options));
     }
 

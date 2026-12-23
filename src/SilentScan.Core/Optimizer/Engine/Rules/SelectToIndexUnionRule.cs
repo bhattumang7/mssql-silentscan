@@ -22,7 +22,8 @@ public sealed class SelectToIndexUnionRule : IEngineRule
 
     public bool Matches(EngineGroupExpr expr, EngineRuleContext context) =>
         expr.Op is RelSelect { Predicate: ScaLogical { Operator: LogicalBoolOp.Or } }
-        && expr.ChildGroupIds.Count == 1;
+        && expr.ChildGroupIds.Count == 1
+        && !SelectToIndexSeekRule.DriverCovers(expr, context);
 
     public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context)
     {
@@ -137,7 +138,7 @@ public sealed class SelectToIndexUnionRule : IEngineRule
             totalArmRows += bestArm.EstimatedRows;
         }
 
-        var concatCost = EngineAccessHelper.CombineConcatCosts(armPlans, isMergeConcat: false, totalArmRows);
+        var concatCost = EngineAccessHelper.CombineConcatCosts(armPlans, isMergeConcat: false, totalArmRows, parallel ? context.CostContext.EffectiveDop : 1);
         var concatNode = new PhysicalPlanNode(
             PhysicalOperatorKind.Concatenation,
             "Concatenation",

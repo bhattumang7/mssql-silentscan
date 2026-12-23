@@ -61,14 +61,11 @@ public sealed class IndexStrategySeekRuleTests
         var options = CardinalityModelOptions.New(160);
         var memo = new EngineMemo(colRefs, catalog);
         var groupId = memo.InsertRelOp(new RelSelect(get, filter), options);
-        var context = new EngineRuleContext(
+        var context = JoinIdxSearch.Context(
             memo,
             groupId,
-            EngineStages.Search1,
             new SearchSettings(options, CostModelContext.Serial(160)),
-            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false),
-            new SearchSwitches(true, true, false, true, true, true),
-            (_, _) => null);
+            new RequiredProperties(EquatableList<ColRefSortKey>.Empty, false));
         return new Setup(context, memo.GetGroup(groupId).Expressions[0], filter, get);
     }
 
@@ -240,7 +237,7 @@ public sealed class IndexStrategySeekRuleTests
     }
 
     [Fact]
-    public void ADisjunctionOverTwoColumnsStaysOnTheExistingPath()
+    public void ADisjunctionOverTwoColumnsSeeksNoIndex()
     {
         var setup = Build(columns => new ScaLogical(
             LogicalBoolOp.Or,
@@ -248,6 +245,8 @@ public sealed class IndexStrategySeekRuleTests
                 Compare(ComparisonOperator.Equal, columns.A, 1),
                 Compare(ComparisonOperator.Equal, columns.B, 2))));
 
-        Assert.Null(SelectToIndexSeekRule.BuildStrategy(setup.Expression, setup.Context));
+        var state = SelectToIndexSeekRule.BuildStrategy(setup.Expression, setup.Context)!;
+
+        Assert.All(state.AccessPaths!.Candidates, static candidate => Assert.Null(candidate?.SeekConjuncts));
     }
 }

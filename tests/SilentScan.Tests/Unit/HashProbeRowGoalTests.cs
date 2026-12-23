@@ -97,6 +97,45 @@ public sealed class HashProbeRowGoalTests
         Assert.Equal(0.0, EngineAccessHelper.ResolveHashJoinProbeRowGoal(JoinKind.LeftOuter, 1000.0, 100.0, rowGoal));
     }
 
+    [Theory]
+    [InlineData(JoinKind.LeftOuter)]
+    [InlineData(JoinKind.FullOuter)]
+    public void OuterProbeRowGoalWithResidualMatchesTheServer(JoinKind kind)
+    {
+        var goal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(
+            kind, 10000.0, 100000.0, 1000.0, new JoinWithoutResidualEstimate(109900.0, 99900.0, 0.0));
+
+        Assert.Equal(1099.0, goal, 9);
+    }
+
+    [Theory]
+    [InlineData(JoinKind.LeftOuter)]
+    [InlineData(JoinKind.FullOuter)]
+    public void OuterProbeRowGoalWithoutResidualMatchesTheServer(JoinKind kind)
+    {
+        var goal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(kind, 10000.0, 109900.0, 1000.0);
+
+        Assert.Equal(90.991814, goal, 5);
+    }
+
+    [Fact]
+    public void FullOuterProbeRowGoalAddsTheProbeAntiCardToTheMatchedCard()
+    {
+        var goal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(
+            JoinKind.FullOuter, 10000.0, 100100.0, 1000.0, new JoinWithoutResidualEstimate(110000.0, 99900.0, 100.0));
+
+        Assert.Equal(1000.0 * (110000.0 / 100100.0) * (10000.0 / 10100.0), goal, 9);
+    }
+
+    [Fact]
+    public void ProbeRowGoalAppliesTheBitmapExponentToTheCardsWithoutResidualOnly()
+    {
+        var goal = EngineAccessHelper.ResolveHashJoinProbeRowGoal(
+            JoinKind.LeftOuter, 10000.0, 10000.0, 100.0, new JoinWithoutResidualEstimate(109900.0, 99900.0, 0.0), -1);
+
+        Assert.Equal(100.0 * (10990.0 / 10000.0) * (10000.0 / 1000.0), goal, 9);
+    }
+
     [Fact]
     public void LeftOuterProbeRowGoalWithResidualUsesProbeAntiCardAndMatchedCard()
     {

@@ -17,6 +17,10 @@ public sealed record ConstraintKeyColumn(string Name, uint Flags);
 public sealed record ConstraintIndexShape(IReadOnlyList<ConstraintKeyColumn> Keys, bool Unique, bool Filtered)
 {
     public bool IgnoreDuplicateKey { get; init; }
+
+    public bool Columnstore { get; init; }
+
+    public bool Hash { get; init; }
 }
 
 public sealed class PendingConstraint(int kind)
@@ -28,6 +32,10 @@ public sealed class PendingConstraint(int kind)
     public string Name { get; set; } = string.Empty;
 
     public string? PeriodName { get; init; }
+
+    public string? TargetColumn { get; init; }
+
+    public Microsoft.SqlServer.TransactSql.ScriptDom.ScalarExpression? DefaultExpression { get; init; }
 
     public ConstraintIndexShape? Index { get; init; }
 
@@ -51,7 +59,7 @@ public sealed class CompiledIndexConstraint
 
     private readonly List<object> joinedXmlCompression = [];
 
-    public bool RejectsLowPriorityWait { get; init; }
+    public bool Hash { get; init; }
 
     public bool Columnstore { get; init; }
 
@@ -170,7 +178,7 @@ public sealed class TableDefineConstraintCompilation(
 
     private const int PeriodConstraintNotAllowed = 13795;
 
-    private const int LowPriorityWaitRejected = 10791;
+    private const int HashIndexOnDiskTable = 10791;
 
     private const int RequiresMemoryOptimized = 10785;
 
@@ -374,9 +382,9 @@ public sealed class TableDefineConstraintCompilation(
 
         if (!state.MemoryOptimized)
         {
-            if (compiled.RejectsLowPriorityWait)
+            if (compiled.Hash)
             {
-                errors.Raise(false, LowPriorityWaitRejected, 1);
+                errors.Raise(false, HashIndexOnDiskTable, 1);
             }
 
             if (constraint.Kind == IndexKind && state.IsAlter)

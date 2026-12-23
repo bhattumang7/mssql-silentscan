@@ -1661,21 +1661,6 @@ public sealed class OptimizerIrUnitTests
             (_, _) => null);
         Assert.Empty(new AdaptiveJoinRule().Apply(memo.GetGroup(rowstoreJoinId).Expressions[0], adapt140Ctx));
 
-        var decCol = colTable.AllocateComputed("decCol", new SqlType(SqlTypeCategory.Decimal, Precision: 18, Scale: 2), false);
-        var decGet = new RelGet(orders, "od", EquatableList.Of(decCol), EquatableList.Of(new ColumnBinding("D", decCol)));
-        var decJoin = new RelJoin(decGet, rGet, JoinKind.Inner, EquatableList.Of(new JoinColPredicate(decCol, rCode, ComparisonOperator.Equal)));
-        var decJoinId = memo.InsertRelOp(decJoin, ce170);
-        Assert.Empty(new BitmapFilterPushdownRule().Apply(
-            memo.GetGroup(decJoinId).Expressions[0],
-            new EngineRuleContext(
-                memo,
-                decJoinId,
-                EngineStages.Search1,
-                new SearchSettings(ce170, new CostModelContext(4, 5, 1024 * 1024 * 1024, CompatibilityLevel: 170, BatchModeEnabled: false)),
-                RequiredProperties.AnyParallel,
-                new SearchSwitches(true, true, true, false, false, false),
-                (_, _) => null)));
-
         var uOut = colTable.AllocateComputed("uId", intType, false);
         var unionAll = new RelUnionAll(oGet, rGet, EquatableList.Of(new UnionColumnMap(uOut, oId, rCode)));
         var unionId = memo.InsertRelOp(unionAll, ce170);

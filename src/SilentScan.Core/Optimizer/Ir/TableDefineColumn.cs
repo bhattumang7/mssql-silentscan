@@ -30,6 +30,8 @@ public sealed class DefinedColumn
 
     public bool RowGuid { get; set; }
 
+    public bool HasDefault { get; set; }
+
     public bool DeclaredNull { get; init; }
 
     public bool DeclaredNotNull { get; private set; }
@@ -46,6 +48,24 @@ public sealed class DefinedColumn
         IsLargeObject
         || (Type.Xvt == TdsTypeCode.UserDefined && (Type.Flags & ByteOrderedFlag) == 0)
         || (Type.Xvt == TdsTypeCode.VarBinary && Type.Dword4 == VectorMarker);
+
+    public DefinedColumn AsExisting() => new()
+    {
+        Name = Name,
+        ColumnId = ColumnId,
+        Type = Type,
+        SqlType = SqlType,
+        Computed = Computed,
+        Persisted = Persisted,
+        Identity = Identity,
+        NotForReplication = NotForReplication,
+        RowGuid = RowGuid,
+        HasDefault = HasDefault,
+        DeclaredNull = !NotNullable,
+        DeclaredNotNull = NotNullable,
+        NullabilityUnknown = NullabilityUnknown,
+        PropertyFlags = PropertyFlags,
+    };
 
     public void ForceNotNull()
     {

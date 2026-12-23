@@ -25,6 +25,8 @@ public sealed partial class BindSession :
 
     public BindCollations Collations { get; init; } = new();
 
+    public bool BindsDefaultConstraint { get; init; }
+
     public BindErrors Errors { get; init; } = new();
 
     public LineNumberContext LineContext { get; set; }

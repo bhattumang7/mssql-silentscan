@@ -1,6 +1,8 @@
 using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Cascades;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine;
 
@@ -79,6 +81,84 @@ public sealed class EngineRuleContext
 
     public DeliveredPlan? OptimizeChild(int childGroupId, RequiredProperties required) =>
         _optimizeChild(childGroupId, required);
+
+    public RequiredProperties ForInput(RequiredProperties child, PhysicalOperatorKind parent, bool returnsOneRow = false)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        return child with { Halloween = RequiredProperties.Halloween?.ForInput(parent, returnsOneRow) };
+    }
+
+    public RequiredProperties PassBitmaps(RequiredProperties child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        return child with { Bitmaps = RequiredProperties.Bitmaps };
+    }
+
+    public RequiredProperties JoinBitmaps(
+        RequiredProperties child,
+        JoinKind kind,
+        int childIndex,
+        int childGroupId,
+        int otherGroupId,
+        bool innerCanBeParallel = true)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        if (RequiredProperties.Bitmaps.Equals(BitmapContext.Empty)
+            || !BitmapContext.CanPush(kind, childIndex, innerCanBeParallel, CeOptions.EffectiveCompatibilityLevel))
+        {
+            return child;
+        }
+
+        var inherited = RequiredProperties.Bitmaps.Inherit(
+            BaseTables(childGroupId),
+            BaseTables(otherGroupId),
+            false,
+            CeOptions.EffectiveCompatibilityLevel);
+        return child with { Bitmaps = inherited };
+    }
+
+    public RequiredProperties ProbeBitmaps(RequiredProperties probe, RelJoin join, int buildGroupId, int probeGroupId)
+    {
+        ArgumentNullException.ThrowIfNull(probe);
+        ArgumentNullException.ThrowIfNull(join);
+        var keys = join.Predicates.Where(static p => p.Operator == ComparisonOperator.Equal).Select(static p => p.RightCol).ToList();
+        if (join.Kind is JoinKind.FullOuter or JoinKind.RightOuter or JoinKind.RightAntiSemi || keys.Count == 0)
+        {
+            return probe;
+        }
+
+        var factor = RequiredProperties.Bitmaps.Inherit(
+            BaseTables(buildGroupId),
+            BaseTables(probeGroupId),
+            false,
+            CeOptions.EffectiveCompatibilityLevel).BuildSideFactor;
+        var swapped = join.Predicates.Select(static p => new JoinColPredicate(p.RightCol, p.LeftCol, ScalarOp.FlipComparison(p.Operator), p.IsNullSafeEqual));
+        var semiJoin = new RelJoin(join.Right, join.Left, JoinKind.LeftSemi, EquatableList.From(swapped), join.ResidualPredicate);
+        var semiJoinRows = Memo.SemiJoinRows(probeGroupId, buildGroupId, semiJoin, CeOptions);
+        if (join.Kind == JoinKind.Inner)
+        {
+            semiJoinRows = Math.Min(semiJoinRows, Group.EstimatedRows);
+        }
+
+        var probability = BitmapContext.Probability(Memo.GetGroup(probeGroupId).EstimatedRows, semiJoinRows, factor);
+        var gets = BaseGets(probeGroupId);
+        var keyTables = keys
+            .Select(key => gets.Find(get => get.OutputCols.Contains(key)) is { } owner ? owner.OutputCols[0] : (ColRefId?)null)
+            .ToList();
+        var stringKey = keys.TrueForAll(key => Memo.ColRefs.Get(key).Type?.Category
+            is SqlTypeCategory.Char or SqlTypeCategory.VarChar or SqlTypeCategory.NChar or SqlTypeCategory.NVarChar);
+        return probe with { Bitmaps = probe.Bitmaps.WithBitmap(keyTables, probability, false, stringKey) };
+    }
+
+    private List<ColRefId> BaseTables(int groupId) => BaseGets(groupId).ConvertAll(static get => get.OutputCols[0]);
+
+    private List<RelGet> BaseGets(int groupId)
+    {
+        var expression = Memo.GetGroup(groupId).Expressions[0];
+        return expression.Op is RelGet { OutputCols.Count: > 0 } get
+            ? [get]
+            : expression.ChildGroupIds.SelectMany(BaseGets).ToList();
+    }
 }
 
 public readonly record struct EngineSubstitute(EngineGroupExpr? LogicalExpr, DeliveredPlan? PhysicalPlan)

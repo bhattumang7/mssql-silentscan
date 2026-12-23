@@ -95,7 +95,7 @@ public sealed partial class SelectBinder
             return KeepChecksumArguments(expression, intrinsic);
         }
 
-        if (id == SequentialGuidIntrinsic)
+        if (id == SequentialGuidIntrinsic && !session.BindsDefaultConstraint)
         {
             session.Report(new EngineError(DefaultOnlyFunctionError, ErrorSeverity, 0) { Line = intrinsic.LineNumber });
         }

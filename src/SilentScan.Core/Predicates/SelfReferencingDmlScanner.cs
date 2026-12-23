@@ -1,8 +1,12 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SilentScan.Core.Catalog;
-using SilentScan.Core.Lineage;
-using SilentScan.Core.Parsing;
 using SilentScan.Core.Common;
+using SilentScan.Core.Lineage;
+using SilentScan.Core.Optimizer.Algebrizer;
+using SilentScan.Core.Optimizer.Cardinality;
+using SilentScan.Core.Optimizer.Costing;
+using SilentScan.Core.Optimizer.Engine;
+using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Predicates;
@@ -157,8 +161,27 @@ public static class SelfReferencingDmlScanner
         {
             if (match is { } finding && catalog.Find(targetQualifiedName)?.IsMemoryOptimized != true)
             {
-                Findings.Add(finding with { StatementKind = statementKind, TargetTableQualifiedName = targetQualifiedName, Line = locationNode.StartLine, Column = locationNode.StartColumn });
+                Findings.Add(finding with { StatementKind = statementKind, TargetTableQualifiedName = targetQualifiedName, Line = locationNode.StartLine, Column = locationNode.StartColumn, PlanProtection = PlanProtectionOf(locationNode) });
             }
+        }
+
+        private HalloweenOutcome? PlanProtectionOf(TSqlFragment statement)
+        {
+            if (statement is not TSqlStatement sql || DmlTarget.From(sql, catalog) is not { UnsupportedShape: null })
+            {
+                return null;
+            }
+
+            var bound = SqlAlgebrizer.Bind(sql, catalog);
+            var normalized = QueryNormalizer.Normalize(bound.Root, bound.ColRefs, catalog);
+            return CascadesEngine.OptimizeRelOp(
+                normalized,
+                bound.ColRefs,
+                CardinalityModelOptions.From(catalog),
+                CostModelContext.From(catalog),
+                hints: bound.QueryHints,
+                catalog: catalog,
+                target: bound.Target).Halloween;
         }
 
         private static string? ResolveTargetQualifiedName(TableReference target, string? alias, ScopeChain scopeChain)

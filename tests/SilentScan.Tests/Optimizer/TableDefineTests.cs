@@ -560,12 +560,12 @@ public sealed class TableDefineTests
     [InlineData(true, false, 10791)]
     [InlineData(false, true, 35319)]
     [InlineData(false, false, 8747)]
-    public void ClusteredIndexObjectErrors(bool waits, bool incompatible, int number)
+    public void ClusteredIndexObjectErrors(bool hash, bool incompatible, int number)
     {
         host.Index = new CompiledIndexConstraint
         {
-            RejectsLowPriorityWait = waits,
-            Columnstore = !waits,
+            Hash = hash,
+            Columnstore = !hash,
             DataCompression = incompatible ? new object() : null,
             XmlCompression = number == 8747 ? new object() : null,
         };

@@ -14,6 +14,10 @@ public sealed record RequiredProperties(
 
     public static readonly RequiredProperties AnyParallel = new(EquatableList<ColRefSortKey>.Empty, Parallel: true);
 
+    public BitmapContext Bitmaps { get; init; } = BitmapContext.Empty;
+
+    public HalloweenRequirement? Halloween { get; init; }
+
     public bool Equals(RequiredProperties? other)
     {
         if (other is null)
@@ -25,11 +29,13 @@ public sealed record RequiredProperties(
             && PreferBatchMode == other.PreferBatchMode
             && Math.Abs(RowGoal - other.RowGoal) < 1e-6
             && RequiredOrder.Equals(other.RequiredOrder)
-            && Equals(Context, other.Context);
+            && Equals(Context, other.Context)
+            && Bitmaps.Equals(other.Bitmaps)
+            && ReferenceEquals(Halloween, other.Halloween);
     }
 
     public override int GetHashCode() =>
-        HashCode.Combine(RequiredOrder, Parallel, PreferBatchMode, Math.Round(RowGoal, 4), Context);
+        HashCode.Combine(RequiredOrder, Parallel, PreferBatchMode, Math.Round(RowGoal, 4), Context, Bitmaps, Halloween);
 
     public static bool OrderSatisfies(
         IReadOnlyList<ColRefSortKey> delivered,

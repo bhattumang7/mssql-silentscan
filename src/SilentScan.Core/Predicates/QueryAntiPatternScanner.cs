@@ -1,4 +1,6 @@
+using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Catalog;
 using SilentScan.Core.Lineage;
 using SilentScan.Core.Parsing;
@@ -245,6 +247,8 @@ public static class QueryAntiPatternScanner
 
         private bool _moduleExcludedFromPlanVariants;
 
+        private sealed record PspEligibility(List<string> Unknowns, List<string> Predicates);
+
         private sealed class PspStatement(StatementWithCtesAndXmlNamespaces statement, StatementOptimizerModel model, bool takesPlanVariants)
         {
             public StatementWithCtesAndXmlNamespaces Statement { get; } = statement;
@@ -292,7 +296,8 @@ public static class QueryAntiPatternScanner
             _inFunctionBody = node is FunctionStatementBody;
             _moduleExcludedFromPlanVariants = node switch
             {
-                ProcedureStatementBody procedureBody => procedureBody.Options.Any(option => option.OptionKind is ProcedureOptionKind.Recompile or ProcedureOptionKind.NativeCompilation),
+                ProcedureStatementBody procedureBody => procedureBody.IsForReplication
+                    || procedureBody.Options.Any(option => option.OptionKind is ProcedureOptionKind.Recompile or ProcedureOptionKind.NativeCompilation),
                 FunctionStatementBody functionBody => functionBody.Options.Any(option => option.OptionKind == FunctionOptionKind.NativeCompilation),
                 _ => false,
             };
@@ -511,7 +516,7 @@ public static class QueryAntiPatternScanner
 
         private void ReportTableVariablesThatCostAPlanVariant(PspStatement frame)
         {
-            if (frame.TableVariableReads.Count == 0 || EvaluatePspEligibility(frame) is not { } unknowns)
+            if (frame.TableVariableReads.Count == 0 || EvaluatePspEligibility(frame) is not { } eligibility)
             {
                 return;
             }
@@ -521,24 +526,28 @@ public static class QueryAntiPatternScanner
                 Findings.Add(new QueryAntiPatternFinding(
                     QueryAntiPatternFindingKind.TableVariablePspSkip, sourcePath,
                     variableRef.StartLine, variableRef.StartColumn,
-                    DescribePspSkip(variableRef.Variable.Name, unknowns),
+                    DescribePspSkip(variableRef.Variable.Name, eligibility),
                     FindingConfidence.Low));
             }
         }
 
-        private static string DescribePspSkip(string variableName, List<string> unknowns)
+        private static string DescribePspSkip(string variableName, PspEligibility eligibility)
         {
-            var text = $"{variableName}: reading this table variable keeps the statement out of parameter sensitive plan optimization, which would otherwise apply to its equality on a parameter; it only costs a better plan where the column's values are skewed, which a scan cannot see";
-            return unknowns.Count == 0 ? text + "." : $"{text}. Not known to this scan: {string.Join(", ", unknowns)}.";
+            var text = $"{variableName}: reading this table variable keeps the statement out of parameter sensitive plan optimization, which would otherwise apply to its equality on a parameter; ";
+            text += eligibility.Predicates.Count == 0
+                ? "it only costs a better plan where the column's values are skewed, which a scan cannot see"
+                : $"the histogram is skewed enough for plan variants on {string.Join(" and ", eligibility.Predicates)}";
+            return eligibility.Unknowns.Count == 0 ? text + "." : $"{text}. Not known to this scan: {string.Join(", ", eligibility.Unknowns)}.";
         }
 
-        private List<string>? EvaluatePspEligibility(PspStatement frame)
+        private PspEligibility? EvaluatePspEligibility(PspStatement frame)
         {
             var statement = frame.Statement;
             var model = frame.Model;
             var unknowns = new List<string>();
             if (!frame.TakesPlanVariants || _inFunctionBody || _moduleExcludedFromPlanVariants
                 || !StatementKindIsEligible(statement)
+                || ParameterSensitivePlanEligibility.DatabaseGetsNoPlanVariants(catalog.CurrentDatabaseName, model.OptimizerLevelAtLeast(ParameterSensitivePlanEligibility.DataModificationLevel) == Knowledge.Yes)
                 || catalog.IsScopedConfigurationDisabled("PARAMETER_SNIFFING")
                 || catalog.IsScopedConfigurationDisabled("PARAMETER_SENSITIVE_PLAN_OPTIMIZATION")
                 || HintsOutOfPsp(model)
@@ -575,14 +584,19 @@ public static class QueryAntiPatternScanner
 
             var best = Knowledge.No;
             var candidateUnknowns = new List<string>();
+            var skewed = new List<(PspCandidate Candidate, PspSkew Skew)>();
             foreach (var candidate in frame.Candidates)
             {
-                var (verdict, reasons) = JudgeCandidate(candidate, model);
-                if (verdict == Knowledge.Yes)
+                var (verdict, reasons, skew) = JudgeCandidate(candidate, model);
+                if (verdict != Knowledge.No && skew.Skewed == Knowledge.Yes)
+                {
+                    skewed.Add((candidate, skew));
+                }
+
+                if (verdict == Knowledge.Yes && best != Knowledge.Yes)
                 {
                     best = Knowledge.Yes;
                     candidateUnknowns = reasons;
-                    break;
                 }
 
                 if (verdict == Knowledge.Unknown && best == Knowledge.No)
@@ -598,21 +612,52 @@ public static class QueryAntiPatternScanner
             }
 
             unknowns.AddRange(candidateUnknowns);
-            return unknowns;
+            return new PspEligibility(unknowns, DispatcherPredicates(skewed, model));
         }
 
-        private (Knowledge Verdict, List<string> Unknowns) JudgeCandidate(PspCandidate candidate, StatementOptimizerModel model)
+        private List<string> DispatcherPredicates(List<(PspCandidate Candidate, PspSkew Skew)> skewed, StatementOptimizerModel model)
+        {
+            var onePerColumn = model.OptimizerLevelAtLeast(ParameterSensitivePlanEligibility.DataModificationLevel) == Knowledge.Yes;
+            return skewed
+                .DistinctBy(entry => onePerColumn ? $"{entry.Candidate.TableQualifiedName}.{entry.Candidate.Column.Name}" : entry.Candidate.TableQualifiedName, catalog.IdentifierComparer)
+                .OrderByDescending(entry => Math.Log2(entry.Skew.Ratio))
+                .ThenByDescending(entry => ColumnOrdinal(entry.Candidate))
+                .Take(ParameterSensitiveSkew.PredicateLimit)
+                .Select(entry => Describe(entry.Candidate, entry.Skew))
+                .ToList();
+        }
+
+        private int ColumnOrdinal(PspCandidate candidate) =>
+            catalog.Find(candidate.TableQualifiedName)?.Columns.TakeWhile(column => !catalog.IdentifierComparer.Equals(column.Name, candidate.Column.Name)).Count() ?? 0;
+
+        private static string Describe(PspCandidate candidate, PspSkew skew)
+        {
+            var predicate = $"{candidate.TableQualifiedName}.{candidate.Column.Name} = {candidate.ParameterName}";
+            return skew.Boundaries is { } boundaries
+                ? string.Create(CultureInfo.InvariantCulture, $"{predicate} (low boundary {boundaries.Low}, high boundary {boundaries.High})")
+                : predicate;
+        }
+
+        private (Knowledge Verdict, List<string> Unknowns, PspSkew Skew) JudgeCandidate(PspCandidate candidate, StatementOptimizerModel model)
         {
             var unknowns = new List<string>();
+            var unjudged = new PspSkew(Knowledge.Unknown, 0.0, null);
             if (StatementHints.BlocksPlanVariants(model.EffectiveHints, candidate.ParameterName))
             {
-                return (Knowledge.No, unknowns);
+                return (Knowledge.No, unknowns, unjudged);
             }
 
             var table = catalog.Find(candidate.TableQualifiedName);
             if (table is not { Kind: CatalogTableKind.Table })
             {
-                return (Knowledge.No, unknowns);
+                return (Knowledge.No, unknowns, unjudged);
+            }
+
+            var skew = ParameterSensitivePlanEligibility.Skew(table, candidate.Column.Name, catalog.IdentifierComparer, model.UsesLegacyEstimator);
+            if (candidate.UnderDisjunction && model.OptimizerLevelAtLeast(ParameterSensitivePlanEligibility.DataModificationLevel) != Knowledge.No)
+            {
+                unknowns.Add($"whether the OR around the equality on {candidate.ParameterName} keeps enough rows for plan variants at compatibility level 170");
+                skew = unjudged;
             }
 
             var checks = new (Knowledge Result, string Unknown)[]
@@ -623,13 +668,13 @@ public static class QueryAntiPatternScanner
                 (ParameterSensitivePlanEligibility.ReachesTheRowFloor(table), $"the row count of {table.QualifiedName}"),
             };
 
-            if (checks.Any(check => check.Result == Knowledge.No))
+            if (skew.Skewed == Knowledge.No || checks.Any(check => check.Result == Knowledge.No))
             {
-                return (Knowledge.No, unknowns);
+                return (Knowledge.No, unknowns, skew);
             }
 
             unknowns.AddRange(checks.Where(check => check.Result == Knowledge.Unknown).Select(check => check.Unknown));
-            return (unknowns.Count == 0 ? Knowledge.Yes : Knowledge.Unknown, unknowns);
+            return (unknowns.Count == 0 ? Knowledge.Yes : Knowledge.Unknown, unknowns, skew);
         }
 
         private static bool StatementKindIsEligible(StatementWithCtesAndXmlNamespaces statement) => statement switch
@@ -660,12 +705,9 @@ public static class QueryAntiPatternScanner
 
         private sealed class ConstructWithoutPspFinder(DatabaseCatalog catalog) : TSqlFragmentVisitor
         {
-            private const int MaxStatementCharacters = 15996;
-
             public bool Found { get; private set; }
 
-            public override void Visit(TSqlStatement node) => Found |= node.LastTokenIndex - node.FirstTokenIndex > 0
-                && node.ScriptTokenStream.Skip(node.FirstTokenIndex).Take(node.LastTokenIndex - node.FirstTokenIndex + 1).Sum(token => token.Text.Length) > MaxStatementCharacters;
+            public override void Visit(TSqlStatement node) => Found |= ParameterSensitivePlanEligibility.StatementTooLargeForPlanVariants(node);
 
             public override void Visit(NamedTableReference node) =>
                 Found |= node.SchemaObject.ServerIdentifier is not null;

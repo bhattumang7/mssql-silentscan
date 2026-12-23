@@ -9,6 +9,7 @@ using SilentScan.Core.Optimizer.Ir;
 using SilentScan.Core.Optimizer.Migration;
 using SilentScan.Core.Parsing;
 using SilentScan.Core.TypeInference;
+using EngineCe = SilentScan.Core.Optimizer.Engine.Cardinality;
 
 namespace SilentScan.Tests.Unit;
 
@@ -97,6 +98,144 @@ public sealed class CascadesOptimizerUnitTests
 
         Assert.Equal(42.0, recosted.EstimatedRows);
         Assert.Equal(OperatorCost.Zero, recosted.Cost);
+    }
+
+    [Theory]
+    [InlineData("CategoryCode + 0 = 5")]
+    [InlineData("CategoryCode + 1 = 6")]
+    [InlineData("6 = 1 + CategoryCode")]
+    [InlineData("CategoryCode * 2 = 10")]
+    public void AnEqualityOnAnIncreasingExpressionIsEstimatedFromTheMappedHistogram(string predicate)
+    {
+        var catalog = BuildSampleCatalog();
+        var costCtx = CostModelContext.Serial();
+        double Rows(string filter) => CascadesEngine.Optimize(
+            ParseSelect("SELECT OrderId, Payload FROM dbo.Orders WHERE " + filter + ";"),
+            catalog,
+            CardinalityModelOptions.New(160),
+            costCtx).Plan!.EstimatedRows;
+
+        Assert.Equal(Rows("CategoryCode = 5"), Rows(predicate), 6);
+    }
+
+    [Fact]
+    public void ADeclinedEstimateInsideASortStillDeclinesTheStatement()
+    {
+        var registry = new EngineRuleRegistry();
+        registry.Register(new RuleThatDeclinesInsideASort());
+
+        var result = CascadesEngine.Optimize(
+            ParseSelect("SELECT o.OrderId FROM dbo.Orders o INNER JOIN dbo.Regions r ON r.RegionCode = o.RegionCode;"),
+            BuildSampleCatalog(),
+            CardinalityModelOptions.New(160),
+            CostModelContext.Serial(),
+            registry);
+
+        Assert.Null(result.Plan);
+        Assert.Equal(OptimizationStage.Unmodeled, result.CompletedStage);
+        Assert.Equal(RuleThatDeclinesInsideASort.Reason, result.UnmodeledReason);
+    }
+
+    private sealed class RuleThatDeclinesInsideASort : IEngineRule
+    {
+        public const string Reason = "The keys cannot be ordered.";
+
+        public int RuleId { get; set; }
+
+        public string Name => nameof(RuleThatDeclinesInsideASort);
+
+        public EngineRuleKind Kind => EngineRuleKind.Implementation;
+
+        public EngineStages Stages => EngineStages.TrivialPlan | EngineStages.AllSearch;
+
+        public bool Matches(EngineGroupExpr expr, EngineRuleContext context)
+        {
+            var keys = new List<int> { 2, 1 };
+            keys.Sort(static (_, _) => throw new EngineCe.UnmodeledEstimateException(Reason));
+            return false;
+        }
+
+        public int Promise(EngineGroupExpr expr, EngineRuleContext context) => 0;
+
+        public IEnumerable<EngineSubstitute> Apply(EngineGroupExpr expr, EngineRuleContext context) => [];
+    }
+
+    [Fact]
+    public void AnEqualityOnAnIncreasingExpressionReachesTheMappedHistogram()
+    {
+        var catalog = BuildSampleCatalog();
+        var options = CardinalityModelOptions.New(160);
+        var table = catalog.Find("dbo.Orders")!;
+        var colRefs = new ColRefTable();
+        var column = colRefs.AllocateBaseColumn(table, table.FindColumn("CategoryCode")!, "o");
+        var stats = EngineCe.EngineStatsState.FromTable(table, [new ColumnBinding("CategoryCode", column)], colRefs, catalog, options);
+        var intType = new SqlType(SqlTypeCategory.Int);
+        var sum = new ScaArithmetic("Add", new ScaColRef(column), new ScaConst(1L, intType, false));
+
+        Assert.True(EngineCe.EngineFunctionalHistogram.TrySelectivity(stats, sum, [(ComparisonOperator.Equal, 6L)], colRefs, options, out var direct));
+        Assert.Equal(0.1, direct, 6);
+        Assert.Equal(
+            0.1,
+            EngineCe.SingleTableCeCalculator.EstimateSelectivity(stats, new ScaComp(ComparisonOperator.Equal, sum, new ScaConst(6L, intType, false)), colRefs, options),
+            6);
+    }
+
+    [Fact]
+    public void RecostPlan_ReturnsTheMeasuredRowsOfASeekThatReadsMore()
+    {
+        var costCtx = CostModelContext.Serial();
+        var plan = CascadesEngine.Optimize(
+            ParseSelect("SELECT OrderId FROM dbo.Orders WHERE CategoryCode = 11;"),
+            BuildSampleCatalog(),
+            CardinalityModelOptions.New(160),
+            costCtx).Plan!;
+        Assert.Equal(PhysicalOperatorKind.IndexSeek, plan.Kind);
+
+        var measured = PlanRegressionAnalyzer.RecostPlan(
+            plan,
+            new EmpiricalCardinalityContext(AscendingKeyRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Orders", "CategoryCode")] = 50_000.0,
+            }),
+            costCtx);
+
+        Assert.True(measured.EstimatedRows > plan.EstimatedRows);
+        Assert.True(measured.Cost.SubtreeCost > plan.Cost.SubtreeCost);
+    }
+
+    [Theory]
+    [InlineData("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1")]
+    [InlineData("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode <= 8")]
+    [InlineData("SELECT OrderId, Payload FROM dbo.Orders WHERE RegionCode = 1")]
+    [InlineData("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1 AND RegionCode = 1")]
+    [InlineData("SELECT OrderId, Payload FROM dbo.Orders WHERE CategoryCode = 1 OR RegionCode = 1")]
+    [InlineData("SELECT OrderId, Payload FROM dbo.Orders WHERE Payload = 'x' ORDER BY Payload")]
+    [InlineData("SELECT TOP (5) OrderId FROM dbo.Orders ORDER BY CategoryCode")]
+    [InlineData("SELECT CategoryCode, COUNT(*) FROM dbo.Orders GROUP BY CategoryCode")]
+    [InlineData("SELECT o.OrderId FROM dbo.Orders o INNER JOIN dbo.Regions r ON o.RegionCode = r.RegionCode")]
+    public void RecostPlan_WithUnchangedRowsKeepsTheCompiledRowsAndCost(string query)
+    {
+        var costCtx = CostModelContext.Serial();
+        var plan = CascadesEngine.Optimize(
+            ParseSelect(query + ";"),
+            BuildSampleCatalog(),
+            CardinalityModelOptions.New(160),
+            costCtx).Plan!;
+
+        var recosted = PlanRegressionAnalyzer.RecostPlan(plan, EmpiricalCardinalityContext.Empty, costCtx);
+
+        AssertSameEstimates(plan, recosted);
+    }
+
+    private static void AssertSameEstimates(PhysicalPlanNode compiled, PhysicalPlanNode recosted)
+    {
+        Assert.Equal(compiled.EstimatedRows, recosted.EstimatedRows);
+        Assert.Equal(compiled.Cost, recosted.Cost);
+        Assert.Equal(compiled.Children.Count, recosted.Children.Count);
+        for (var i = 0; i < compiled.Children.Count; i++)
+        {
+            AssertSameEstimates(compiled.Children[i], recosted.Children[i]);
+        }
     }
 
     [Fact]
@@ -321,13 +460,13 @@ public sealed class CascadesOptimizerUnitTests
             false,
             false,
             ["ColA"],
-            Properties: new CatalogStatisticsProperties(50000, 50000, 3, 50000, 0),
+            Properties: new CatalogStatisticsProperties(50000, 50000, 2, 50000, 0),
             HistogramStepsRaw:
             [
-                new CatalogHistogramStep(1, "1", 0.0, 1000.0, 0.0, 0.0),
-                new CatalogHistogramStep(50, "50", 48000.0, 1000.0, 48.0, 1000.0),
+                new CatalogHistogramStep(1, "1", 0.0, 1.0, 0.0, 0.0),
+                new CatalogHistogramStep(50000, "50000", 49998.0, 1.0, 49998.0, 1.0),
             ],
-            DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.02, 4.0)]);
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["ColA"], 0.00002, 4.0)]);
         var staleHistB = new CatalogStatisticsInfo(
             "IX_Events_ColB",
             false,
@@ -335,7 +474,7 @@ public sealed class CascadesOptimizerUnitTests
             ["ColB"],
             Properties: staleHistA.Properties,
             HistogramStepsRaw: staleHistA.HistogramStepsRaw,
-            DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.02, 4.0)]);
+            DensityVectorRaw: [new CatalogDensityVectorEntry(["ColB"], 0.00002, 4.0)]);
 
         var table = new CatalogTable(
             SchemaName: "dbo",
@@ -363,13 +502,13 @@ public sealed class CascadesOptimizerUnitTests
         var catalog = new DatabaseCatalog { CompatibilityLevel = 150 };
         catalog.AddOrReplace(table);
 
-        var arms70 = string.Join(" OR ", Enumerable.Range(51, 70).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i}"));
+        var arms70 = string.Join(" OR ", Enumerable.Range(100001, 70).Select(i => i % 2 == 1 ? $"ColA = {i}" : $"ColB = {i}"));
         var stmt = ParseSelect($"SELECT EventId, Payload FROM dbo.Events WHERE {arms70};");
         var empirical = new EmpiricalCardinalityContext(
             AscendingKeyRowOverrides: new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
-                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColA")] = 10000.0,
-                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColB")] = 10000.0,
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColA")] = 500_000_000.0,
+                [EmpiricalCardinalityContext.AscendingKey("dbo.Events", "ColB")] = 500_000_000.0,
             });
 
         var assessment = PlanRegressionAnalyzer.AnalyzeStatement(

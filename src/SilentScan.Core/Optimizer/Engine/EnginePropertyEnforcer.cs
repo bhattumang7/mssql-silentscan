@@ -32,7 +32,7 @@ public static class EnginePropertyEnforcer
 
         if (!current.IsParallel && required.Parallel && costContext.EffectiveDop > 1)
         {
-            current = EnforceExchange(current, requiredParallel: true, sortColumns: 0, required.RowGoal, costContext, outputColumns);
+            current = EnforceExchange(current, requiredParallel: true, sortColumns: 0, required.RowGoal, costContext, outputColumns, outputRowBytes: null);
         }
 
         var supportsBackwardScan = !current.IsParallel && SupportsBackwardScan(current.Node);
@@ -55,10 +55,65 @@ public static class EnginePropertyEnforcer
                 sortColumns: required.Parallel ? 0 : required.RequiredOrder.Count,
                 required.RowGoal,
                 costContext,
-                outputColumns);
+                outputColumns,
+                outputRowBytes: null);
+        }
+
+        if (required.Halloween is { } halloween
+            && halloween.Derive(current.Node) is { } delivered
+            && !delivered.SatisfiesRequired(halloween.Required))
+        {
+            current = EnforceEagerSpool(current, costContext, outputColumns);
         }
 
         return current;
+    }
+
+    private static DeliveredPlan EnforceEagerSpool(DeliveredPlan current, CostModelContext costContext, int outputColumns)
+    {
+        var rows = current.Node.EstimatedRows;
+        var recordBytes = current.Node.AverageRowBytes;
+        var subtree = current.Node.Cost.SubtreeCost;
+        var childLines = current.Node.Cost.Lines
+            ?? OptCostLines.FromTotals(subtree, subtree, subtree, subtree, subtree, subtree, Math.Max(1.0, rows), CpuIo.Zero);
+        var extraPages = LazyTableSpoolCostModel.ExtraPages(rows, recordBytes, costContext.AvailableMemoryBytes);
+        var dop = current.IsParallel ? costContext.EffectiveDop : 1;
+        var cost = LazyTableSpoolCostModel.EagerCost(childLines, current.Node.Cost, rows, outputColumns, extraPages, costContext.CompatibilityLevel, dop);
+        var spool = new PhysicalPlanNode(
+            PhysicalOperatorKind.TableSpool,
+            "Table Spool (Eager Spool)",
+            rows,
+            recordBytes,
+            cost,
+            [current.Node],
+            new PhysicalPlanMetadata { IsHalloweenSpool = true })
+        {
+            DeliveredOrder = current.Node.DeliveredOrder,
+            IsParallel = current.IsParallel,
+            IsBatchMode = current.IsBatchMode,
+            ActiveRowGoal = current.Node.ActiveRowGoal,
+        };
+        return current with { Node = spool };
+    }
+
+    public static DeliveredPlan Gather(
+        DeliveredPlan plan,
+        int sortColumns,
+        double rowGoal,
+        CostModelContext costContext,
+        int outputColumns,
+        int? outputRowBytes)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(costContext);
+
+        if (!plan.IsParallel)
+        {
+            return plan;
+        }
+
+        var gathered = EnforceExchange(plan, requiredParallel: false, sortColumns, rowGoal, costContext, outputColumns, outputRowBytes);
+        return gathered with { Node = gathered.Node with { IsParallel = true } };
     }
 
     private static DeliveredPlan EnforceSort(
@@ -101,13 +156,15 @@ public static class EnginePropertyEnforcer
         int sortColumns,
         double rowGoal,
         CostModelContext costContext,
-        int outputColumns)
+        int outputColumns,
+        int? outputRowBytes)
     {
         var isOrderPreserving = sortColumns > 0;
+        var rowBytes = outputRowBytes ?? current.Node.AverageRowBytes;
         var exchCost = OperatorCostModel.CostExchange(
             current.Node.Cost,
             current.Node.EstimatedRows,
-            current.Node.AverageRowBytes,
+            rowBytes,
             outputColumns: outputColumns,
             effectiveDop: costContext.EffectiveDop,
             new ExchangeOptions(IsOrderPreserving: isOrderPreserving, CompatibilityLevel: costContext.CompatibilityLevel));
@@ -116,7 +173,7 @@ public static class EnginePropertyEnforcer
             PhysicalOperatorKind.ParallelExchange,
             desc,
             current.Node.EstimatedRows,
-            current.Node.AverageRowBytes,
+            rowBytes,
             exchCost,
             [current.Node],
             new PhysicalPlanMetadata { ExchangeOutputColumns = outputColumns })

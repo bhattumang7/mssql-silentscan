@@ -1,3 +1,5 @@
+using System.Data.SqlTypes;
+using System.Globalization;
 using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
@@ -74,7 +76,7 @@ internal static class ImpliedConjuncts
             return false;
         }
 
-        var order = Compare(held.Value, claimed.Value, type);
+        var order = Compare(held.Value!, claimed.Value!, type!);
         return claim switch
         {
             ComparisonOperator.Equal => fact == ComparisonOperator.Equal && order == 0,
@@ -110,40 +112,119 @@ internal static class ImpliedConjuncts
         };
     }
 
-    private static int Compare(object? left, object? right, SqlType? type)
+    private static int Compare(object left, object right, SqlType type) => (left, right) switch
     {
-        if (left is string && right is string)
+        (decimal a, decimal b) => a.CompareTo(b),
+        (double a, double b) => a.CompareTo(b),
+        (float a, float b) => a.CompareTo(b),
+        (long a, long b) => a.CompareTo(b),
+        (byte[] a, byte[] b) => CompareBytes(a, b),
+        (Guid a, Guid b) => new SqlGuid(a).CompareTo(new SqlGuid(b)),
+        (string a, string b) when type.Category is SqlTypeCategory.NChar or SqlTypeCategory.NVarChar =>
+            string.Compare(a, b, StringComparison.OrdinalIgnoreCase),
+        _ => CompareInStringOrder(left, right, type),
+    };
+
+    private static int CompareInStringOrder(object left, object right, SqlType type)
+    {
+        using var order = HistogramEvaluator.UseStringOrder(type);
+        return HistogramEvaluator.CompareKeys(left, right);
+    }
+
+    private static int CompareBytes(byte[] left, byte[] right)
+    {
+        var common = Math.Min(left.Length, right.Length);
+        var order = left.AsSpan(0, common).SequenceCompareTo(right.AsSpan(0, common));
+        if (order != 0 || left.Length == right.Length)
         {
-            using var order = HistogramEvaluator.UseStringOrder(type);
-            return HistogramEvaluator.CompareKeys(left, right);
+            return order;
         }
 
-        return Convert.ToDecimal(left, System.Globalization.CultureInfo.InvariantCulture)
-            .CompareTo(Convert.ToDecimal(right, System.Globalization.CultureInfo.InvariantCulture));
+        var longer = left.Length > right.Length ? left : right;
+        if (!longer.AsSpan(common).ContainsAnyExcept((byte)0))
+        {
+            return 0;
+        }
+
+        return left.Length > right.Length ? 1 : -1;
     }
 
     private static Term? TermOf(ScalarOp conjunct, ColRefTable colRefs) => conjunct switch
     {
         ScaComp { IsNullSafe: false, Left: ScaColRef column, Right: ScaConst { IsNull: false } constant } comparison
-            when Comparable(colRefs.Get(column.ColRef).Type, constant.Value) =>
-            new Term(conjunct, column.ColRef, comparison.Operator, constant.Value),
+            when KeyOf(colRefs.Get(column.ColRef).Type, constant) is { } key =>
+            new Term(conjunct, column.ColRef, comparison.Operator, key),
         ScaComp { IsNullSafe: false, Left: ScaConst { IsNull: false } constant, Right: ScaColRef column } comparison
-            when Comparable(colRefs.Get(column.ColRef).Type, constant.Value) =>
-            new Term(conjunct, column.ColRef, ScalarOp.FlipComparison(comparison.Operator), constant.Value),
+            when KeyOf(colRefs.Get(column.ColRef).Type, constant) is { } key =>
+            new Term(conjunct, column.ColRef, ScalarOp.FlipComparison(comparison.Operator), key),
         ScaIsNull { IsNotNull: true, Child: ScaColRef column } => new Term(conjunct, column.ColRef, null, null),
         _ => null,
     };
 
-    private static bool Comparable(SqlType? type, object? value) => type is not null && type.Category switch
+    private static object? KeyOf(SqlType? type, ScaConst constant)
     {
-        SqlTypeCategory.Bit or SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int
-            or SqlTypeCategory.BigInt or SqlTypeCategory.SmallMoney or SqlTypeCategory.Money
-            or SqlTypeCategory.Decimal or SqlTypeCategory.Real or SqlTypeCategory.Float =>
-            value is byte or short or int or long or decimal,
-        SqlTypeCategory.Char or SqlTypeCategory.VarChar =>
-            value is string
-            && EngineSqlSortOrder.SortKeyIdOf(type.Collation) is { } sortId
-            && EngineSqlSortOrder.IsModelledKeyOrder(sortId),
-        _ => false,
+        if (type is null || constant.Value is not { } value || constant.Type is { IsMax: true })
+        {
+            return null;
+        }
+
+        var source = constant.Type?.Category;
+        return type.Category switch
+        {
+            SqlTypeCategory.Bit or SqlTypeCategory.TinyInt or SqlTypeCategory.SmallInt or SqlTypeCategory.Int
+                or SqlTypeCategory.BigInt or SqlTypeCategory.Decimal => ExactKey(value),
+            SqlTypeCategory.Money or SqlTypeCategory.SmallMoney => MoneyKey(value),
+            SqlTypeCategory.Float => FloatKey(value),
+            SqlTypeCategory.Real => source is SqlTypeCategory.Float || FloatKey(value) is not double widened ? null : (float)widened,
+            SqlTypeCategory.Date or SqlTypeCategory.Time or SqlTypeCategory.SmallDateTime or SqlTypeCategory.DateTime
+                or SqlTypeCategory.DateTime2 or SqlTypeCategory.DateTimeOffset => TemporalConstant.TryCreate(type, value)?.Ticks,
+            SqlTypeCategory.Char or SqlTypeCategory.VarChar =>
+                value is string
+                && source is not (SqlTypeCategory.NChar or SqlTypeCategory.NVarChar)
+                && EngineSqlSortOrder.SortKeyIdOf(type.Collation) is { } sortId
+                && EngineSqlSortOrder.IsModelledKeyOrder(sortId)
+                    ? value
+                    : null,
+            SqlTypeCategory.NChar or SqlTypeCategory.NVarChar =>
+                value is string text && EngineSqlSortOrder.StringDomainOrderIsModelled(type, text) ? text : null,
+            SqlTypeCategory.Binary or SqlTypeCategory.VarBinary => BinaryKey(value),
+            SqlTypeCategory.UniqueIdentifier => value is string raw && Guid.TryParse(raw, out var parsed) ? parsed : null,
+            _ => null,
+        };
+    }
+
+    private static decimal? ExactKey(object value) => value is byte or short or int or long or decimal
+        ? Convert.ToDecimal(value, CultureInfo.InvariantCulture)
+        : null;
+
+    private static decimal? MoneyKey(object value)
+    {
+        if (ExactKey(value) is { } exact)
+        {
+            return exact;
+        }
+
+        return value is string text
+            && decimal.TryParse(text.TrimStart('$'), NumberStyles.Number, CultureInfo.InvariantCulture, out var money)
+                ? Math.Round(money, 4, MidpointRounding.AwayFromZero)
+                : null;
+    }
+
+    private static object? FloatKey(object value) => value switch
+    {
+        byte or short or int or long or decimal => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+        string text when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => number,
+        _ => null,
     };
+
+    private static byte[]? BinaryKey(object value)
+    {
+        if (value is not string text || !text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var digits = text[2..];
+        return Convert.FromHexString(digits.Length % 2 == 0 ? digits : "0" + digits);
+    }
 }

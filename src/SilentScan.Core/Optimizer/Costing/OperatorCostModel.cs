@@ -108,14 +108,51 @@ public static class OperatorCostModel
             }
         }
 
-        var totalBytes = 7;
-        foreach (var col in columns)
+        return RowBytesForTypes(columns.Select(col => (SqlType?)col.Type));
+    }
+
+    public static int RowBytesForTypes(IEnumerable<SqlType?> types) => RowBytes(types.Select(type => (type, (int?)null)));
+
+    public static int RowBytes(IEnumerable<(SqlType? Type, int? AverageLength)> columns)
+    {
+        var count = 0;
+        var bits = 0;
+        var fixedBytes = 0;
+        var variableCount = 0;
+        var variableBytes = 0;
+        foreach (var (type, averageLength) in columns)
         {
-            totalBytes += EstimateColumnBytes(col.Type);
+            count++;
+            if (type is { Category: SqlTypeCategory.Bit })
+            {
+                bits++;
+            }
+            else if (type is { Category: SqlTypeCategory.VarChar or SqlTypeCategory.VarBinary or SqlTypeCategory.NVarChar })
+            {
+                variableCount++;
+                variableBytes += EstimateVarBytes(type, averageLength);
+            }
+            else
+            {
+                fixedBytes += EstimateColumnBytes(type);
+            }
         }
 
-        return Math.Max(11, totalBytes);
+        var rowBytes = RecordHeaderBytes + fixedBytes + ((bits + 7) / 8) + NullBitmapPrefixBytes + ((count + 7) / 8);
+        if (variableCount > 0)
+        {
+            rowBytes += VariableCountBytes + (variableCount * VariableOffsetBytes) + variableBytes;
+        }
+
+        return Math.Max(MinimumRecordBytes, rowBytes);
     }
+
+    private const int RecordHeaderBytes = 4;
+    private const int NullBitmapPrefixBytes = 2;
+    private const int VariableCountBytes = 2;
+    private const int VariableOffsetBytes = 2;
+    private const int MinimumRecordBytes = 9;
+    private const int LargeValueBytes = 32;
 
     private static int EstimateColumnBytes(SqlType? type)
     {
@@ -137,22 +174,19 @@ public static class OperatorCostModel
             SqlTypeCategory.Decimal => DecimalStorageLength.OfPrecision(type.Precision ?? 18),
             SqlTypeCategory.Char or SqlTypeCategory.Binary => Math.Max(1, type.Length ?? 10),
             SqlTypeCategory.NChar => Math.Max(2, (type.Length ?? 10) * 2),
-            SqlTypeCategory.VarChar or SqlTypeCategory.VarBinary => EstimateVarBytes(type.Length, type.IsMax, isUnicode: false),
-            SqlTypeCategory.NVarChar => EstimateVarBytes(type.Length, type.IsMax, isUnicode: true),
             _ => 16,
         };
     }
 
-    private static int EstimateVarBytes(int? length, bool isMax, bool isUnicode)
+    private static int EstimateVarBytes(SqlType type, int? averageLength)
     {
-        var multiplier = isUnicode ? 2 : 1;
-        if (isMax || length is null or <= 0)
+        var multiplier = type.Category == SqlTypeCategory.NVarChar ? 2 : 1;
+        if (type.IsMax || type.Length is null or <= 0)
         {
-            return 32 * multiplier;
+            return LargeValueBytes * multiplier;
         }
 
-        var maxBytes = length.Value * multiplier;
-        return Math.Min(maxBytes, Math.Max(16 * multiplier, maxBytes / 2));
+        return averageLength is > 0 ? averageLength.Value : type.Length.Value * multiplier / 2;
     }
 
     public static double ComputePhysicalIOs(
@@ -389,7 +423,6 @@ public static class OperatorCostModel
         {
             double totalFreqBuild = 0.0;
             double totalFreqProbe = 0.0;
-            double totalFreqMatch = 0.0;
             var threadFreqCpu = new double[buildDop];
             var threadIdx = 0;
             foreach (var pair in frequentPairs)
@@ -399,7 +432,6 @@ public static class OperatorCostModel
                 var mFreq = bFreq * pFreq;
                 totalFreqBuild += bFreq;
                 totalFreqProbe += pFreq;
-                totalFreqMatch += mFreq;
                 var pairCpu = HashPerRowCpu(bFreq, pFreq, mFreq, chain, widthSteps, extraKeys, opts.Kind);
                 threadFreqCpu[threadIdx] = Saturate(threadFreqCpu[threadIdx] + pairCpu);
                 threadIdx = threadIdx + 1 == buildDop ? 0 : threadIdx + 1;
@@ -407,14 +439,13 @@ public static class OperatorCostModel
 
             totalFreqBuild = Math.Min(buildRows, totalFreqBuild);
             totalFreqProbe = Math.Min(probeRows, totalFreqProbe);
-            totalFreqMatch = Math.Min(matchRows, totalFreqMatch);
             var nonFreqBuild = Math.Max(0.0, buildRows - totalFreqBuild);
             var nonFreqProbe = Math.Max(0.0, probeRows - totalFreqProbe);
-            var nonFreqMatch = Math.Max(0.0, matchRows - totalFreqMatch);
+            var matchFloor = Saturate(chain * Saturate(probeRows / probeDop));
             var nonFreqCpu = HashPerRowCpu(
                 Saturate(nonFreqBuild / buildDop),
                 Saturate(nonFreqProbe / probeDop),
-                Saturate(nonFreqMatch / dop),
+                Math.Max(Saturate(matchRows / dop), matchFloor),
                 chain,
                 widthSteps,
                 extraKeys,
@@ -441,7 +472,7 @@ public static class OperatorCostModel
             rawCpu = Saturate(perRowCpu + outputCpu);
         }
 
-        if (!opts.FastHash)
+        if (!opts.FastHash && !opts.BatchMode)
         {
             rawCpu = Saturate(rawCpu * CostConstants.HashSlowKeyCpuFactor);
         }
@@ -698,7 +729,7 @@ public static class OperatorCostModel
         var isInMemoryTopN = opts.IsTopNSort && opts.TopN is > 0 and <= 100;
         var effectiveSortRows = isInMemoryTopN ? Math.Min(safeIn, Math.Max(1.0, opts.TopN!.Value)) : safeIn;
         var work = safeIn > 1.0 ? safeIn * Math.Log2(safeIn) : safeIn;
-        var startupCpu = CostConstants.SortStartupCpu;
+        var startupCpu = opts.BatchMode ? CostConstants.SortStartupCpu : CostConstants.SortStartupCpu / dop;
         var sortWorkCpu = (safeBytes * 1e-9 + cpuPerUnit * work) / dop;
         var rereadWorkCpu = cpuPerUnit * work / dop;
 

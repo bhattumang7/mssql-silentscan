@@ -10,12 +10,46 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
 
     private const int SyntaxError = 102;
 
+    private const int PartitionNumberOnUnpartitionedObject = 7729;
+
+    private const int StatisticsCannotBeIncremental = 9108;
+
+    private const int ClusteredIndexWithIncludedColumns = 10601;
+
+    private const int HashIndexWithoutBucketCount = 10789;
+
+    private const int UniqueColumnstoreIndex = 35301;
+
+    private const int ColumnstoreSortOrder = 35302;
+
+    private const int SortedHashIndex = 10794;
+
+    private const int ExistingColumnName = 2705;
+
+    private const int ExistingColumnNameState = 4;
+
+    private const int SecondRowGuidColumn = 8196;
+
+    private const int SecondRowGuidColumnState = 16;
+
+    private const int SortedHashIndexState = 93;
+
+    private const int ColumnstoreIncludedColumns = 35311;
+
+    private readonly IndexOptionCheck indexOptions = new(binder);
+
+    private string writtenTableName = string.Empty;
+
+    private bool altersTable;
+
     public void Compile(CreateTableStatement statement)
     {
         ArgumentNullException.ThrowIfNull(statement);
+        indexOptions.CheckWrittenDurations(statement);
         CheckOrdinaryColumn(statement.Definition);
         CheckStatementShape(statement);
-        var definition = BuildDefinition(statement);
+        writtenTableName = statement.SchemaObjectName.BaseIdentifier.Value;
+        var definition = BuildDefinition(statement.Definition);
         var name = statement.SchemaObjectName;
         var tableName = name.BaseIdentifier.Value;
         if (name.DatabaseIdentifier is not null && tableName[0] != TemporaryPrefix)
@@ -23,21 +57,22 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
             throw DdlStatementBinder.NotPorted("DatabaseQualifiedTableName");
         }
 
+        IReadOnlyList<ConstraintDefinitionNode> ordered = [];
         var state = TableDefineState.Create(
             TableOperations.None,
             skipsNormalization: false,
             argument4: false,
             new TableStatementBits(0, 0),
             serverConfigurationValue: 0,
-            () => new ConstraintNormalization(binder, names, tableName).Normalize(definition));
+            () => ordered = new ConstraintNormalization(binder, names, tableName).Normalize(definition));
         state.TableName = tableName;
         var errors = new TableDefineErrors(binder, _ => throw DdlStatementBinder.NotPorted("AlterErrorDelay"), state);
         new TableDefineColumnCompilation(binder, settings, names, state, errors).Compile(
             statement.Definition.ColumnDefinitions,
             statement.TextImageOn is not null,
             statement.FileStreamOn is not null);
-        var constraints = definition.OfType<ConstraintDefinitionNode>().Select(Pending).OfType<PendingConstraint>().ToList();
-        CompileConstraints(state, errors, constraints);
+        var constraints = ordered.Select(Pending).OfType<PendingConstraint>().ToList();
+        CompileConstraints(state, errors, constraints, existing: null);
         TableDefineHekatonColumnCheck.Check(
             state,
             binder,
@@ -47,8 +82,178 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         var determinism = new TableDefineDeterminism(binder, names, state);
         determinism.CheckPersisted();
         determinism.CheckIndexKeys(constraints);
+        var spaces = new TableDefineDataSpaces(binder, names, state);
+        spaces.Check(statement);
+        CheckPartitionOptions(tableName, spaces.Partitioned);
+        CheckColumnstorePlacement(statement, spaces.Partitioned);
+        new ColumnstoreIndexCheck(binder, names, state).Check(constraints);
+        ProcessDataDeletion(statement, state, tableName);
+        state.ClusteredColumnstore = constraints.Exists(constraint =>
+            constraint.Index is { Columnstore: true } && (constraint.Flags & PendingConstraintOptions.Clustered) != 0);
+        binder.Record(name, state);
         throw DdlStatementBinder.NotPorted("TableCreationExecution");
     }
+
+    public void CompileAlterAdd(AlterTableAddTableElementStatement statement, TableDefineState? target)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        indexOptions.CheckWrittenDurations(statement);
+        var name = statement.SchemaObjectName;
+        var tableName = name.BaseIdentifier.Value;
+        if (statement.Definition.SystemTimePeriod is not null || name.ServerIdentifier is not null)
+        {
+            throw DdlStatementBinder.NotPorted("TableOptionParse");
+        }
+
+        if (name.DatabaseIdentifier is not null && tableName[0] != TemporaryPrefix)
+        {
+            throw DdlStatementBinder.NotPorted("DatabaseQualifiedTableName");
+        }
+
+        writtenTableName = tableName;
+        altersTable = true;
+        var definition = BuildDefinition(statement.Definition);
+        IReadOnlyList<ConstraintDefinitionNode> ordered = [];
+        var state = TableDefineState.Create(
+            TableOperations.Alter,
+            skipsNormalization: false,
+            argument4: false,
+            new TableStatementBits(0, 0),
+            serverConfigurationValue: 0,
+            () => ordered = new ConstraintNormalization(binder, names, tableName).Normalize(definition));
+        state.TableName = tableName;
+        if (target is null)
+        {
+            throw DdlStatementBinder.NotPorted("AlterTargetTable");
+        }
+
+        var errors = new TableDefineErrors(binder, _ => false, state);
+        var relation = CopyTarget(target, state, tableName);
+        CheckAddedColumnNames(statement.Definition, target, tableName);
+        var existingColumns = state.Columns.Count;
+        new TableDefineColumnCompilation(binder, settings, names, state, errors).Compile(
+            statement.Definition.ColumnDefinitions,
+            hasTextImageClause: false,
+            existing: relation);
+        var constraints = ordered.Select(Pending).OfType<PendingConstraint>().ToList();
+        CompileConstraints(state, errors, constraints, relation);
+        TableDefineHekatonColumnCheck.Check(
+            state,
+            binder,
+            relation,
+            new HekatonRowLayout(() => throw DdlStatementBinder.NotPorted("HekatonRowSize")),
+            new HekatonColumnInput([], null, null, null));
+        if (target.ClusteredColumnstore)
+        {
+            new ColumnstoreIndexCheck(binder, names, state).CheckAddedColumns(
+                state.Columns.Skip(existingColumns),
+                hasNonclusteredIndex: (target.Facts & TableDefinitionFacts.NonclusteredKey) != 0);
+        }
+
+        var determinism = new TableDefineDeterminism(binder, names, state);
+        determinism.CheckPersisted();
+        determinism.CheckIndexKeys(constraints);
+        throw DdlStatementBinder.NotPorted("TableAlterExecution");
+    }
+
+    private DefinedRelation CopyTarget(TableDefineState target, TableDefineState state, string tableName)
+    {
+        state.Facts = target.Facts
+            & (TableDefinitionFacts.ClusteredKey | TableDefinitionFacts.NonclusteredKey | TableDefinitionFacts.PrimaryKey
+                | TableDefinitionFacts.Identity | TableDefinitionFacts.Timestamp);
+        foreach (var column in target.Columns)
+        {
+            state.AddColumn(column.AsExisting());
+        }
+
+        state.ColumnCount = target.Columns.Count;
+        if (target.Columns.Any(column => column.RowGuid))
+        {
+            state.Operation |= TableOperations.HasRowGuidColumn;
+        }
+
+        return new DefinedRelation
+        {
+            FullName = tableName,
+            Names = names,
+            HasClusteredIndex = (target.Facts & TableDefinitionFacts.ClusteredKey) != 0,
+            Columns = target.Columns.Select(column => new DefinedTableColumn(column.ColumnId, column.Name)).ToList(),
+        };
+    }
+
+    private void CheckAddedColumnNames(TableDefinition definition, TableDefineState target, string tableName)
+    {
+        foreach (var column in definition.ColumnDefinitions)
+        {
+            var columnName = column.ColumnIdentifier.Value;
+            if (target.FindColumn(columnName, names) is not null)
+            {
+                throw binder.Raise(ExistingColumnName, ExistingColumnNameState, columnName, tableName);
+            }
+
+            if (column.IsRowGuidCol && target.Columns.Any(existing => existing.RowGuid))
+            {
+                throw binder.Raise(SecondRowGuidColumn, SecondRowGuidColumnState);
+            }
+        }
+    }
+
+    private void ProcessDataDeletion(CreateTableStatement statement, TableDefineState state, string tableName)
+    {
+        if (statement.Options.OfType<DataRetentionTableOption>().LastOrDefault() is not { OptionState: OptionState.On } retention)
+        {
+            return;
+        }
+
+        var relation = new DefinedRelation
+        {
+            FullName = tableName,
+            Names = names,
+            Columns = state.Columns.Select(column => new DefinedTableColumn(column.ColumnId, column.Name, column.Type.Xvt)).ToList(),
+        };
+        var changesFilter = retention.FilterColumn is not null;
+        TableDefineStorageChecks.CheckDataDeletionValidity(
+            state,
+            binder,
+            systemDatabase: false,
+            relation,
+            retention.FilterColumn?.Value ?? string.Empty,
+            ref changesFilter);
+    }
+
+    private void CheckPartitionOptions(string tableName, bool partitioned)
+    {
+        if (partitioned && (indexOptions.NamesPartitions || indexOptions.KeepsIncrementalStatistics))
+        {
+            throw DdlStatementBinder.NotPorted("PartitionedIndexOptions");
+        }
+
+        if (indexOptions is { NamesPartitions: true, KeepsIncrementalStatistics: true })
+        {
+            throw DdlStatementBinder.NotPorted("PartitionOptionErrorOrder");
+        }
+
+        if (indexOptions.NamesPartitions)
+        {
+            throw binder.Raise(PartitionNumberOnUnpartitionedObject, 3, "create", "table", "table", tableName);
+        }
+
+        if (indexOptions.KeepsIncrementalStatistics)
+        {
+            throw binder.Raise(StatisticsCannotBeIncremental, 9);
+        }
+    }
+
+    private static void CheckColumnstorePlacement(CreateTableStatement statement, bool partitioned)
+    {
+        if (partitioned && statement.Definition.Indexes.Any(index => IsColumnstore(index.IndexType?.IndexTypeKind) && index.OnFileGroupOrPartitionScheme is not null))
+        {
+            throw DdlStatementBinder.NotPorted("ColumnstorePartitionAlignment");
+        }
+    }
+
+    private static bool IsColumnstore(IndexTypeKind? kind) =>
+        kind is IndexTypeKind.ClusteredColumnStore or IndexTypeKind.NonClusteredColumnStore;
 
     private void CheckOrdinaryColumn(TableDefinition? definition)
     {
@@ -59,13 +264,17 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         }
     }
 
-    private void CompileConstraints(TableDefineState state, TableDefineErrors errors, List<PendingConstraint> constraints)
+    private void CompileConstraints(
+        TableDefineState state,
+        TableDefineErrors errors,
+        List<PendingConstraint> constraints,
+        DefinedRelation? existing)
     {
         var indexes = new IndexConstraintCompilation(binder, settings, names, state, errors);
-        var host = new CreateTableConstraintHost(binder, indexes);
+        var host = new CreateTableConstraintHost(binder, indexes, new DefaultConstraintCheck(binder, names, state));
         new TableDefineConstraintCompilation(state, errors, binder, host).Compile(
             constraints,
-            existing: null,
+            existing,
             hasRowLayout: false,
             _ => throw DdlStatementBinder.NotPorted("HekatonKeyColumnName"));
     }
@@ -96,6 +305,8 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
 
         return new PendingConstraint(kind)
         {
+            TargetColumn = node.TargetColumn,
+            DefaultExpression = node.DefaultExpression,
             Flags = flags,
             Name = node.Kind == ConstraintKind.Index ? node.IndexName : node.Name,
             Index = keyed
@@ -105,6 +316,8 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
                     Filtered: false)
                 {
                     IgnoreDuplicateKey = node.IgnoreDuplicateKey,
+                    Columnstore = node.Columnstore,
+                    Hash = node.Hash,
                 }
                 : null,
         };
@@ -114,22 +327,20 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
     {
         if (statement.Definition is null
             || statement.SelectStatement is not null
-            || statement.Options.Count != 0
+            || statement.Options.Any(option => option is not DataRetentionTableOption)
             || statement.AsFileTable
             || statement.AsNode
             || statement.AsEdge
             || statement.Definition.SystemTimePeriod is not null
             || statement.SchemaObjectName.ServerIdentifier is not null
-            || statement.FederationScheme is not null
-            || statement.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 })
+            || statement.FederationScheme is not null)
         {
             throw DdlStatementBinder.NotPorted("TableOptionParse");
         }
     }
 
-    private List<TableDefinitionNode> BuildDefinition(CreateTableStatement statement)
+    private List<TableDefinitionNode> BuildDefinition(TableDefinition table)
     {
-        var table = statement.Definition;
         var elements = table.ColumnDefinitions.Cast<TSqlFragment>()
             .Concat(table.TableConstraints)
             .Concat(table.Indexes)
@@ -166,7 +377,9 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
 
         if (column.DefaultConstraint is { } defaulted)
         {
-            members.Add((defaulted.FirstTokenIndex, Constraint(defaulted, columnLevel: true)));
+            var node = Constraint(defaulted, columnLevel: true);
+            node.TargetColumn = column.ColumnIdentifier.Value;
+            members.Add((defaulted.FirstTokenIndex, node));
         }
 
         if (column.IdentityOptions is { } identity)
@@ -229,7 +442,7 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         throw DdlStatementBinder.NotPorted("RowGuidPosition");
     }
 
-    private static ConstraintDefinitionNode Constraint(ConstraintDefinition constraint, bool columnLevel)
+    private ConstraintDefinitionNode Constraint(ConstraintDefinition constraint, bool columnLevel)
     {
         var name = constraint.ConstraintIdentifier?.Value ?? string.Empty;
         switch (constraint)
@@ -241,9 +454,15 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
             case CheckConstraintDefinition check:
                 CheckExpression(check.CheckCondition);
                 return new ConstraintDefinitionNode(ConstraintKind.Check) { Name = name, ColumnLevel = columnLevel };
-            case DefaultConstraintDefinition defaulted when columnLevel:
+            case DefaultConstraintDefinition defaulted when columnLevel || altersTable:
                 CheckExpression(defaulted.Expression);
-                return new ConstraintDefinitionNode(ConstraintKind.Default) { Name = name, ColumnLevel = true };
+                return new ConstraintDefinitionNode(ConstraintKind.Default)
+                {
+                    Name = name,
+                    ColumnLevel = columnLevel,
+                    TargetColumn = defaulted.Column?.Value,
+                    DefaultExpression = defaulted.Expression,
+                };
             case ForeignKeyConstraintDefinition foreign:
                 return new ConstraintDefinitionNode(ConstraintKind.ForeignKey)
                 {
@@ -257,69 +476,84 @@ public sealed class CreateTableCompilation(DdlStatementBinder binder, BindSettin
         }
     }
 
-    private static ConstraintDefinitionNode UniqueConstraint(UniqueConstraintDefinition unique, string name, bool columnLevel)
+    private ConstraintDefinitionNode UniqueConstraint(UniqueConstraintDefinition unique, string name, bool columnLevel)
     {
-        if (unique.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 }
-            || unique.IndexType is { IndexTypeKind: not (null or IndexTypeKind.Clustered or IndexTypeKind.NonClustered) })
-        {
-            throw DdlStatementBinder.NotPorted(ParserStep);
-        }
-
+        CheckIndexShape(unique.IndexType?.IndexTypeKind, true, unique.Columns, 0, unique.IndexOptions.Count != 0, name);
+        var ignoresDuplicateKey = indexOptions.Check(unique.IndexOptions, unique.IndexType?.IndexTypeKind, name);
         var keys = unique.Columns.Count == 0 ? null : unique.Columns.Select(KeyName).ToList();
         return new ConstraintDefinitionNode(unique.IsPrimaryKey ? ConstraintKind.PrimaryKey : ConstraintKind.Unique)
         {
             Name = name,
             ColumnLevel = columnLevel,
-            IgnoreDuplicateKey = IgnoresDuplicateKey(unique.IndexOptions),
+            IgnoreDuplicateKey = ignoresDuplicateKey,
             Clustered = unique.Clustered == true || unique.IndexType?.IndexTypeKind == IndexTypeKind.Clustered,
-            Nonclustered = unique.Clustered == false || unique.IndexType?.IndexTypeKind == IndexTypeKind.NonClustered,
+            Nonclustered = unique.Clustered == false || unique.IndexType?.IndexTypeKind is IndexTypeKind.NonClustered or IndexTypeKind.NonClusteredHash,
+            Hash = unique.IndexType?.IndexTypeKind == IndexTypeKind.NonClusteredHash,
             KeyColumns = keys,
         };
     }
 
-    private static ConstraintDefinitionNode Index(IndexDefinition index, bool columnLevel)
+    private ConstraintDefinitionNode Index(IndexDefinition index, bool columnLevel)
     {
-        if (index.FilterPredicate is not null
-            || index.IncludeColumns.Count != 0
-            || index.OnFileGroupOrPartitionScheme is { PartitionSchemeColumns.Count: > 0 }
-            || index.IndexType is { IndexTypeKind: not (null or IndexTypeKind.Clustered or IndexTypeKind.NonClustered) })
+        if (index.FilterPredicate is not null)
         {
             throw DdlStatementBinder.NotPorted(ParserStep);
         }
 
+        var kind = index.IndexType?.IndexTypeKind;
+        CheckIndexShape(kind, index.Unique, index.Columns, index.IncludeColumns.Count, index.IndexOptions.Count != 0, index.Name.Value);
+        if (index.IncludeColumns.Count != 0)
+        {
+            throw DdlStatementBinder.NotPorted(ParserStep);
+        }
+
+        var ignoresDuplicateKey = indexOptions.Check(index.IndexOptions, kind, index.Name.Value, index.FileStreamOn is not null);
         return new ConstraintDefinitionNode(ConstraintKind.Index)
         {
             IndexName = index.Name.Value,
             ColumnLevel = columnLevel,
-            IgnoreDuplicateKey = IgnoresDuplicateKey(index.IndexOptions),
-            Clustered = index.IndexType?.IndexTypeKind == IndexTypeKind.Clustered,
-            KeyColumns = index.Columns.Count == 0 ? null : index.Columns.Select(KeyName).ToList(),
+            IgnoreDuplicateKey = ignoresDuplicateKey,
+            Clustered = kind is IndexTypeKind.Clustered or IndexTypeKind.ClusteredColumnStore,
+            Columnstore = IsColumnstore(kind),
+            Hash = kind == IndexTypeKind.NonClusteredHash,
+            KeyColumns = index.Columns.Count == 0 && kind != IndexTypeKind.ClusteredColumnStore ? null : index.Columns.Select(KeyName).ToList(),
         };
     }
 
-    private static bool IgnoresDuplicateKey(IList<IndexOption> options)
+    private void CheckIndexShape(IndexTypeKind? kind, bool unique, IList<ColumnWithSortOrder> keys, int includedColumns, bool writesOptions, string indexName)
     {
-        var ignores = false;
-        foreach (var option in options)
+        var columnstore = IsColumnstore(kind);
+        var hash = kind == IndexTypeKind.NonClusteredHash;
+        if (columnstore && unique)
         {
-            switch (option)
-            {
-                case IndexStateOption { OptionKind: IndexOptionKind.IgnoreDupKey } state:
-                    ignores = state.OptionState == OptionState.On;
-                    break;
-                case IndexStateOption
-                {
-                    OptionKind: IndexOptionKind.PadIndex or IndexOptionKind.StatisticsNoRecompute or IndexOptionKind.AllowRowLocks
-                        or IndexOptionKind.AllowPageLocks or IndexOptionKind.OptimizeForSequentialKey,
-                }:
-                case IndexExpressionOption { OptionKind: IndexOptionKind.FillFactor, Expression: IntegerLiteral }:
-                    break;
-                default:
-                    throw DdlStatementBinder.NotPorted(ParserStep);
-            }
+            throw binder.RaiseFromParser(UniqueColumnstoreIndex, 1);
         }
 
-        return ignores;
+        var sorted = keys.Any(key => key.SortOrder != SortOrder.NotSpecified);
+        if (sorted && hash)
+        {
+            throw binder.RaiseFromParser(SortedHashIndex, SortedHashIndexState);
+        }
+
+        if (sorted && columnstore)
+        {
+            throw binder.RaiseFromParser(ColumnstoreSortOrder, 2);
+        }
+
+        if (includedColumns != 0 && columnstore)
+        {
+            throw binder.RaiseFromParser(ColumnstoreIncludedColumns, 2);
+        }
+
+        if (includedColumns != 0 && kind == IndexTypeKind.Clustered)
+        {
+            throw binder.RaiseFromParser(ClusteredIndexWithIncludedColumns, 2);
+        }
+
+        if (hash && !writesOptions)
+        {
+            throw binder.RaiseFromParser(HashIndexWithoutBucketCount, 1, "bucket_count", indexName, writtenTableName);
+        }
     }
 
     private static string KeyName(ColumnWithSortOrder column) =>

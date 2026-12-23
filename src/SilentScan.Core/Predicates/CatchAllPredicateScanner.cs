@@ -47,6 +47,8 @@ public static class CatchAllPredicateScanner
 
         private readonly Dictionary<string, SqlType?> _parameterTypes = new(StringComparer.OrdinalIgnoreCase);
 
+        private bool _inReplicationProcedure;
+
         private HashSet<string> _previousFormalParameterNames = new(StringComparer.OrdinalIgnoreCase);
 
         public void OnEnterProcedureOrFunctionBody(ProcedureStatementBodyBase node, ModuleWalker walker)
@@ -55,6 +57,7 @@ public static class CatchAllPredicateScanner
 
             _formalParameterNames.Clear();
             _parameterTypes.Clear();
+            _inReplicationProcedure = node is ProcedureStatementBody { IsForReplication: true };
             foreach (var parameter in node.Parameters)
             {
                 _formalParameterNames.Add(parameter.VariableName.Value);
@@ -185,14 +188,18 @@ public static class CatchAllPredicateScanner
         {
             var distinctParamCount = _candidates.Select(c => c.ParameterName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             var eligibleParamCount = distinctParamCount == 1;
-            Findings.AddRange(_candidates.Where(c => !(eligibleParamCount && CompilesAPlanPerBranch(c.ParameterName, walker.CurrentProcScope))));
+            Findings.AddRange(_candidates.Where(c => !(eligibleParamCount && CompilesAPlanPerBranch(c, walker.CurrentProcScope))));
         }
 
         private OptimizerEnvironment? _environment;
 
-        private bool CompilesAPlanPerBranch(string variableName, string? moduleName)
+        private bool CompilesAPlanPerBranch(CatchAllPredicateFinding candidate, string? moduleName)
         {
-            if (!_queryTakesPlanPerBranch)
+            var variableName = candidate.ParameterName;
+            if (!_queryTakesPlanPerBranch || _inReplicationProcedure
+                || ParameterSensitivePlanEligibility.DatabaseGetsNoPlanVariants(catalog.CurrentDatabaseName, versionTwo: true)
+                || (_statementFragment is not null && ParameterSensitivePlanEligibility.StatementTooLargeForPlanVariants(_statementFragment))
+                || EngineBuildsNoVariantsFor(candidate))
             {
                 return false;
             }
@@ -209,6 +216,11 @@ public static class CatchAllPredicateScanner
                 && !model.PinHintActive("DISABLE_OPTIONAL_PARAMETER_OPTIMIZATION")
                 && !StatementHints.OptimizesForUnknown(model.EffectiveHints, variableName);
         }
+
+        private bool EngineBuildsNoVariantsFor(CatchAllPredicateFinding candidate) =>
+            catalog.Find(candidate.TableQualifiedName) is { } table
+            && (table.RowCount < ParameterSensitivePlanEligibility.OptionalParameterRowFloor
+                || ParameterSensitivePlanEligibility.SniffedValueCanLeaveNoPlanPerBranch(table, candidate.ColumnName, catalog.IdentifierComparer));
 
         private void InspectSearchCondition(BooleanExpression? searchCondition, ScopeChain scopeChain, ModuleWalker walker)
         {

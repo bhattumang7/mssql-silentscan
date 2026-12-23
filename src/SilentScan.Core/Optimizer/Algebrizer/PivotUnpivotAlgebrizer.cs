@@ -52,8 +52,10 @@ internal static class PivotUnpivotAlgebrizer
         var aggName = pivot.AggregateFunctionIdentifier?.Identifiers.LastOrDefault()?.Value ?? "SUM";
         var aggType = InferPivotAggType(aggName, primaryValueType);
 
+        var aggregates = new List<GroupByAggregate>();
         foreach (var inName in pivot.InColumns.Select(inCol => inCol.Value))
         {
+            aggregates.Add(new GroupByAggregate(aggName.ToUpperInvariant(), null, false, aggType));
             var outCol = ctx.ColRefs.AllocateComputed(inName, aggType, isNullable: true);
             outputCols.Add(outCol);
             localScope.AddColumn(alias, inName, outCol);
@@ -72,7 +74,8 @@ internal static class PivotUnpivotAlgebrizer
             EquatableList.From(groupByCols),
             EquatableList.From(outputCols),
             HasAggregateExpressions: true,
-            AggInputCols: aggInputs.Count > 0 ? EquatableList.From(aggInputs) : null);
+            AggInputCols: aggInputs.Count > 0 ? EquatableList.From(aggInputs) : null,
+            Aggregates: EquatableList.From(aggregates));
     }
 
     public static RelOp BindUnpivot(

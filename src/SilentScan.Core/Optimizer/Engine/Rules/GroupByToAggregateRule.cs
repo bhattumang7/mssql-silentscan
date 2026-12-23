@@ -38,9 +38,9 @@ public sealed class GroupByToAggregateRule : IEngineRule
         var streamRowGoal = StreamAggregateChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows);
         if (!context.ForceHashGroup)
         {
-            if (gb.GroupByCols.Count > 1)
+            if (gb.GroupByCols.Count > 1 && !parallel)
             {
-                var unreqChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: streamRowGoal, Context: childContext));
+                var unreqChild = context.OptimizeChild(childId, context.PassBitmaps(context.ForInput(new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: streamRowGoal, Context: childContext), PhysicalOperatorKind.StreamAggregate)));
                 if (unreqChild is not null && IsOrderPermutationOfGroupBy(unreqChild.DeliveredOrder, gb.GroupByCols))
                 {
                     var permOrder = EquatableList.From(unreqChild.DeliveredOrder.Take(gb.GroupByCols.Count).ToList());
@@ -69,7 +69,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             }
 
             var streamChild = gb.GroupByCols.Count > 0 || !parallel
-                ? context.OptimizeChild(childId, new RequiredProperties(sortKeys, parallel, RowGoal: streamRowGoal, Context: childContext))
+                ? OptimizePartitionedChild(context, expr, context.PassBitmaps(context.ForInput(new RequiredProperties(sortKeys, parallel, RowGoal: streamRowGoal, Context: childContext), PhysicalOperatorKind.StreamAggregate)))
                 : null;
             if (streamChild is not null)
             {
@@ -103,7 +103,7 @@ public sealed class GroupByToAggregateRule : IEngineRule
             && gb.GroupByCols.Count > 0
             && !childGroup.Properties.HasUniqueKey(ColRefSet.From(gb.GroupByCols)))
         {
-            var sortChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: childContext));
+            var sortChild = OptimizePartitionedChild(context, expr, context.PassBitmaps(context.ForInput(new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, Context: childContext), PhysicalOperatorKind.Sort)));
             if (sortChild is not null)
             {
                 var sortCost = OperatorCostModel.CostSort(
@@ -133,15 +133,19 @@ public sealed class GroupByToAggregateRule : IEngineRule
             var flowDistinctGoal = !gb.HasAggregateExpressions
                 ? FlowDistinctChildRowGoal(context.RequiredProperties.RowGoal, childGroup.EstimatedRows, group.EstimatedRows)
                 : 0.0;
-            var hashChild = context.OptimizeChild(childId, new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: flowDistinctGoal, Context: childContext));
+            var batchMode = ctx.BatchModeEnabled
+                && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
+                && !gb.HasMinMaxOverStringOrBinary
+                && (gb.Aggregates is null || gb.Aggregates.All(aggregate => aggregate.SupportsBatch))
+                && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs)
+                && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(childGroup.Properties.OutputCols, context.Memo.ColRefs);
+            var hashRequired = context.PassBitmaps(context.ForInput(new RequiredProperties(EquatableList<ColRefSortKey>.Empty, parallel, RowGoal: flowDistinctGoal, Context: childContext), PhysicalOperatorKind.HashAggregate));
+            var hashChild = batchMode
+                ? context.OptimizeChild(childId, hashRequired)
+                : OptimizePartitionedChild(context, expr, hashRequired);
             if (hashChild is not null)
             {
-                var batchMode = ctx.BatchModeEnabled
-                    && childGroup.EstimatedRows >= CostConstants.BatchModeRowstoreThreshold
-                    && !gb.HasMinMaxOverStringOrBinary
-                    && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(group.Properties.OutputCols, context.Memo.ColRefs)
-                    && Costing.EngineOperatorCostVerifier.SupportsBatchModeTypes(childGroup.Properties.OutputCols, context.Memo.ColRefs);
-                var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode) with
+                var hashOpts = HashAggregateOptionsFactory.Create(gb, childGroup, group, context, batchMode, gb.Aggregates) with
                 {
                     RowGoal = context.RequiredProperties.RowGoal,
                     FlowDistinct = !gb.HasAggregateExpressions,
@@ -169,6 +173,33 @@ public sealed class GroupByToAggregateRule : IEngineRule
                     new DeliveredPlan(hashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, parallel, batchMode));
             }
         }
+    }
+
+    private static DeliveredPlan? OptimizePartitionedChild(EngineRuleContext context, EngineGroupExpr expr, RequiredProperties required)
+    {
+        var groupByCols = ((RelGroupBy)expr.Op).GroupByCols;
+        var childId = expr.ChildGroupIds[0];
+        if (!required.Parallel || groupByCols.Count == 0)
+        {
+            return context.OptimizeChild(childId, required);
+        }
+
+        var input = context.OptimizeChild(childId, RequiredProperties.AnyParallel with { RowGoal = required.RowGoal, Context = required.Context, Bitmaps = required.Bitmaps });
+        if (input is null || ParallelJoinExchangeRule.KeyRowBytes(groupByCols, context.Memo.ColRefs) is not { } keyBytes)
+        {
+            return null;
+        }
+
+        var childGroup = context.Memo.GetGroup(childId);
+        var node = ParallelJoinExchangeRule.Repartition(input.Node, childGroup, groupByCols.Count, keyBytes, context);
+        return EnginePropertyEnforcer.Enforce(
+            input with { Node = node, DeliveredOrder = EquatableList<ColRefSortKey>.Empty, IsParallel = true },
+            required,
+            childGroup.Properties.EquivalenceClasses,
+            context.Memo.ColRefs,
+            context.CostContext,
+            childGroup.Properties.OutputCols.Count,
+            !childGroup.Properties.OuterRefs.IsEmpty);
     }
 
     private static double StreamAggregateChildRowGoal(double parentGoal, double childRows, double outputRows)

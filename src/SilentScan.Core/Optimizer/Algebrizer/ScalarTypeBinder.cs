@@ -418,7 +418,12 @@ public static class ScalarTypeBinder
             return new SqlType(SqlTypeCategory.Int);
         }
 
-        if (agg.AggregateName.Equals("COUNT_BIG", StringComparison.OrdinalIgnoreCase))
+        if (agg.AggregateName.ToUpperInvariant() is "VAR" or "VARP" or "STDEV" or "STDEVP")
+        {
+            return new SqlType(SqlTypeCategory.Float);
+        }
+
+        if (agg.AggregateName.ToUpperInvariant() is "COUNT_BIG" or "APPROX_COUNT_DISTINCT")
         {
             return new SqlType(SqlTypeCategory.BigInt);
         }

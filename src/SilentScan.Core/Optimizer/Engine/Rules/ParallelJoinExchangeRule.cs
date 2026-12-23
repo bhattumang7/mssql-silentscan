@@ -37,114 +37,136 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
         var group = context.Group;
         var ctx = context.CostContext;
 
-        var buildPlan = context.OptimizeChild(leftId, RequiredProperties.AnyParallel);
-        var probePlan = context.OptimizeChild(rightId, RequiredProperties.AnyParallel);
-        if (buildPlan is null || probePlan is null)
+        var largeInput = Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold;
+        var buildRequired = context.JoinBitmaps(RequiredProperties.AnyParallel, join.Kind, 0, leftId, rightId) with { PreferBatchMode = ctx.BatchModeEnabled && largeInput };
+        var buildPlan = context.OptimizeChild(leftId, buildRequired);
+        if (buildPlan is null)
         {
             yield break;
         }
+
+        var batchInput = buildPlan.IsBatchMode || largeInput;
+        var probeRequired = context.JoinBitmaps(RequiredProperties.AnyParallel, join.Kind, 1, rightId, leftId) with { PreferBatchMode = ctx.BatchModeEnabled && batchInput };
+        var probePlan = ctx.BatchModeEnabled && batchInput ? null : context.OptimizeChild(rightId, probeRequired);
+        var batchMode = ctx.BatchModeEnabled && (batchInput || probePlan is { IsBatchMode: true });
+        if (batchMode)
+        {
+            var bitmapped = context.ProbeBitmaps(probeRequired, join, leftId, rightId);
+            if (probePlan is null || !bitmapped.Equals(probeRequired))
+            {
+                probeRequired = bitmapped;
+                probePlan = context.OptimizeChild(rightId, probeRequired);
+            }
+        }
+
+        if (probePlan is null)
+        {
+            yield break;
+        }
+
+        var buildRows = buildRequired.Bitmaps.Reduce(leftGroup.EstimatedRows);
+        var probeRows = probeRequired.Bitmaps.Reduce(rightGroup.EstimatedRows);
+        var outputRows = context.RequiredProperties.Bitmaps.Reduce(group.EstimatedRows);
 
         var eqPreds = join.Predicates.Where(p => p.Operator == ComparisonOperator.Equal).ToList();
         var eqCount = eqPreds.Count;
         var leftKeyBytes = KeyRowBytes(eqPreds.Select(p => p.LeftCol), context.Memo.ColRefs);
         var rightKeyBytes = KeyRowBytes(eqPreds.Select(p => p.RightCol), context.Memo.ColRefs);
         var joinPreds = EngineCardinalityBridge.ToJoinPredicates(join.Predicates, context.Memo.ColRefs);
-
-        var batchMode = ctx.BatchModeEnabled
-            && (buildPlan.IsBatchMode
-                || probePlan.IsBatchMode
-                || Math.Max(leftGroup.EstimatedRows, rightGroup.EstimatedRows) >= CostConstants.BatchModeRowstoreThreshold);
-
-        if (leftKeyBytes is { } leftBytes && rightKeyBytes is { } rightBytes)
+        var hasResidual = eqCount > 0 && EngineAccessHelper.HasResidual(join, eqPreds);
+        var bitmapExponent = context.RequiredProperties.Bitmaps.Total;
+        var metadata = new PhysicalPlanMetadata(JoinKind: join.Kind)
         {
-            var leftRepartCost = OperatorCostModel.CostExchange(
-                buildPlan.Node.Cost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes,
-                Math.Max(1, leftGroup.Properties.OutputCols.Count), ctx.EffectiveDop,
-                new ExchangeOptions(HashKeyColumns: eqCount, HashKeyBytes: leftBytes, CompatibilityLevel: ctx.CompatibilityLevel));
-            var rightRepartCost = OperatorCostModel.CostExchange(
-                probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes,
-                Math.Max(1, rightGroup.Properties.OutputCols.Count), ctx.EffectiveDop,
-                new ExchangeOptions(HashKeyColumns: eqCount, HashKeyBytes: rightBytes, CompatibilityLevel: ctx.CompatibilityLevel));
+            JoinPredicates = joinPreds,
+            HasResidual = hasResidual,
+            JoinWithoutResidual = hasResidual
+                ? EngineAccessHelper.EstimateWithoutResidual(join, eqPreds, leftGroup, rightGroup, context)
+                : null,
+            OutputBitmapExponent = bitmapExponent == 0 ? null : bitmapExponent,
+        };
 
-            var leftRepartNode = new PhysicalPlanNode(
-                PhysicalOperatorKind.ParallelExchange,
-                "Parallelism (Repartition Streams)",
-                leftGroup.EstimatedRows,
-                leftGroup.AverageRowBytes,
-                leftRepartCost,
-                [buildPlan.Node],
-                new PhysicalPlanMetadata { ExchangeHashKeyColumns = eqCount, ExchangeHashKeyBytes = leftBytes, ExchangeOutputColumns = Math.Max(1, leftGroup.Properties.OutputCols.Count) })
-            {
-                IsParallel = true,
-            };
-            var rightRepartNode = new PhysicalPlanNode(
-                PhysicalOperatorKind.ParallelExchange,
-                "Parallelism (Repartition Streams)",
-                rightGroup.EstimatedRows,
-                rightGroup.AverageRowBytes,
-                rightRepartCost,
-                [probePlan.Node],
-                new PhysicalPlanMetadata { ExchangeHashKeyColumns = eqCount, ExchangeHashKeyBytes = rightBytes, ExchangeOutputColumns = Math.Max(1, rightGroup.Properties.OutputCols.Count) })
-            {
-                IsParallel = true,
-            };
+        (PhysicalPlanNode Build, PhysicalPlanNode Probe)? inputs = null;
+        if (batchMode)
+        {
+            inputs = (buildPlan.Node, probePlan.Node);
+        }
+        else if (leftKeyBytes is { } leftBytes && rightKeyBytes is { } rightBytes)
+        {
+            inputs = (
+                Repartition(buildPlan.Node, leftGroup, eqCount, leftBytes, context),
+                Repartition(probePlan.Node, rightGroup, eqCount, rightBytes, context));
+        }
 
+        var broadcasts = !batchMode
+            && leftGroup.EstimatedRows < CostConstants.BroadcastBuildRowLimit
+            && ((RowGoalModel.EngineJoinType(join.Kind) - 2) & ~6) != 0;
+
+        if (!broadcasts && inputs is { } pair)
+        {
             var hashCost = OperatorCostModel.CostHashJoin(
-                new JoinChildInput(leftRepartCost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-                new JoinChildInput(rightRepartCost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-                group.EstimatedRows,
+                new JoinChildInput(pair.Build.Cost, buildRows, leftGroup.AverageRowBytes),
+                new JoinChildInput(pair.Probe.Cost, probeRows, rightGroup.AverageRowBytes),
+                outputRows,
                 ctx,
                 HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode));
-            var repartHashNode = new PhysicalPlanNode(
+            var hashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
-                group.EstimatedRows,
+                outputRows,
                 group.AverageRowBytes,
                 hashCost,
-                [leftRepartNode, rightRepartNode],
-                new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+                [pair.Build, pair.Probe],
+                metadata)
             {
                 IsParallel = true,
                 IsBatchMode = batchMode,
             };
 
             yield return EngineSubstitute.FromPhysical(
-                new DeliveredPlan(repartHashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: batchMode));
+                new DeliveredPlan(hashNode, EquatableList<ColRefSortKey>.Empty, ColRefSet.Empty, IsParallel: true, IsBatchMode: batchMode));
         }
 
-        if (join.Kind is JoinKind.Inner or JoinKind.RightOuter
-            && leftGroup.EstimatedRows * 10.0 < rightGroup.EstimatedRows)
+        var serialBuild = broadcasts
+            ? context.OptimizeChild(leftId, context.JoinBitmaps(RequiredProperties.AnySerial, join.Kind, 0, leftId, rightId))
+            : null;
+        if (serialBuild is not null)
         {
+            var carried = leftGroup.Properties.OutputCols.Intersect(context.Memo.NeededColumns(leftGroup.GroupId));
+            var broadcastBytes = carried.Count < leftGroup.Properties.OutputCols.Count
+                ? CascadesEngine.OutputRowBytes(carried, context.Memo.ColRefs) ?? leftGroup.AverageRowBytes
+                : leftGroup.AverageRowBytes;
+            var broadcastColumns = Math.Max(1, carried.Count);
             var broadcastCost = OperatorCostModel.CostExchange(
-                buildPlan.Node.Cost, leftGroup.EstimatedRows * ctx.EffectiveDop, leftGroup.AverageRowBytes,
-                Math.Max(1, leftGroup.Properties.OutputCols.Count), ctx.EffectiveDop,
+                serialBuild.Node.Cost, buildRows * ctx.EffectiveDop, broadcastBytes,
+                broadcastColumns, ctx.EffectiveDop,
                 new ExchangeOptions(CompatibilityLevel: ctx.CompatibilityLevel));
             var broadcastNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.ParallelExchange,
                 "Parallelism (Broadcast Streams)",
-                leftGroup.EstimatedRows,
-                leftGroup.AverageRowBytes,
+                buildRows,
+                broadcastBytes,
                 broadcastCost,
-                [buildPlan.Node],
-                new PhysicalPlanMetadata { ExchangeOutputColumns = Math.Max(1, leftGroup.Properties.OutputCols.Count) })
+                [serialBuild.Node],
+                new PhysicalPlanMetadata { ExchangeOutputColumns = broadcastColumns })
             {
                 IsParallel = true,
             };
 
+            var broadcastProbe = AsRowModeHeapScan(probePlan.Node, ctx.EffectiveDop);
             var bHashCost = OperatorCostModel.CostHashJoin(
-                new JoinChildInput(broadcastCost, leftGroup.EstimatedRows, leftGroup.AverageRowBytes),
-                new JoinChildInput(probePlan.Node.Cost, rightGroup.EstimatedRows, rightGroup.AverageRowBytes),
-                group.EstimatedRows,
+                new JoinChildInput(broadcastCost, buildRows, leftGroup.AverageRowBytes),
+                new JoinChildInput(broadcastProbe.Cost, probeRows, rightGroup.AverageRowBytes),
+                outputRows,
                 ctx,
                 HashJoinOptionsFactory.Create(join, leftGroup, rightGroup, context, batchMode, buildDistributionCount: 1));
             var bHashNode = new PhysicalPlanNode(
                 PhysicalOperatorKind.HashJoin,
                 $"Hash Match ({join.Kind})",
-                group.EstimatedRows,
+                outputRows,
                 group.AverageRowBytes,
                 bHashCost,
-                [broadcastNode, probePlan.Node],
-                new PhysicalPlanMetadata(JoinKind: join.Kind) { JoinPredicates = joinPreds })
+                [broadcastNode, broadcastProbe],
+                metadata)
             {
                 IsParallel = true,
                 IsBatchMode = batchMode,
@@ -155,7 +177,51 @@ public sealed class ParallelJoinExchangeRule : IEngineRule
         }
     }
 
-    private static double? KeyRowBytes(IEnumerable<ColRefId> keys, ColRefTable colRefs)
+    internal static PhysicalPlanNode Repartition(PhysicalPlanNode input, EngineGroup group, int keyColumns, double keyBytes, EngineRuleContext context)
+    {
+        var ctx = context.CostContext;
+        input = AsRowModeHeapScan(input, ctx.EffectiveDop);
+        var carried = group.Properties.OutputCols.Intersect(context.Memo.NeededColumns(group.GroupId));
+        var rowBytes = CascadesEngine.OutputRowBytes(carried, context.Memo.ColRefs) ?? group.AverageRowBytes;
+        var outputColumns = Math.Max(1, carried.Count);
+        var cost = OperatorCostModel.CostExchange(
+            input.Cost, group.EstimatedRows, rowBytes,
+            outputColumns, ctx.EffectiveDop,
+            new ExchangeOptions(HashKeyColumns: keyColumns, HashKeyBytes: keyBytes, CompatibilityLevel: ctx.CompatibilityLevel));
+        return new PhysicalPlanNode(
+            PhysicalOperatorKind.ParallelExchange,
+            "Parallelism (Repartition Streams)",
+            group.EstimatedRows,
+            rowBytes,
+            cost,
+            [input],
+            new PhysicalPlanMetadata { ExchangeHashKeyColumns = keyColumns, ExchangeHashKeyBytes = keyBytes, ExchangeOutputColumns = outputColumns })
+        {
+            IsParallel = true,
+        };
+    }
+
+    private static PhysicalPlanNode AsRowModeHeapScan(PhysicalPlanNode input, int dop)
+    {
+        if (input is not { Kind: PhysicalOperatorKind.TableScan, Children.Count: 0, IsParallel: true, IsBatchMode: false, Cost.Lines: null }
+            || input.ActiveRowGoal > 0.0)
+        {
+            return input;
+        }
+
+        var halfStartup = CostConstants.RangeCpuStartup / 2.0;
+        var cost = input.Cost;
+        var shaped = cost with
+        {
+            IoCost = cost.IoCost > 0.0 ? cost.IoCost + halfStartup : cost.IoCost,
+            CpuCost = cost.CpuCost - (halfStartup / dop),
+            SubtreeCost = cost.SubtreeCost + halfStartup - (halfStartup / dop),
+            SubtreeIoCost = cost.EffectiveSubtreeIoCost + halfStartup,
+        };
+        return input with { Cost = shaped };
+    }
+
+    internal static double? KeyRowBytes(IEnumerable<ColRefId> keys, ColRefTable colRefs)
     {
         var columns = new List<RecordColumn>();
         foreach (var key in keys)

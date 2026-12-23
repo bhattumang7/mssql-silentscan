@@ -2,6 +2,7 @@ using SilentScan.Core.Optimizer.Cardinality;
 using SilentScan.Core.Optimizer.Costing;
 using SilentScan.Core.Optimizer.Engine.Cardinality;
 using SilentScan.Core.Optimizer.Ir;
+using SilentScan.Core.TypeInference;
 
 namespace SilentScan.Core.Optimizer.Engine.Rules;
 
@@ -12,7 +13,8 @@ internal static class HashAggregateOptionsFactory
         EngineGroup childGroup,
         EngineGroup group,
         EngineRuleContext context,
-        bool batchMode)
+        bool batchMode,
+        IReadOnlyList<GroupByAggregate>? aggregates)
     {
         var keys = groupBy.GroupByCols.Distinct().ToList();
         var distinct = GroupByAndSetOpCeCalculator.EstimateGroupBy(childGroup.Stats, keys, false, context.CeOptions).EstimatedRows;
@@ -20,7 +22,7 @@ internal static class HashAggregateOptionsFactory
             .Select(c => context.Memo.ColRefs.Get(c))
             .Select(c => new HashKeyColumn(c.Type, c.IsNullable))
             .ToList();
-        var record = groupBy.HasAggregateExpressions ? null : Record(childGroup, context.Memo.ColRefs);
+        var record = Record(groupBy, aggregates, childGroup.Properties.OutputCols.ToList().Select(c => context.Memo.ColRefs.Get(c).Type));
         return new HashAggregateOptions(
             GroupRowBytes: group.AverageRowBytes,
             GroupKeyColumns: groupBy.GroupByCols.Count,
@@ -32,19 +34,35 @@ internal static class HashAggregateOptionsFactory
             RecordKeyBytes: record?.KeyBytes);
     }
 
-    private static HashAggregateRecord? Record(EngineGroup childGroup, ColRefTable colRefs)
+    internal static HashAggregateRecord? Record(RelGroupBy groupBy, IReadOnlyList<GroupByAggregate>? aggregates, IEnumerable<SqlType?> childTypes)
     {
-        var columns = new List<RecordColumn>();
-        foreach (var id in childGroup.Properties.OutputCols.ToList())
+        if (groupBy.HasAggregateExpressions && aggregates is null)
         {
-            if (RecordColumn.From(colRefs.Get(id).Type) is not { } column)
+            return null;
+        }
+
+        var values = new List<RecordColumn>();
+        foreach (var aggregate in aggregates ?? [])
+        {
+            if (RecordColumn.From(aggregate.ResultType) is not { } column)
             {
                 return null;
             }
 
-            columns.Add(column);
+            values.AddRange(Enumerable.Repeat(column, aggregate.SimpleAggCount));
         }
 
-        return HashRecordWidth.ForAggregate([], columns);
+        var keys = new List<RecordColumn>();
+        foreach (var type in childTypes)
+        {
+            if (RecordColumn.From(type) is not { } column)
+            {
+                return null;
+            }
+
+            keys.Add(column);
+        }
+
+        return HashRecordWidth.ForAggregate(values, keys);
     }
 }

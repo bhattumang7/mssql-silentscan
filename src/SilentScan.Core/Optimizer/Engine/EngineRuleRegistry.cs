@@ -30,6 +30,17 @@ public sealed class EngineRuleRegistry
         return list;
     }
 
+    public IReadOnlyList<(EngineGroupExpr Expr, IEngineRule Rule)> GetImplementationMoves(IReadOnlyList<EngineGroupExpr> expressions, EngineStages stage, EngineRuleContext context)
+    {
+        return expressions
+            .Reverse()
+            .SelectMany(expr => _rules
+                .Where(rule => rule.Kind == EngineRuleKind.Implementation && (rule.Stages & stage) != 0 && rule.Matches(expr, context))
+                .Select(rule => (Expr: expr, Rule: rule)))
+            .OrderByDescending(move => move.Rule.Promise(move.Expr, context))
+            .ToList();
+    }
+
     public static EngineRuleRegistry CreateDefault()
     {
         var registry = new EngineRuleRegistry();
@@ -63,7 +74,6 @@ public sealed class EngineRuleRegistry
         registry.Register(new JoinToNestedLoopsRule());
         registry.Register(new JoinToHashJoinRule());
         registry.Register(new ParallelJoinExchangeRule());
-        registry.Register(new BitmapFilterPushdownRule());
         registry.Register(new AdaptiveJoinRule());
         registry.Register(new JoinToMergeJoinRule());
         registry.Register(new GroupByToAggregateRule());
@@ -76,6 +86,10 @@ public sealed class EngineRuleRegistry
         registry.Register(new TopToPhysicalTopRule());
         registry.Register(new SortToPhysicalSortRule());
         registry.Register(new UnionAllToConcatRule());
+        registry.Register(new PlannedAccessRule());
+        registry.Register(new UnionArmsToConcatRule());
+        registry.Register(new JoinIdxToHashJoinRule());
+        registry.Register(new JoinIdxToMergeJoinRule());
 
         return registry;
     }

@@ -20,6 +20,7 @@ public static class IndexStrategyDisjointIntervals
     private const int ComparisonOperator = 0x64;
     private const int LogicalOperator = 0x59;
     private const int AndKind = 0;
+    private const int OrKind = 2;
 
     public static bool OutsidePartitionColumn(
         IndexStrategyConjunct disjunction,
@@ -31,6 +32,44 @@ public static class IndexStrategyDisjointIntervals
         var columns = partitionColumn is { } partition ? tableColumns.Remove(partition) : tableColumns;
         return disjunction.Operands.All(disjunct =>
             disjunct.UsedColumns.Any(column => columns.Contains(column.Column)));
+    }
+
+    public static IndexStrategyIntervalProbe? Probe(
+        IndexStrategyConjunct disjunction,
+        ColRefSet tableColumns,
+        IReadOnlyList<ColRefId> sortColumns,
+        int start)
+    {
+        ArgumentNullException.ThrowIfNull(disjunction);
+        ArgumentNullException.ThrowIfNull(sortColumns);
+
+        if (disjunction is not { OperatorId: LogicalOperator, LogicalKind: OrKind })
+        {
+            return null;
+        }
+
+        var wanted = ColRefSet.From(disjunction.UsedColumns.Select(static column => column.Column)).Intersect(tableColumns);
+        var count = wanted.Count;
+        if (count <= 1)
+        {
+            return null;
+        }
+
+        var first = -1;
+        for (var i = start; i < sortColumns.Count; i++)
+        {
+            if (wanted.Contains(sortColumns[i]))
+            {
+                first = first < 0 ? i : first;
+                wanted = wanted.Remove(sortColumns[i]);
+            }
+            else if (first >= 0)
+            {
+                break;
+            }
+        }
+
+        return wanted.IsEmpty ? new IndexStrategyIntervalProbe(first, (uint)count) : null;
     }
 
     public static IndexStrategyDisjunctSeek? Check(

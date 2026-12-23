@@ -532,7 +532,7 @@ public static class JoinCeCalculator
             predSelectivities.Add(EstimateSingleJoinPredicateSelectivity(leftStats, rightStats, p, join.Kind, options));
         }
 
-        if (join.Predicates.Count > 1
+        var filteredMultiColumn = join.Predicates.Count > 1
             && !leftKeyed
             && !rightKeyed
             && join.Predicates.Any(p => p.Operator == ComparisonOperator.Equal
@@ -540,7 +540,8 @@ public static class JoinCeCalculator
                 && rightStats.ColumnStats.TryGetValue(p.RightCol, out var constrainedRight)
                 && constrainedLeft.LeadingStats is { HistogramSteps.Count: > 0 }
                 && constrainedRight.LeadingStats is { HistogramSteps.Count: > 0 }
-                && (!HasNoValueConstraint(leftStats.Constraints.GetDomain(p.LeftCol)) || !HasNoValueConstraint(rightStats.Constraints.GetDomain(p.RightCol)))))
+                && (!HasNoValueConstraint(leftStats.Constraints.GetDomain(p.LeftCol)) || !HasNoValueConstraint(rightStats.Constraints.GetDomain(p.RightCol))));
+        if (filteredMultiColumn && !ModelsFilteredMultiColumnJoin(join, options))
         {
             throw new UnmodeledEstimateException("A multi-column join with a filter on one of its join columns is not modelled.");
         }
@@ -587,8 +588,16 @@ public static class JoinCeCalculator
             }
         }
 
+        var multiColumnEquality = filteredMultiColumn && join.Kind == JoinKind.Inner;
         double innerSel;
-        if (predSelectivities.Count == 1)
+        if (multiColumnEquality)
+        {
+            innerSel = MultiColumnJoinCalculators.EqualsSelectivity(
+                JoinSideDistinct(leftStats, join.Predicates.Select(p => p.LeftCol), options),
+                JoinSideDistinct(rightStats, join.Predicates.Select(p => p.RightCol), options),
+                predSelectivities);
+        }
+        else if (predSelectivities.Count == 1)
         {
             innerSel = predSelectivities[0];
         }
@@ -619,8 +628,6 @@ public static class JoinCeCalculator
 
         innerSel = CardinalityConstants.ClampSelectivity(innerSel * residualSel);
         var innerRows = leftRows * rightRows * innerSel;
-        innerRows = ApplyOverPopulatedDimensionAndSelfJoinAdjustments(leftStats, rightStats, join, innerRows, options);
-
         if (join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
         {
             var filteringRows = EstimateFilteringJoinRows(leftStats, rightStats, join.Predicates, join.Kind, join.Kind, residualSel, options);
@@ -650,6 +657,27 @@ public static class JoinCeCalculator
         }
 
         return CardinalityConstants.ApplyRowFloor(innerRows, options.DisableOneRowFloor);
+    }
+
+    private static bool ModelsFilteredMultiColumnJoin(RelJoin join, CardinalityModelOptions options) =>
+        options.Estimator == CardinalityEstimator.New
+        && MultiColumnJoinCalculators.SelectsMultiColumnEquality(join.Predicates)
+        && (join.Kind == JoinKind.Inner
+            || (join.Kind is JoinKind.LeftSemi or JoinKind.RightSemi && join.ResidualPredicate is null));
+
+    private static double JoinSideDistinct(EngineStatsState stats, IEnumerable<ColRefId> columns, CardinalityModelOptions options)
+    {
+        var joinColumns = columns.Distinct().ToList();
+        if (UsesCollectionDistinct(stats, joinColumns, options))
+        {
+            var requested = ColRefSet.From(joinColumns.Where(c => !stats.Constraints.IsConstant(c)));
+            if (!requested.IsEmpty)
+            {
+                return LeafColumnsDistinct(stats, requested, options.AssumeJoinPredicateDependsOnFilters, options);
+            }
+        }
+
+        return GroupByAndSetOpCeCalculator.EstimateGroupBy(stats, joinColumns, false, options).EstimatedRows;
     }
 
     private static bool SideIsDistinct(EngineStatsState stats, LogicalProperties? props, IEnumerable<ColRefId> joinCols) =>
@@ -723,6 +751,13 @@ public static class JoinCeCalculator
             return exposedRows * CardinalityConstants.ClampSelectivity(rangeFilteringSel);
         }
 
+        if (predicates.Count == 1
+            && residualSel >= 1.0
+            && LegacySemiSelectivity(exposedStats, otherStats, predicates[0], isLeftExposed, options) is { } legacySemi)
+        {
+            return exposedRows * CardinalityConstants.ClampSelectivity(isAnti ? 1.0 - legacySemi : legacySemi);
+        }
+
         double semiSel;
         if (eqPreds.Count == 0 && nonEqPreds.Count == 0)
         {
@@ -749,6 +784,7 @@ public static class JoinCeCalculator
             if (eInfo?.LeadingStats is { HistogramSteps.Count: > 0 }
                 && oInfo?.LeadingStats is { HistogramSteps.Count: > 0 })
             {
+                using var semiOrder = HistogramEvaluator.UseStringOrder(ColumnType(eInfo));
                 semiSel = CardinalityConstants.ClampSelectivity(
                     EngineJoinHistogramAligner.EstimateSemiJoinSelectivity(
                         new SemiJoinExposedStats(eInfo, exposedStats.BaseRowCount, Math.Max(1.0, exposedRows)),
@@ -845,7 +881,7 @@ public static class JoinCeCalculator
         }
 
         var domain = stats.Constraints.GetDomain(column);
-        return !IsFilteredByMoreThanHalfARow(stats)
+        return !HasDistinctFilter(stats)
             || HasNoValueConstraint(domain)
             || AllowsOnlyNull(domain)
             || (hasHistogram && BuildRangeJoinHistogram(info, stats, false, options.IntervalTranslationLevel) is not null);
@@ -854,7 +890,7 @@ public static class JoinCeCalculator
     internal static double LeafColumnsDistinct(EngineStatsState stats, ColRefSet columns, bool useContext, CardinalityModelOptions options)
     {
         var child = LeafSide(stats);
-        if (!IsFilteredByMoreThanHalfARow(stats))
+        if (!HasDistinctFilter(stats))
         {
             var plan = CardUtilSql12.PlanCollectionDistinct(child, columns, 0)
                 ?? throw new UnmodeledEstimateException("A distinct count without a calculation plan is not modelled.");
@@ -883,6 +919,10 @@ public static class JoinCeCalculator
             : stats.RowCount;
 
     private static bool IsFilteredByMoreThanHalfARow(EngineStatsState stats) => stats.RowCount < stats.BaseRowCount - 0.5;
+
+    private static bool HasDistinctFilter(EngineStatsState stats) =>
+        IsFilteredByMoreThanHalfARow(stats)
+        || (stats.HasFilterPredicate && stats.ColumnStats.Keys.Any(column => !HasNoValueConstraint(stats.Constraints.GetDomain(column))));
 
     private static LeafDistinctSide LeafSide(EngineStatsState stats)
     {
@@ -1332,6 +1372,436 @@ public static class JoinCeCalculator
         return true;
     }
 
+    private static double AdjustForOverPopulatedDimension(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        JoinColPredicate pred,
+        JoinKind actualKind,
+        double selectivity,
+        CardinalityModelOptions options)
+    {
+        if (pred.Operator != ComparisonOperator.Equal
+            || options.AssumeJoinPredicateDependsOnFilters
+            || actualKind is not (JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter))
+        {
+            return selectivity;
+        }
+
+        var inner = actualKind == JoinKind.Inner;
+        return OverPopulatedSideSelectivity(leftStats, pred.LeftCol, rightStats, pred.RightCol, inner, selectivity, options)
+            ?? OverPopulatedSideSelectivity(rightStats, pred.RightCol, leftStats, pred.LeftCol, inner, selectivity, options)
+            ?? selectivity;
+    }
+
+    private static double? OverPopulatedSideSelectivity(
+        EngineStatsState dimension,
+        ColRefId dimensionColumn,
+        EngineStatsState other,
+        ColRefId otherColumn,
+        bool inner,
+        double selectivity,
+        CardinalityModelOptions options)
+    {
+        if (!dimension.ColumnStats.TryGetValue(dimensionColumn, out var info)
+            || !other.ColumnStats.TryGetValue(otherColumn, out var otherInfo)
+            || info.LeadingStats is not { HistogramSteps.Count: > 0 } stat
+            || otherInfo.LeadingStats is not { HistogramSteps.Count: > 0 } otherStat
+            || WalkHistogram.Build(stat, ColumnType(info)) is not { } unreduced
+            || !WalkHistogram.AssumeUnique(unreduced.TotalRows, unreduced.TotalDistinct, unreduced.TotalDistinct)
+            || WalkHistogram.Build(otherStat, ColumnType(otherInfo)) is not { } otherUnreduced
+            || BuildRangeJoinHistogram(info, dimension, false, options.IntervalTranslationLevel) is not { } own
+            || BuildRangeJoinHistogram(info, dimension, true, options.IntervalTranslationLevel) is not { } inContext)
+        {
+            return null;
+        }
+
+        var otherDistinct = otherUnreduced.TotalDistinct;
+        if (!(otherDistinct > 0.0) || !(own.TotalDistinct > otherDistinct) || inContext.TotalDistinct > otherDistinct)
+        {
+            return null;
+        }
+
+        var adjusted = EngineHistogramJoinWalk.Clamp(EngineHistogramJoinWalk.Clamp(own.TotalDistinct / otherDistinct) * selectivity);
+        if (inner && dimension.RowCount > 0.0)
+        {
+            adjusted = Math.Min(adjusted, EngineHistogramJoinWalk.Clamp(1.0 / dimension.RowCount));
+        }
+
+        return adjusted > selectivity ? Math.Min(adjusted, 1.0) : selectivity;
+    }
+
+    private static double RedundantFilterFactor(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        JoinColPredicate pred,
+        JoinKind actualKind,
+        CardinalityModelOptions options)
+    {
+        if (pred.Operator != ComparisonOperator.Equal
+            || options.AssumeJoinPredicateDependsOnFilters
+            || options.DisableRedundantFilterJoinAdjustment
+            || actualKind is not (JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
+            || !leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var leftKey)
+            || !rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rightKey)
+            || leftKey.SourceTable is not { } table
+            || !string.Equals(table.QualifiedName, rightKey.SourceTable?.QualifiedName, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(leftKey.ColumnName, rightKey.ColumnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return 1.0;
+        }
+
+        var factor = 1.0;
+        foreach (var (leftColumn, leftInfo) in leftStats.ColumnStats)
+        {
+            var leftDomain = leftStats.Constraints.GetDomain(leftColumn);
+            if (!string.Equals(table.QualifiedName, leftInfo.SourceTable?.QualifiedName, StringComparison.OrdinalIgnoreCase)
+                || (HasNoValueConstraint(leftDomain) && leftDomain.AllowsNull))
+            {
+                continue;
+            }
+
+            foreach (var (rightColumn, rightInfo) in rightStats.ColumnStats)
+            {
+                var rightDomain = rightStats.Constraints.GetDomain(rightColumn);
+                if (!string.Equals(table.QualifiedName, rightInfo.SourceTable?.QualifiedName, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(leftInfo.ColumnName, rightInfo.ColumnName, StringComparison.OrdinalIgnoreCase)
+                    || (HasNoValueConstraint(rightDomain) && rightDomain.AllowsNull))
+                {
+                    continue;
+                }
+
+                double? selectivity = null;
+                if ((leftDomain.AllowsNull || !rightDomain.AllowsNull) && RangesWithin(leftDomain, rightDomain))
+                {
+                    selectivity = LocalSelectivity(leftStats, leftColumn, options);
+                }
+                else if ((rightDomain.AllowsNull || !leftDomain.AllowsNull) && RangesWithin(rightDomain, leftDomain))
+                {
+                    selectivity = LocalSelectivity(rightStats, rightColumn, options);
+                }
+
+                if (selectivity is > 0.0)
+                {
+                    factor /= selectivity.Value;
+                }
+            }
+        }
+
+        return factor;
+    }
+
+    private static bool RangesWithin(ConstraintDomain inner, ConstraintDomain outer) =>
+        inner.Intervals.All(part => outer.Intervals.Any(whole => whole.Contains(part)));
+
+    private static double? LegacyKeyDensitySelectivity(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        JoinColPredicate pred,
+        JoinKind actualKind,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.Legacy
+            || pred.Operator != ComparisonOperator.Equal
+            || actualKind is not (JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
+            || !leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo)
+            || !rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo)
+            || lInfo.LeadingStats is not { HistogramSteps.Count: > 0 } lStat
+            || rInfo.LeadingStats is not { HistogramSteps.Count: > 0 } rStat)
+        {
+            return null;
+        }
+
+        var leftRows = leftStats.RowCount;
+        var rightRows = rightStats.RowCount;
+        if (leftRows <= 0.0
+            || rightRows <= 0.0
+            || (LegacyKeyDensity.IsRobust(leftRows, LegacyStepCount(leftStats, lInfo, lStat))
+                && LegacyKeyDensity.IsRobust(rightRows, LegacyStepCount(rightStats, rInfo, rStat)))
+            || WalkHistogram.Build(lStat, ColumnType(lInfo)) is not { } leftHistogram
+            || WalkHistogram.Build(rStat, ColumnType(rInfo)) is not { } rightHistogram
+            || leftHistogram.LastKey.CompareTo(rightHistogram.Boundary(0)) < 0
+            || rightHistogram.LastKey.CompareTo(leftHistogram.Boundary(0)) < 0)
+        {
+            return null;
+        }
+
+        var selectivity = LegacyKeyDensity.InnerSelectivity(
+            leftRows,
+            rightRows,
+            RowsPerValue(lInfo, lStat, leftStats.BaseRowCount),
+            RowsPerValue(rInfo, rStat, rightStats.BaseRowCount));
+        return pred.IsNullSafeEqual
+            ? selectivity
+            : selectivity * Math.Max(0.0, 1.0 - lInfo.NullFraction) * Math.Max(0.0, 1.0 - rInfo.NullFraction);
+    }
+
+    private static (LegacyHistogramWalk Histogram, double ColumnRows) ReducedByOtherColumns(
+        EngineStatsState stats,
+        (LegacyHistogramWalk Histogram, double ColumnRows) side)
+    {
+        if (stats.RowCount >= side.ColumnRows * 0.999 || !side.Histogram.HasRepeatedRangeValues)
+        {
+            return side;
+        }
+
+        var reduced = side.Histogram.ReducedBy(stats.RowCount / side.ColumnRows);
+        return (reduced, reduced.KeyedRows);
+    }
+
+    private static double? LegacySemiSelectivity(
+        EngineStatsState exposedStats,
+        EngineStatsState otherStats,
+        JoinColPredicate pred,
+        bool isLeftExposed,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.Legacy
+            || pred.Operator != ComparisonOperator.Equal
+            || !exposedStats.ColumnStats.TryGetValue(isLeftExposed ? pred.LeftCol : pred.RightCol, out var exposedInfo)
+            || !otherStats.ColumnStats.TryGetValue(isLeftExposed ? pred.RightCol : pred.LeftCol, out var otherInfo)
+            || exposedInfo.LeadingStats is not { HistogramSteps.Count: > 0 } exposedStat
+            || otherInfo.LeadingStats is not { HistogramSteps.Count: > 0 } otherStat
+            || exposedStats.RowCount <= 0.0
+            || otherStats.RowCount <= 0.0)
+        {
+            return null;
+        }
+
+        if (!LegacyKeyDensity.IsRobust(exposedStats.RowCount, LegacyStepCount(exposedStats, exposedInfo, exposedStat))
+            || !LegacyKeyDensity.IsRobust(otherStats.RowCount, LegacyStepCount(otherStats, otherInfo, otherStat)))
+        {
+            return LegacyKeyDensity.SemiSelectivity(
+                exposedStats.RowCount,
+                otherStats.RowCount,
+                FilteredRowsPerValue(exposedStats, exposedInfo, exposedStat),
+                FilteredRowsPerValue(otherStats, otherInfo, otherStat))
+                * (pred.IsNullSafeEqual ? 1.0 : Math.Max(0.0, 1.0 - exposedInfo.NullFraction));
+        }
+
+        if (pred.IsNullSafeEqual
+            || LegacySide(exposedStats, exposedInfo) is not { } exposed
+            || LegacySide(otherStats, otherInfo) is not { } other
+            || !exposed.Histogram.SharesOrderWith(other.Histogram))
+        {
+            return null;
+        }
+
+        exposed = ReducedByOtherColumns(exposedStats, exposed);
+        other = ReducedByOtherColumns(otherStats, other);
+        var rows = LegacyHistogramWalk.SemiRows(
+            exposed.Histogram,
+            exposed.ColumnRows / exposedStats.RowCount,
+            other.Histogram,
+            other.ColumnRows / otherStats.RowCount);
+        return rows / exposed.ColumnRows;
+    }
+
+    private static double FilteredRowsPerValue(EngineStatsState stats, ColRefStatInfo info, CatalogStatisticsInfo stat) =>
+        Math.Max(1.0, RowsPerValue(info, stat, stats.BaseRowCount) * stats.RowCount / Math.Max(1.0, stats.BaseRowCount));
+
+    private static int LegacyStepCount(EngineStatsState stats, ColRefStatInfo info, CatalogStatisticsInfo stat) =>
+        LegacySide(stats, info) is { } side
+            ? side.Histogram.StepCount
+            : stat.HistogramSteps.Count(static step => step.RangeHighKey is not null);
+
+    private static double? LegacyHistogramWalkSelectivity(
+        EngineStatsState leftStats,
+        EngineStatsState rightStats,
+        JoinColPredicate pred,
+        JoinKind actualKind,
+        CardinalityModelOptions options)
+    {
+        if (options.Estimator != CardinalityEstimator.Legacy
+            || pred.Operator != ComparisonOperator.Equal
+            || pred.IsNullSafeEqual
+            || actualKind is not (JoinKind.Inner or JoinKind.LeftOuter or JoinKind.RightOuter or JoinKind.FullOuter)
+            || !leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo)
+            || !rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo)
+            || leftStats.RowCount <= 0.0
+            || rightStats.RowCount <= 0.0
+            || LegacySide(leftStats, lInfo) is not { } left
+            || LegacySide(rightStats, rInfo) is not { } right
+            || !left.Histogram.SharesOrderWith(right.Histogram))
+        {
+            return null;
+        }
+
+        left = ReducedByOtherColumns(leftStats, left);
+        right = ReducedByOtherColumns(rightStats, right);
+        var rows = LegacyHistogramWalk.JoinRows(
+            left.Histogram,
+            left.ColumnRows / leftStats.RowCount,
+            right.Histogram,
+            right.ColumnRows / rightStats.RowCount);
+        return rows / (left.ColumnRows * right.ColumnRows);
+    }
+
+    private static (LegacyHistogramWalk Histogram, double ColumnRows)? LegacySide(EngineStatsState stats, ColRefStatInfo info)
+    {
+        try
+        {
+            return LoadLegacySide(stats, info);
+        }
+        catch (UnmodeledEstimateException)
+        {
+            return null;
+        }
+    }
+
+    private static (LegacyHistogramWalk Histogram, double ColumnRows)? LoadLegacySide(EngineStatsState stats, ColRefStatInfo info)
+    {
+        if (!stats.IsFilteredLeaf
+            || info.LeadingStats is not { HistogramSteps.Count: > 0 } statistic
+            || ColumnType(info) is not { } type)
+        {
+            return null;
+        }
+
+        using var stringOrder = HistogramEvaluator.UseStringOrder(type);
+        var sortId = type.Category is TypeInference.SqlTypeCategory.Char or TypeInference.SqlTypeCategory.VarChar
+            ? EngineSqlSortOrder.SortKeyIdOf(type.Collation)
+            : null;
+        var numeric = type.Category is TypeInference.SqlTypeCategory.DateTime
+            or TypeInference.SqlTypeCategory.DateTime2
+            or TypeInference.SqlTypeCategory.SmallDateTime
+            or TypeInference.SqlTypeCategory.DateTimeOffset
+            or TypeInference.SqlTypeCategory.Money
+            or TypeInference.SqlTypeCategory.SmallMoney
+            or TypeInference.SqlTypeCategory.Float
+            or TypeInference.SqlTypeCategory.Real
+            or TypeInference.SqlTypeCategory.TinyInt
+            or TypeInference.SqlTypeCategory.SmallInt
+            or TypeInference.SqlTypeCategory.Int
+            or TypeInference.SqlTypeCategory.BigInt
+            or TypeInference.SqlTypeCategory.Decimal
+            or TypeInference.SqlTypeCategory.Date;
+        var plain = sortId is null && type.Category is TypeInference.SqlTypeCategory.Char
+            or TypeInference.SqlTypeCategory.VarChar
+            or TypeInference.SqlTypeCategory.NChar
+            or TypeInference.SqlTypeCategory.NVarChar;
+        if (sortId is null && !numeric && !plain)
+        {
+            return null;
+        }
+
+        var load = sortId is { } textOrder
+            ? LegacyHistogramWalk.LoadText(statistic, stats.BaseRowCount, textOrder)
+            : plain
+                ? LegacyHistogramWalk.LoadPlainText(statistic, stats.BaseRowCount)
+                : LegacyHistogramWalk.Load(statistic, stats.BaseRowCount);
+        if (load is not { } loaded)
+        {
+            return null;
+        }
+
+        if (!stats.HasFilterPredicate)
+        {
+            return loaded;
+        }
+
+        var intervals = stats.Constraints.GetDomain(info.ColRef).Intervals;
+        if (intervals.Count == 0)
+        {
+            return null;
+        }
+
+        if (!plain && intervals.All(static interval => IsPoint(interval.Low, interval.High)))
+        {
+            return LegacyPoints(loaded.Histogram, intervals.Select(static interval => interval.Low), type, sortId);
+        }
+
+        if (intervals.Count != 1)
+        {
+            return null;
+        }
+
+        var (low, high) = intervals[0];
+        if (low.IsNegativeInfinity && high.IsPositiveInfinity)
+        {
+            return loaded;
+        }
+
+        if (plain)
+        {
+            return null;
+        }
+
+        LegacyHistogramWalk histogram;
+        if (sortId is { } order)
+        {
+            if ((!low.IsNegativeInfinity && low.StringValue is null) || (!high.IsPositiveInfinity && high.StringValue is null))
+            {
+                return null;
+            }
+
+            histogram = loaded.Histogram.RestrictText(low.StringValue, low.IsInclusive, high.StringValue, high.IsInclusive, order);
+        }
+        else
+        {
+            var lowValue = NumericBound(low, type);
+            var highValue = NumericBound(high, type);
+            if ((!low.IsNegativeInfinity && lowValue is null) || (!high.IsPositiveInfinity && highValue is null))
+            {
+                return null;
+            }
+
+            histogram = loaded.Histogram.Restrict(lowValue, low.IsInclusive, highValue, high.IsInclusive);
+        }
+
+        return histogram.KeyedRows > 0.0 ? (histogram, histogram.KeyedRows) : null;
+    }
+
+    private static bool IsPoint(ConstraintBound low, ConstraintBound high) =>
+        !low.IsNegativeInfinity && !high.IsPositiveInfinity && low.CompareTo(high) == 0;
+
+    private static (LegacyHistogramWalk Histogram, double ColumnRows)? LegacyPoints(
+        LegacyHistogramWalk loaded,
+        IEnumerable<ConstraintBound> points,
+        TypeInference.SqlType type,
+        int? sortId)
+    {
+        LegacyHistogramWalk? union = null;
+        foreach (var point in points)
+        {
+            LegacyHistogramWalk filtered;
+            if (sortId is { } order)
+            {
+                if (point.StringValue is not { } text)
+                {
+                    return null;
+                }
+
+                filtered = loaded.EqualText(text, order);
+            }
+            else
+            {
+                if (NumericBound(point, type) is not { } number)
+                {
+                    return null;
+                }
+
+                filtered = loaded.Equal(number);
+            }
+
+            union = union is null ? filtered : union.Or(filtered);
+        }
+
+        return union is { KeyedRows: > 0.0 } ? (union, union.KeyedRows) : null;
+    }
+
+    private static double? NumericBound(ConstraintBound bound, TypeInference.SqlType type)
+    {
+        if (bound.NumericValue is { } number)
+        {
+            return (double)number;
+        }
+
+        return bound.TemporalTicks ?? (bound.StringValue is { } text ? TemporalConstant.TryCreate(type, text)?.Ticks : null);
+    }
+
+    private static double RowsPerValue(ColRefStatInfo info, CatalogStatisticsInfo stat, double baseRows) =>
+        info.IsUnique ? 1.0 : Math.Max(1.0, baseRows / Math.Max(1.0, HistogramEvaluator.DistinctCount(stat, Math.Max(1.0, baseRows))));
+
     private static double EstimateSingleJoinPredicateSelectivity(
         EngineStatsState leftStats,
         EngineStatsState rightStats,
@@ -1342,9 +1812,21 @@ public static class JoinCeCalculator
         leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
         rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
 
+        if (LegacyKeyDensitySelectivity(leftStats, rightStats, pred, actualKind, options) is { } densitySelectivity)
+        {
+            return CardinalityConstants.ClampSelectivity(densitySelectivity);
+        }
+
+        if (LegacyHistogramWalkSelectivity(leftStats, rightStats, pred, actualKind, options) is { } walkSelectivity)
+        {
+            return CardinalityConstants.ClampSelectivity(walkSelectivity);
+        }
+
         if (TryEstimateRangeJoinSelectivity(leftStats, rightStats, pred, HistogramJoinKind.Inner, true, actualKind, options, out var rangeSel))
         {
-            return CardinalityConstants.ClampSelectivity(rangeSel);
+            var dimensionSelectivity = AdjustForOverPopulatedDimension(leftStats, rightStats, pred, actualKind, rangeSel, options);
+            var redundantSelectivity = rangeSel * RedundantFilterFactor(leftStats, rightStats, pred, actualKind, options);
+            return CardinalityConstants.ClampSelectivity(Math.Max(dimensionSelectivity, redundantSelectivity));
         }
 
         var leftNullFactor = pred.IsNullSafeEqual ? 1.0 : Math.Max(0.0, 1.0 - (lInfo?.NullFraction ?? 0.0));
@@ -1370,6 +1852,13 @@ public static class JoinCeCalculator
         if (lInfo?.LeadingStats is { HistogramSteps.Count: > 0 }
             && rInfo?.LeadingStats is { HistogramSteps.Count: > 0 })
         {
+            if (options.Estimator == CardinalityEstimator.Legacy
+                && actualKind is JoinKind.LeftSemi or JoinKind.RightSemi or JoinKind.LeftAntiSemi or JoinKind.RightAntiSemi)
+            {
+                return CardinalityConstants.SelectivityEqual;
+            }
+
+            using var alignedOrder = HistogramEvaluator.UseStringOrder(ColumnType(lInfo));
             var alignedSel = EngineJoinHistogramAligner.EstimateEquiJoinSelectivity(
                 new JoinSideStats(lInfo, leftStats.BaseRowCount, Math.Max(1.0, leftStats.RowCount)),
                 new JoinOtherSideStats(rInfo, rightStats.BaseRowCount, Math.Max(1.0, rightStats.RowCount)),
@@ -1387,57 +1876,4 @@ public static class JoinCeCalculator
         var maxDistinct = Math.Max(1.0, Math.Max(lInfo.DistinctCount, rInfo.DistinctCount));
         return CardinalityConstants.ClampSelectivity((1.0 / maxDistinct) * nonNullFactor);
     }
-
-    private static double ApplyOverPopulatedDimensionAndSelfJoinAdjustments(
-        EngineStatsState leftStats,
-        EngineStatsState rightStats,
-        RelJoin join,
-        double innerRows,
-        CardinalityModelOptions options)
-    {
-        var adjusted = innerRows;
-        foreach (var pred in join.Predicates)
-        {
-            if (pred.Operator != ComparisonOperator.Equal)
-            {
-                continue;
-            }
-
-            leftStats.ColumnStats.TryGetValue(pred.LeftCol, out var lInfo);
-            rightStats.ColumnStats.TryGetValue(pred.RightCol, out var rInfo);
-            if (lInfo is null || rInfo is null)
-            {
-                continue;
-            }
-
-            var leftUnique = IsAssumeUnique(lInfo, leftStats.BaseRowCount);
-            var rightUnique = IsAssumeUnique(rInfo, rightStats.BaseRowCount);
-            if (leftUnique && rInfo.SourceTable is not null && lInfo.SourceTable != rInfo.SourceTable)
-            {
-                adjusted = Math.Min(adjusted, rightStats.RowCount);
-            }
-            else if (rightUnique && lInfo.SourceTable is not null && lInfo.SourceTable != rInfo.SourceTable)
-            {
-                adjusted = Math.Min(adjusted, leftStats.RowCount);
-            }
-            else if (!options.DisableRedundantFilterJoinAdjustment
-                && lInfo.SourceTable is not null
-                && lInfo.SourceTable == rInfo.SourceTable
-                && string.Equals(lInfo.ColumnName, rInfo.ColumnName, StringComparison.OrdinalIgnoreCase))
-            {
-                var minSide = Math.Min(leftStats.RowCount, rightStats.RowCount);
-                var maxSide = Math.Max(leftStats.RowCount, rightStats.RowCount);
-                if (maxSide > 0.0 && minSide < maxSide)
-                {
-                    adjusted = Math.Min(adjusted, minSide * Math.Max(1.0, minSide / Math.Max(1.0, lInfo.DistinctCount)));
-                }
-            }
-        }
-
-        return adjusted;
-    }
-
-    private static bool IsAssumeUnique(ColRefStatInfo info, double baseRows) =>
-        info.IsUnique
-        || (info.LeadingStats is not null && JoinCardinalityEstimator.IsAssumeUniqueStat(baseRows, info.DistinctCount));
 }

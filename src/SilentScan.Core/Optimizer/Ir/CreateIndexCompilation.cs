@@ -7,10 +7,15 @@ public sealed class CreateIndexCompilation(DdlStatementBinder binder, BindSettin
     public void Compile(CreateIndexStatement statement)
     {
         ArgumentNullException.ThrowIfNull(statement);
-        if (statement.IndexOptions.Count != 0 || statement.FileStreamOn is not null)
+        var options = new IndexOptionCheck(binder, createsIndex: true);
+        options.CheckWrittenDurations(statement);
+        if (statement.FileStreamOn is not null)
         {
             throw DdlStatementBinder.NotPorted("IndexOptionParse");
         }
+
+        var kind = statement.Clustered == true ? IndexTypeKind.Clustered : IndexTypeKind.NonClustered;
+        var ignoresDuplicateKey = options.Check(statement.IndexOptions, kind, statement.Name.Value);
 
         if (statement.FilterPredicate is not null)
         {
@@ -27,7 +32,7 @@ public sealed class CreateIndexCompilation(DdlStatementBinder binder, BindSettin
             Clustered: statement.Clustered == true,
             Unique: statement.Unique,
             Columnstore: false,
-            IgnoreDuplicateKey: false);
+            IgnoreDuplicateKey: ignoresDuplicateKey);
         new IndexDefinitionCompilation(binder, settings, names).Compile(shape);
         if (settings.IndexElevationConfigured)
         {

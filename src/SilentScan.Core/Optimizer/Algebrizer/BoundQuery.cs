@@ -6,4 +6,7 @@ namespace SilentScan.Core.Optimizer.Algebrizer;
 public sealed record BoundQuery(
     RelOp Root,
     ColRefTable ColRefs,
-    IReadOnlyList<OptimizerHint> QueryHints);
+    IReadOnlyList<OptimizerHint> QueryHints)
+{
+    public DmlTarget? Target { get; init; }
+}

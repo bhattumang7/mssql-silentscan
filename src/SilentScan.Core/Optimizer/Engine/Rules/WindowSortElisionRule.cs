@@ -101,7 +101,7 @@ internal static class WindowSortHelper
             ? context.RequiredProperties.RowGoal
             : 0.0;
 
-        var childPlan = context.OptimizeChild(childId, new RequiredProperties(sortOrder, parallel, RowGoal: rowGoal));
+        var childPlan = context.OptimizeChild(childId, context.ForInput(new RequiredProperties(sortOrder, parallel, RowGoal: rowGoal), PhysicalOperatorKind.WindowAggregate));
         if (childPlan is null)
         {
             yield break;

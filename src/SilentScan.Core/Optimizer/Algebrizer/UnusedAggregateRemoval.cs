@@ -57,6 +57,7 @@ internal static class UnusedAggregateRemoval
             HasMinMaxOrDistinctAggregate = false,
             AllAggregatesInvariantToDuplicates = false,
             HasMinMaxOverStringOrBinary = false,
+            Aggregates = null,
         };
     }
 

@@ -24,6 +24,10 @@ public sealed record IndexStrategyFactoryRequest(
     public double Selectivity { get; init; }
 
     public Func<int, bool>? FeatureSwitches { get; init; }
+
+    public IndexStrategySetOptions SetOptions { get; init; } = new(true, true, true, true, true, false);
+
+    public ColRefSet? OutputColumns { get; init; }
 }
 
 public static class IndexStrategyInputFactory
@@ -112,7 +116,7 @@ public static class IndexStrategyInputFactory
         }
         else if (context.CompatibilityLevel >= NullRejectionLevel
             && !context.OptionBit(NullRejectionSwitch)
-            && conjuncts.Any(IndexStrategyConjunctAnalysis.IsNotNullTest))
+            && conjuncts.Any(test => IndexStrategyConjunctAnalysis.IsNotNullTest(test) && NullRejectedElsewhere(test, conjuncts)))
         {
             return null;
         }
@@ -124,6 +128,8 @@ public static class IndexStrategyInputFactory
             RequiredOrder = request.RequiredOrder,
             SelectRows = request.Selectivity,
             CompatibilityLevel = context.CompatibilityLevel,
+            SetOptions = request.SetOptions,
+            OutputColumns = request.OutputColumns,
         };
         if (context.TraceFlag(RangeTraceFlag))
         {
@@ -175,10 +181,13 @@ public static class IndexStrategyInputFactory
 
     private static bool SeeksDisjointIntervals(IndexStrategyConjunct conjunct, ColRefSet tableColumns)
     {
-        var disjunction = conjunct.OperatorId == LogicalOperator && conjunct.LogicalKind == OrKind
-            || conjunct.OperatorId == ComparisonClass && conjunct.ComparisonType == OperatorTypeCallbacks.NotEqualKind;
-        return disjunction && conjunct.UsedColumns.Count(column => tableColumns.Contains(column.Column)) > 1;
+        var inequality = conjunct.OperatorId == ComparisonClass && conjunct.ComparisonType == OperatorTypeCallbacks.NotEqualKind;
+        return inequality && conjunct.UsedColumns.Count(column => tableColumns.Contains(column.Column)) > 1;
     }
+
+    private static bool NullRejectedElsewhere(IndexStrategyConjunct test, IReadOnlyList<IndexStrategyConjunct> conjuncts) =>
+        conjuncts.Any(other => !IndexStrategyConjunctAnalysis.IsNotNullTest(other)
+            && other.NullRejectingColumns.Any(rejected => test.UsedColumns.Any(used => used.Column == rejected.Column)));
 
     private static bool ComputedColumns(
         RelGet get,
@@ -232,8 +241,7 @@ public static class IndexStrategyInputFactory
     private static bool IsSupported(CatalogTable table) =>
         table.PartitionSchemeName is null
         && !table.Indexes.Any(static index => !index.IsDisabled
-            && (index.IsFiltered
-                || index.IsColumnstore
+            && (index.IsColumnstore
                 || index.IsXmlIndex
                 || index.IsSpatialIndex
                 || index.IsJsonIndex
@@ -327,8 +335,16 @@ public static class IndexStrategyInputFactory
                 : ColRefSet.From(EngineAccessHelper.GetAvailableColumns(get.Table, index)
                     .Where(bindings.ContainsKey)
                     .Select(name => bindings[name]));
+            var filteredRows = index.IsFiltered ? FilteredRows(get.Table, index) : null;
+            if (index.IsFiltered && filteredRows is null)
+            {
+                return null;
+            }
+
             var facts = new IndexStrategyIndexFacts(id)
             {
+                HasFilter = index.IsFiltered,
+                FilteredRows = filteredRows ?? 0,
                 TypeBits = index.IsClustered ? ClusteredType : (byte)0,
                 StorageAnswersVirtual18 = !get.Table.IsMemoryOptimized,
                 CoveredColumns = covered,
@@ -371,6 +387,11 @@ public static class IndexStrategyInputFactory
 
         return (ordered, baseIndex, named, byPosition);
     }
+
+    private static long? FilteredRows(CatalogTable table, CatalogIndex index) =>
+        table.EffectiveStatistics
+            .FirstOrDefault(statistic => string.Equals(statistic.Name, index.Name, StringComparison.OrdinalIgnoreCase))
+            ?.Properties?.Rows;
 
     private static IndexStrategyColumnRef Column(ColRefId id, ColRefTable colRefs, ColRefSet tableColumns)
     {
@@ -546,8 +567,13 @@ public static class IndexStrategyInputFactory
         ColRefTable colRefs,
         ColRefSet tableColumns)
     {
-        var present = operands.OfType<IndexStrategyConjunct>().ToList();
-        return present.Count == operands.Count
+        var bound = operands.OfType<IndexStrategyConjunct>().ToList();
+        var present = bound
+            .SelectMany(operand => logicalKind != NotKind && operand.OperatorId == LogicalOperator && operand.LogicalKind == logicalKind
+                ? operand.Operands
+                : [operand])
+            .ToList();
+        return bound.Count == operands.Count
             ? Shell(source, LogicalOperator, colRefs, tableColumns) with
             {
                 LogicalKind = logicalKind,

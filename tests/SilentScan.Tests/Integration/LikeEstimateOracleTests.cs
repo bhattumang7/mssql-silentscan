@@ -51,7 +51,7 @@ public sealed class LikeEstimateOracleTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await new DatabaseProvisioner(Options).DropIfExistsAsync(_databaseName);
 
-    private sealed record Shape(string Predicate, bool UsesSummary, bool Modelled, string Declare = "", bool LegacyModelled = true);
+    private sealed record Shape(string Predicate, bool UsesSummary, bool Modelled, string Declare = "", bool LegacyModelled = true, bool VarcharOnly = false, bool LegacyWide = false);
 
     private static readonly Shape[] Shapes =
     [
@@ -65,7 +65,11 @@ public sealed class LikeEstimateOracleTests : IAsyncLifetime
         new("{0} NOT LIKE '%12%'", true, true),
         new("{0} LIKE 'ab27'", true, true),
         new("{0} LIKE '%12!%%' ESCAPE '!'", false, true),
-        new("{0} LIKE 'ab!%%' ESCAPE '!'", false, false, LegacyModelled: false),
+        new("{0} LIKE 'ab!%%' ESCAPE '!'", false, true, VarcharOnly: true),
+        new("{0} LIKE 'a!b%' ESCAPE '!'", false, true, VarcharOnly: true),
+        new("{0} LIKE 'a!b%1' ESCAPE '!'", false, true, VarcharOnly: true, LegacyWide: true),
+        new("{0} LIKE 'a[bc]!%%' ESCAPE '!'", false, true, VarcharOnly: true, LegacyWide: true),
+        new("{0} LIKE 'a[b-d]%!%' ESCAPE '!'", false, true, VarcharOnly: true, LegacyWide: true),
         new("{0} LIKE @p", false, true, "DECLARE @p VARCHAR(20) = 'ab%'; ", LegacyModelled: false),
     ];
 
@@ -104,7 +108,8 @@ public sealed class LikeEstimateOracleTests : IAsyncLifetime
         var statement = (SelectStatement)script.Batches[0].Statements[^1];
         var modelled = shape.Modelled
             && (!legacy || shape.LegacyModelled)
-            && !(shape.UsesSummary && column == "Ni");
+            && !(shape.UsesSummary && column == "Ni")
+            && !(shape.VarcharOnly && column.StartsWith('N') && !(column == "Nb" && !legacy) && !(legacy && shape.LegacyWide));
         double ours;
         try
         {
